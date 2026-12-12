@@ -105,8 +105,9 @@ enum class LogType(val displayName: String) {
     FARM("庄园记录"),
     GOLDENBEANS("金豆记录"),
     OTHER("其他记录"),
-    TIETIE("贴贴记录"),
     INFO("信息记录"),
+    TIETIE("贴贴记录"),
+    DD_RUNTIME("钉钉运行记录"),
     DEBUG("抓包记录"),
     ERROR("查看异常日志"),
     RUNTIME("查看运行日志");
@@ -118,8 +119,9 @@ enum class LogType(val displayName: String) {
             GOLDENBEANS -> "goldenbeans"
             FARM -> "farm"
             OTHER -> "other"
-            TIETIE -> "ddruntime"
             INFO -> "info"
+            TIETIE -> "ddrecord"
+            DD_RUNTIME -> "ddruntime"
             DEBUG -> "debug"
             ERROR -> "error"
             RUNTIME -> "runtime"
@@ -127,7 +129,11 @@ enum class LogType(val displayName: String) {
 
     /** 当前保留窗口内的所有分段，按时间升序；每次访问都重新列目录，跨天/切段后自动跟上 */
     val files: List<File>
-        get() = if (this == TIETIE) ddLogFiles() else FileUtil.getLogFiles(prefix)
+        get() = when (this) {
+            TIETIE -> ddLogFiles("record")
+            DD_RUNTIME -> ddLogFiles("runtime")
+            else -> FileUtil.getLogFiles(prefix)
+        }
 
     companion object {
         /** 一级页跳转时携带的 extra key,值为 LogType.name */
@@ -146,8 +152,9 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     FARM("庄园", listOf(LogType.FARM)),
     GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
     OTHER("其他", listOf(LogType.OTHER)),
-    TIETIE("贴贴", listOf(LogType.TIETIE)),
     INFO("信息", listOf(LogType.INFO)),
+    TIETIE("贴贴", listOf(LogType.TIETIE)),
+    DD_RUNTIME("钉钉", listOf(LogType.DD_RUNTIME)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
     RUNTIME("运行", listOf(LogType.RUNTIME));
@@ -159,8 +166,9 @@ enum class LogTab(val label: String, val types: List<LogType>) {
             GOLDENBEANS -> AppConfig.INSTANCE.enableGoldenBeansLog ?: true
             FARM -> AppConfig.INSTANCE.enableFarmLog ?: true
             OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
-            TIETIE -> true
             INFO -> AppConfig.INSTANCE.enableInfoLog ?: true
+            TIETIE -> AppConfig.INSTANCE.enableViewTieTieLog ?: true
+            DD_RUNTIME -> AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true
             DEBUG -> AppConfig.INSTANCE.enableDebugLog ?: false
             ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true
             RUNTIME -> AppConfig.INSTANCE.enableViewRuntimeLog ?: true
@@ -175,11 +183,12 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     }
 }
 
-/** 钉钉侧运行日志（贴贴）：独立媒体目录，按天一个文件 */
-private fun ddLogFiles(): List<File> {
+/** 钉钉侧日志：贴贴读取 record.*.log，其他运行过程只读取 runtime.*.log。 */
+private fun ddLogFiles(prefix: String): List<File> {
     val dir = runCatching { DdConfig.getLogDirectory() }.getOrNull() ?: return emptyList()
-    val files = dir.listFiles { f -> f.isFile && f.name.startsWith("runtime.") && f.name.endsWith(".log") }
-        ?: return emptyList()
+    val files = dir.listFiles { f ->
+        f.isFile && f.name.startsWith("$prefix.") && f.name.endsWith(".log")
+    } ?: return emptyList()
     return files.sortedBy { it.name }
 }
 

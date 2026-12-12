@@ -48,17 +48,29 @@ public final class AntForestEnergyLog {
     }
 
     public static void record(String selfId) {
+        sync(selfId);
+    }
+
+    /**
+     * 拉取指定账号的能量到账明细并追加写入 energy 日志，返回本次新增条数。
+     * 判重键包含 UID，多账号共用同一日期文件时不会被其他账号的相同流水提前截断。
+     */
+    public static int sync(String accountUid) {
+        int written = 0;
         try {
             int keepDays = getKeepDays();
             long windowStart = getDayStartMillis(-keepDays);
             SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
             SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault());
-            // 已写入的记录按日期建索引, 一旦翻到已有记录即可停止(接口按时间倒序返回)
+            String currentUid = StringUtil.isEmpty(accountUid) ? UserIdMap.getCurrentUid() : accountUid;
+            String currentName = UserIdMap.getShowName(currentUid);
+            // 已写入的记录按日期建索引, 一旦翻到该账号已有的记录即可停止(接口按时间倒序返回)
             Map<String, Set<String>> existingKeysByDate = loadExistingEnergyKeys(keepDays, dateFormat);
             List<JSONObject> windowRecords = new ArrayList<>();
             boolean reachedExisting = false;
             long nextId = 0;
-            for (int page = 0; page < 100; page++) {
+            // 放宽页数上限，避免长时间未运行时积压记录被截断
+            for (int page = 0; page < 300; page++) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.pagingQueryEnergyRecord(nextId, 15));
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
@@ -79,7 +91,8 @@ public final class AntForestEnergyLog {
                     long bizDate = record.optLong("bizDate");
                     String date = dateFormat.format(new Date(bizDate));
                     Set<String> existingKeys = existingKeysByDate.get(date);
-                    if (existingKeys != null && existingKeys.contains(energyRecordKey(record, timeFormat))) {
+                    if (existingKeys != null
+                            && existingKeys.contains(energyRecordKey(record, timeFormat, currentUid))) {
                         reachedExisting = true;
                         break;
                     }
@@ -98,13 +111,10 @@ public final class AntForestEnergyLog {
                 nextId = newNextId;
             }
             if (windowRecords.isEmpty()) {
-                return;
+                return 0;
             }
             Collections.sort(windowRecords, (a, b) -> Long.compare(a.optLong("bizDate"), b.optLong("bizDate")));
             Map<String, List<String>> linesByDate = new LinkedHashMap<>();
-            // 这些都是当前账号的能量流水, 统一记录当前账号的昵称和 UID
-            String currentUid = StringUtil.isEmpty(selfId) ? UserIdMap.getCurrentUid() : selfId;
-            String currentName = UserIdMap.getShowName(currentUid);
             for (JSONObject record : windowRecords) {
                 String date = dateFormat.format(new Date(record.optLong("bizDate")));
                 linesByDate.computeIfAbsent(date, k -> new ArrayList<>())
@@ -112,12 +122,13 @@ public final class AntForestEnergyLog {
             }
             synchronized (AntForestEnergyLog.class) {
                 for (Map.Entry<String, List<String>> entry : linesByDate.entrySet()) {
-                    appendEnergyRecordLines(entry.getKey(), entry.getValue());
+                    written += appendEnergyRecordLines(entry.getKey(), entry.getValue());
                 }
             }
         } catch (Throwable t) {
             Log.err(TAG, "获取能量动态失败:", t);
         }
+        return written;
     }
 
     private static String buildEnergyRecordLine(JSONObject record, SimpleDateFormat timeFormat, String currentName, String currentUid) {
@@ -186,11 +197,11 @@ public final class AntForestEnergyLog {
         return result;
     }
 
-    private static String energyRecordKey(JSONObject record, SimpleDateFormat timeFormat) {
+    private static String energyRecordKey(JSONObject record, SimpleDateFormat timeFormat, String uid) {
         double energy = record.optDouble("energy", 0);
         String energyText = energy == Math.floor(energy) ? String.valueOf((long) energy) : String.valueOf(energy);
         return timeFormat.format(new Date(record.optLong("bizDate"))) + "|" + energyText + "g|"
-                + record.optString("bizType") + "|" + getEnergyRecordDetail(record);
+                + record.optString("bizType") + "|" + getEnergyRecordDetail(record) + "|" + uid;
     }
 
     private static long getDayStartMillis(int offsetDays) {
@@ -207,7 +218,7 @@ public final class AntForestEnergyLog {
         return new File(FileUtil.LOG_DIRECTORY_FILE, "energy." + date + ".log");
     }
 
-    private static void appendEnergyRecordLines(String date, List<String> lines) {
+    private static int appendEnergyRecordLines(String date, List<String> lines) {
         File logFile = getEnergyRecordLogFile(date);
         Set<String> existing = new HashSet<>();
         if (logFile.exists()) {
@@ -222,20 +233,23 @@ public final class AntForestEnergyLog {
                 Log.printStackTrace(TAG, t);
             }
         }
+        int count = 0;
         try (FileWriter writer = new FileWriter(logFile, true)) {
             for (String line : lines) {
                 if (existing.add(energyRecordKey(line))) {
                     writer.write(line);
                     writer.write("\n");
+                    count++;
                 }
             }
             writer.flush();
         } catch (Throwable t) {
             Log.err(TAG, "写入能量动态日志失败:", t);
         }
+        return count;
     }
 
-    /** 去重键与行格式解耦: 时间(不含日期) + 能量 + 类型 + 说明，兼容旧行(带日期)与新行 */
+    /** 去重键与行格式解耦: 时间(不含日期) + 能量 + 类型 + 说明 + UID，兼容旧行与新行 */
     private static String energyRecordKey(String line) {
         String[] parts = line.split(" \\| ");
         if (parts.length < 4) {
@@ -246,6 +260,10 @@ public final class AntForestEnergyLog {
         if (space > 0) {
             time = time.substring(space + 1);
         }
+        String uid = parts[parts.length - 1].trim();
+        if (uid.startsWith("UID=")) {
+            uid = uid.substring(4).trim();
+        }
         StringBuilder detail = new StringBuilder();
         for (int i = 3; i < parts.length - 2; i++) {
             if (detail.length() > 0) {
@@ -253,6 +271,6 @@ public final class AntForestEnergyLog {
             }
             detail.append(parts[i]);
         }
-        return time + "|" + parts[1] + "|" + parts[2] + "|" + detail;
+        return time + "|" + parts[1] + "|" + parts[2] + "|" + detail + "|" + uid;
     }
 }

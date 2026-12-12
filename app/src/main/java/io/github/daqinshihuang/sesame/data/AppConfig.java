@@ -41,6 +41,9 @@ public class AppConfig {
     private Boolean enableOtherLog = true;
     /** 信息记录：模块概况、统计摘要等信息单独成页，默认开启。 */
     private Boolean enableInfoLog = true;
+    /** 钉钉贴贴/浇水流水与运行记录的查看开关；只控制展示，不影响钉钉侧记录。 */
+    private Boolean enableViewTieTieLog = true;
+    private Boolean enableViewDdRuntimeLog = true;
     /**
      * 抓包记录。
      * <p>同时充当 /debugHandler（PC 调用任意 RPC）的门禁：两者都是调试专用、默认关闭，
@@ -192,6 +195,12 @@ public class AppConfig {
 
     public Boolean getEnableInfoLog() { return enableInfoLog; }
     public void setEnableInfoLog(Boolean value) { enableInfoLog = value; }
+
+    public Boolean getEnableViewTieTieLog() { return enableViewTieTieLog; }
+    public void setEnableViewTieTieLog(Boolean value) { enableViewTieTieLog = value; }
+
+    public Boolean getEnableViewDdRuntimeLog() { return enableViewDdRuntimeLog; }
+    public void setEnableViewDdRuntimeLog(Boolean value) { enableViewDdRuntimeLog = value; }
 
     public Boolean getEnableDebugLog() { return enableDebugLog; }
     public void setEnableDebugLog(Boolean value) { enableDebugLog = value; }

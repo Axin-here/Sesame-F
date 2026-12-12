@@ -912,6 +912,28 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("info")
         }
+        var tieTie by remember { mutableStateOf(AppConfig.INSTANCE.enableViewTieTieLog ?: true) }
+        LogSwitchRow(
+            "查看贴贴日志", tieTie,
+            onClick = { onOpenLog(LogType.TIETIE) },
+            summary = "钉钉贴贴/浇水流水，仅控制展示"
+        ) {
+            tieTie = it
+            AppConfig.INSTANCE.enableViewTieTieLog = it
+            AppConfig.save()
+            onReloadConfig()
+        }
+        var ddRuntime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true) }
+        LogSwitchRow(
+            "查看钉钉运行日志", ddRuntime,
+            onClick = { onOpenLog(LogType.DD_RUNTIME) },
+            summary = "其他钉钉运行记录只在这里展示"
+        ) {
+            ddRuntime = it
+            AppConfig.INSTANCE.enableViewDdRuntimeLog = it
+            AppConfig.save()
+            onReloadConfig()
+        }
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
             "抓包记录", debug,
