@@ -39,7 +39,6 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -240,7 +239,7 @@ private fun DdGroupsContent(
                         target().blindEmotionEnabled = it
                         activity.persist()
                     }
-                    SliderPreference(
+                    SliderModePreference(
                         title = "盲贴能量",
                         summary = "每条匹配消息贴出的克数",
                         value = blindEnergy,
@@ -252,7 +251,7 @@ private fun DdGroupsContent(
                             activity.persist()
                         }
                     )
-                    SliderPreference(
+                    SliderModePreference(
                         title = "每日浇水",
                         summary = "该群合种每天自动浇水克数（0 为不浇）",
                         value = water,
@@ -366,7 +365,7 @@ private fun DdGroupsContent(
                                     return container.targets.firstOrNull { it.uid == uid }
                                         ?: DdConfig.Target(uid, memberName).also { container.targets.add(it) }
                                 }
-                                SliderPreference(
+                                SliderModePreference(
                                     title = memberName.ifBlank { "UID $uid" },
                                     summary = "每日计划贴给 TA 的能量",
                                     value = energy,
@@ -378,7 +377,7 @@ private fun DdGroupsContent(
                                         activity.persist()
                                     }
                                 )
-                                SliderPreference(
+                                SliderModePreference(
                                     title = "应贴能量",
                                     summary = "期望 TA 每天贴给你的能量（提醒不怕少贴）",
                                     value = beEnergy,
@@ -390,7 +389,7 @@ private fun DdGroupsContent(
                                         activity.persist()
                                     }
                                 )
-                                SliderPreference(
+                                SliderModePreference(
                                     title = "计划浇水",
                                     summary = "该成员负责的每日合种浇水克数",
                                     value = plannedWater,

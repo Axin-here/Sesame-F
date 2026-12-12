@@ -86,6 +86,8 @@ public class AppConfig {
 
     // 模块级开关：原先是按账号存在 BaseModel 里，现改为全局（注入进程与模块 App 共用同一份）
     private Boolean newRpc = true;
+    /** 数值设置输入方式：true 使用滑块，false 使用旧版展开输入窗口。 */
+    private Boolean sliderMode = true;
     private Boolean showToast = true;
     private Integer toastOffsetY = 0;
     private Boolean enableOnGoing = false;
@@ -107,6 +109,14 @@ public class AppConfig {
 
     public void setNewRpc(Boolean value) {
         newRpc = value;
+    }
+
+    public Boolean getSliderMode() {
+        return sliderMode;
+    }
+
+    public void setSliderMode(Boolean value) {
+        sliderMode = value;
     }
 
     public Boolean getShowToast() {

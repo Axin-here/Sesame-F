@@ -130,7 +130,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
     Scaffold(
         topBar = {
             LogTopBar(
-                title = "账号定时任务",
+                title = "定时任务",
                 onBack = { activity.saveAndFinish() }
             )
         },

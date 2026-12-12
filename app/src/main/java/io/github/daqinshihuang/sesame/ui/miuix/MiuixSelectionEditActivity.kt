@@ -63,7 +63,6 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -457,7 +456,7 @@ fun SelectionEditContent(
                                 var sliderValue by remember(opt.id) {
                                     mutableFloatStateOf((counts[opt.id] ?: defaultCount).toFloat())
                                 }
-                                SliderPreference(
+                                SliderModePreference(
                                     title = if (isCooperateList) "数量（克）" else "数量",
                                     value = sliderValue,
                                     valueRange = run {

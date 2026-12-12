@@ -80,7 +80,6 @@ import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -460,7 +459,7 @@ private fun FieldItemBody(
             var sliderValue by remember(field.code, refreshKey) {
                 mutableFloatStateOf(current.coerceIn(rangeStart, rangeEnd).toFloat())
             }
-            SliderPreference(
+            SliderModePreference(
                 title = field.name ?: "",
                 summary = if (lowerLimit != null && lowerLimit < 0) "-1 表示按最大额度" else null,
                 value = sliderValue,

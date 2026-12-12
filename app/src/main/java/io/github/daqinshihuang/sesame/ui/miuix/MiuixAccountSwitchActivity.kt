@@ -133,7 +133,7 @@ fun AccountSwitchScreen(activity: MiuixAccountSwitchActivity) {
     Scaffold(
         topBar = {
             LogTopBar(
-                title = "多账号切换",
+                title = "多号切换",
                 onBack = { activity.finish() }
             )
         },

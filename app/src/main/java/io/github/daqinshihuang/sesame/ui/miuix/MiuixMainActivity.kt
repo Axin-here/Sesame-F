@@ -925,9 +925,9 @@ fun LogRecordSettings(
         }
         var ddRuntime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true) }
         LogSwitchRow(
-            "查看钉钉运行日志", ddRuntime,
+            "钉钉日志", ddRuntime,
             onClick = { onOpenLog(LogType.DD_RUNTIME) },
-            summary = "其他钉钉运行记录只在这里展示"
+            summary = "其他钉钉日志只在这里展示"
         ) {
             ddRuntime = it
             AppConfig.INSTANCE.enableViewDdRuntimeLog = it
@@ -957,7 +957,7 @@ fun LogRecordSettings(
             // 关闭时**不清空** debug 日志：抓到的包是排查证据，要清空请到日志页点「删除」
         }
         var error by remember { mutableStateOf(AppConfig.INSTANCE.enableViewErrorLog ?: true) }
-        LogSwitchRow("查看异常日志", error, onClick = { onOpenLog(LogType.ERROR) }) {
+        LogSwitchRow("异常日志", error, onClick = { onOpenLog(LogType.ERROR) }) {
             error = it
             AppConfig.INSTANCE.enableViewErrorLog = it
             AppConfig.save()
@@ -965,7 +965,7 @@ fun LogRecordSettings(
             if (!it) FileUtil.clearLog("error")
         }
         var runtime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewRuntimeLog ?: true) }
-        LogSwitchRow("查看运行日志", runtime, onClick = { onOpenLog(LogType.RUNTIME) }) {
+        LogSwitchRow("运行日志", runtime, onClick = { onOpenLog(LogType.RUNTIME) }) {
             runtime = it
             AppConfig.INSTANCE.enableViewRuntimeLog = it
             AppConfig.save()
@@ -983,7 +983,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
         var keepDays by remember {
             mutableFloatStateOf((AppConfig.INSTANCE.logKeepDays ?: 3).coerceIn(1, 30).toFloat())
         }
-        SliderPreference(
+        SliderModePreference(
             title = "日志保留天数",
             summary = "超过 ${keepDays.roundToInt()} 天的日志自动清理",
             value = keepDays,
@@ -1001,7 +1001,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
         var maxEntries by remember {
             mutableFloatStateOf((AppConfig.INSTANCE.logMaxEntries ?: 500).coerceIn(50, 10000).toFloat())
         }
-        SliderPreference(
+        SliderModePreference(
             title = "日志窗口显示条数",
             summary = "改后重新打开日志生效",
             value = maxEntries,
@@ -1038,7 +1038,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             var resetDays by remember {
                 mutableFloatStateOf((AppConfig.INSTANCE.blacklistResetDays ?: 1).toFloat())
             }
-            SliderPreference(
+            SliderModePreference(
                 title = "黑名单重置周期",
                 summary = "到达所选周期后的 00:00 执行",
                 value = resetDays,
@@ -1348,18 +1348,25 @@ fun ConfigTab(activity: MiuixMainActivity) {
     // 模块功能：全局配置（不分账号），与上面的「按账号配置」并列放在配置页更合理
     SmallTitle(text = "模块功能")
     CardColumn {
-        // 多账号切换相关配置都是全局的，集中在这一处设置，不再分散到每个账号的独立设置里
+        // 多号切换相关配置都是全局的，集中在这一处设置，不再分散到每个账号的独立设置里
         ArrowPreference(
-            title = "多账号切换",
+            title = "多号切换",
             summary = "自动切号、账号顺序、常态保持账号等（全局生效）",
             onClick = { context.startActivity(Intent(context, MiuixAccountSwitchActivity::class.java)) }
         )
-        // 账号定时任务：按账号单独指定什么时刻跑哪些功能模块
+        // 定时任务：按账号单独指定什么时刻跑哪些功能模块
         ArrowPreference(
-            title = "账号定时任务",
+            title = "定时任务",
             summary = "按账号设置功能模块的独立定时（全局生效）",
             onClick = { context.startActivity(Intent(context, MiuixTaskScheduleActivity::class.java)) }
         )
+        // 滑块模式只影响模块 App 的数值输入方式，默认开启以保持现有行为，无需通知宿主重载。
+        var sliderMode by remember { mutableStateOf(AppConfig.INSTANCE.sliderMode ?: true) }
+        BooleanSwitch("滑块模式", sliderMode, summary = "关闭后使用窗口输入数值") {
+            AppConfig.INSTANCE.sliderMode = it
+            AppConfig.save()
+            sliderMode = it
+        }
         // 这几项原先是「按账号」存在账号配置里，现改为全局配置 AppConfig（模块级，不分账号）
         var newRpc by remember { mutableStateOf(AppConfig.INSTANCE.newRpc ?: true) }
         BooleanSwitch("使用新接口", newRpc, summary = "最低支持 v10.3.96.8100") {
@@ -1381,7 +1388,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
         val toastOffsetRange = remember {
             minOf(-1000, initialToastOffset).toFloat()..maxOf(1000, initialToastOffset).toFloat()
         }
-        SliderPreference(
+        SliderModePreference(
             title = "气泡纵向偏移",
             summary = "正数向下，负数向上",
             value = toastOffsetY,
@@ -1633,6 +1640,68 @@ fun SettingsTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
+}
+
+/**
+ * 全局数值输入控件：滑块模式开启时使用 SliderPreference，关闭时恢复旧版展开输入窗口。
+ * 两种模式共用同一份配置值，输入合法整数后立即提交，切换模式不影响已保存配置。
+ */
+@Composable
+fun SliderModePreference(
+    title: String,
+    summary: String? = null,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    valueText: String? = null,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    if (AppConfig.INSTANCE.sliderMode ?: true) {
+        SliderPreference(
+            title = title,
+            summary = summary,
+            value = value,
+            valueRange = valueRange,
+            valueText = valueText,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished
+        )
+        return
+    }
+
+    var expanded by remember(title) { mutableStateOf(false) }
+    var text by remember(title) { mutableStateOf(value.roundToInt().toString()) }
+    val displaySummary = listOfNotNull(valueText, summary).joinToString(" · ")
+    ArrowPreference(
+        title = title,
+        summary = displaySummary.ifBlank { "点击输入数值" },
+        onClick = { expanded = !expanded }
+    )
+    if (expanded) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            top.yukonga.miuix.kmp.basic.TextField(
+                value = text,
+                onValueChange = { input ->
+                    val allowNegative = valueRange.start < 0f
+                    val filtered = input.filterIndexed { index, c ->
+                        c.isDigit() || (c == '-' && index == 0 && allowNegative)
+                    }
+                    text = filtered
+                    filtered.toIntOrNull()?.let { parsed ->
+                        val value = parsed.coerceIn(
+                            valueRange.start.roundToInt(),
+                            valueRange.endInclusive.roundToInt()
+                        )
+                        onValueChange(value.toFloat())
+                        onValueChangeFinished()
+                    }
+                },
+                label = "",
+                colors = liquidTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
 }
 
 @Composable

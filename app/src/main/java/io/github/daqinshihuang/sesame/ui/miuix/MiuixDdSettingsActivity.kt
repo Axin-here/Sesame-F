@@ -28,7 +28,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -297,7 +296,7 @@ private fun DdSettingsContent(
                 var keepAliveInterval by remember {
                     mutableFloatStateOf(AccountSwitchConfig.getKeepAliveIntervalMinutes().toFloat())
                 }
-                SliderPreference(
+                SliderModePreference(
                     title = "支付宝侧保活检测间隔",
                     summary = "支付宝按此间隔检查并尝试拉起钉钉",
                     value = keepAliveInterval,

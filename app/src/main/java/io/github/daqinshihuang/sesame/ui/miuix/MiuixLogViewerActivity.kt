@@ -107,10 +107,10 @@ enum class LogType(val displayName: String) {
     OTHER("其他记录"),
     INFO("信息记录"),
     TIETIE("贴贴记录"),
-    DD_RUNTIME("钉钉运行记录"),
+    DD_RUNTIME("钉钉日志"),
     DEBUG("抓包记录"),
-    ERROR("查看异常日志"),
-    RUNTIME("查看运行日志");
+    ERROR("异常日志"),
+    RUNTIME("运行日志");
 
     /** 文件名前缀：日志按「1 小时 / 4MB」切段，形如 forest.20261208-201012.345.log */
     val prefix: String
