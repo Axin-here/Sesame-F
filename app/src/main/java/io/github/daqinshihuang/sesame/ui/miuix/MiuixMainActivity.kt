@@ -120,6 +120,9 @@ import kotlin.math.roundToInt
 /** GitHub 检测到新版更新：首页 banner 版本号后显示「有新版」；检测回调置位触发重组 */
 private val hasUpdateState = mutableStateOf(false)
 
+/** 全 App 共享的滑块模式状态：普通 Java 字段无法触发 Compose 重组，切换必须走这里。 */
+private val sliderModeState = mutableStateOf(AppConfig.INSTANCE.sliderMode ?: true)
+
 /** null 表示仍在下载校验文件或计算本机 APK 哈希 */
 private val githubBuildState = mutableStateOf<GitHubApkVerifier.State?>(null)
 
@@ -1360,12 +1363,11 @@ fun ConfigTab(activity: MiuixMainActivity) {
             summary = "按账号设置功能模块的独立定时（全局生效）",
             onClick = { context.startActivity(Intent(context, MiuixTaskScheduleActivity::class.java)) }
         )
-        // 滑块模式只影响模块 App 的数值输入方式，默认开启以保持现有行为，无需通知宿主重载。
-        var sliderMode by remember { mutableStateOf(AppConfig.INSTANCE.sliderMode ?: true) }
-        BooleanSwitch("滑块模式", sliderMode, summary = "关闭后使用窗口输入数值") {
+        // 滑块模式只影响模块 App 的数值输入方式；共享状态让所有已打开页面立即重组，无需重启。
+        BooleanSwitch("滑块模式", sliderModeState.value, summary = "关闭后使用窗口输入数值") {
             AppConfig.INSTANCE.sliderMode = it
             AppConfig.save()
-            sliderMode = it
+            sliderModeState.value = it
         }
         // 这几项原先是「按账号」存在账号配置里，现改为全局配置 AppConfig（模块级，不分账号）
         var newRpc by remember { mutableStateOf(AppConfig.INSTANCE.newRpc ?: true) }
@@ -1656,7 +1658,7 @@ fun SliderModePreference(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit
 ) {
-    if (AppConfig.INSTANCE.sliderMode ?: true) {
+    if (sliderModeState.value) {
         SliderPreference(
             title = title,
             summary = summary,
