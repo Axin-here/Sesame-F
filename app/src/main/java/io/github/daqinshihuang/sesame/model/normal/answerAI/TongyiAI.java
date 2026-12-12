@@ -7,6 +7,7 @@
  */
 package io.github.daqinshihuang.sesame.model.normal.answerAI;
 
+import io.github.daqinshihuang.sesame.util.HttpClientProvider;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import okhttp3.*;
@@ -19,8 +20,8 @@ import java.util.List;
 public class TongyiAI implements AnswerAIInterface {
 
     private final String TAG = TongyiAI.class.getSimpleName();
-    /** 复用连接池，避免每次提问都新建客户端与线程。 */
-    private static final OkHttpClient CLIENT = new OkHttpClient();
+    /** 全应用共用调度器与连接池，避免各 AI 客户端重复占用线程。 */
+    private static final OkHttpClient CLIENT = HttpClientProvider.shared();
 
     private final String url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
 

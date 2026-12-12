@@ -10,6 +10,7 @@ import android.util.DisplayMetrics;
 
 import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.util.HttpClientProvider;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -19,7 +20,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
-import okhttp3.ConnectionPool;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -44,9 +44,8 @@ public final class ReadForestRpcCall {
     private static final int SHORT_READ_TIMEOUT = 4;
     private static final int SHORT_CALL_TIMEOUT = 6;
 
-    /** 全程共用同一个 Client：内部连接池复用 keep-alive，省掉每请求一次 TLS 握手 */
-    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-            .connectionPool(new ConnectionPool(4, 5, TimeUnit.MINUTES))
+    /** 保留本接口短超时，同时与全应用共用调度器和 keep-alive 连接池。 */
+    private static final OkHttpClient CLIENT = HttpClientProvider.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT, TimeUnit.SECONDS)
             .callTimeout(CALL_TIMEOUT, TimeUnit.SECONDS)

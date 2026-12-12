@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.model.normal.answerAI;
 
+import io.github.daqinshihuang.sesame.util.HttpClientProvider;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
@@ -58,8 +59,8 @@ public class CustomAI implements AnswerAIInterface {
     /** 数字：整串匹配用于识别"模型只回了一个编号"，查找用于兜底取响应里第一个数字 */
     private static final Pattern NUMBER_PATTERN = Pattern.compile("\\d+");
 
-    /** 复用同一个 OkHttpClient（自带连接池与线程），避免每次请求都新建 */
-    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+    /** 派生客户端保留长读超时，同时共用全应用连接池与调度器。 */
+    private static final OkHttpClient CLIENT = HttpClientProvider.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)

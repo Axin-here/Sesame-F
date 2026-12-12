@@ -10,6 +10,7 @@ package io.github.daqinshihuang.sesame.model.normal.answerAI;
 import okhttp3.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import io.github.daqinshihuang.sesame.util.HttpClientProvider;
 import io.github.daqinshihuang.sesame.util.Log;
 
 import java.util.List;
@@ -23,8 +24,8 @@ import static io.github.daqinshihuang.sesame.util.JsonUtil.getValueByPath;
  */
 public class GeminiAI implements AnswerAIInterface {
     private final String TAG = GeminiAI.class.getSimpleName();
-    /** 复用连接池，避免每次提问都新建客户端与线程。 */
-    private static final OkHttpClient CLIENT = new OkHttpClient();
+    /** 全应用共用调度器与连接池，避免各 AI 客户端重复占用线程。 */
+    private static final OkHttpClient CLIENT = HttpClientProvider.shared();
 
     private final String url = "https://api.genai.gd.edu.kg/google";
 

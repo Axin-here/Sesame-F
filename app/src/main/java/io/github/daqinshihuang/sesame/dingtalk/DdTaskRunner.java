@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 
 import io.github.daqinshihuang.sesame.BuildConfig;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
  * 贴贴 / 浇水执行器。
@@ -2284,10 +2285,6 @@ public class DdTaskRunner {
     }
 
     private static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
+        TimeUtil.sleep(millis);
     }
 }

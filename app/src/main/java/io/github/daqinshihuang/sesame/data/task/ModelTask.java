@@ -68,7 +68,7 @@ public abstract class ModelTask extends Model {
 
     /**
      * 是否正在「派发一轮任务」。
-     * <p>一轮任务里模型是逐个起跑的（每个模型之间有 750ms 间隔），
+     * <p>一轮任务里模型是逐个起跑的（异步模型之间有短暂派发间隔），
      * 前一个模型刚结束、后一个还没起跑的那一小段时间里，线程表也是空的。
      * 若只看线程表，切号会在这段空窗里误判「本轮已跑完」，
      * 于是把后面还没跑的模型连同这一轮一起丢掉，账号就只剩零星几个模型在跑。
@@ -79,11 +79,24 @@ public abstract class ModelTask extends Model {
     private static final java.util.concurrent.atomic.AtomicInteger roundDispatching =
             new java.util.concurrent.atomic.AtomicInteger();
 
+    /** 保留少量核心线程；空闲核心线程同样超时回收，避免常驻数十条线程。 */
+    private static final int CORE_THREAD_COUNT = Math.min(MODEL_COUNT,
+            Math.max(2, Runtime.getRuntime().availableProcessors()));
+
+    /** 异步模型提交间隔：保留基础限流，不再每轮固定空转约 25 秒。 */
+    private static final long DISPATCH_INTERVAL_MS = 150L;
+
     /**
-     * 主任务线程池：每个模型占一条线程（core = 模型数），上限 2 倍模型数，饱和后回退到调用线程执行。
+     * 主任务线程池：上限为模型数，饱和后回退到调用线程执行。
      * <p>SynchronousQueue 不排队，故不存在「撤销已提交但尚未开始的那一轮」这种操作。
      */
-    private static final ThreadPoolExecutor MAIN_THREAD_POOL = new ThreadPoolExecutor(MODEL_COUNT, MODEL_COUNT * 2, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(), new ThreadPoolExecutor.CallerRunsPolicy());
+    private static final ThreadPoolExecutor MAIN_THREAD_POOL = new ThreadPoolExecutor(
+            CORE_THREAD_COUNT, MODEL_COUNT, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(),
+            new ThreadPoolExecutor.CallerRunsPolicy());
+
+    static {
+        MAIN_THREAD_POOL.allowCoreThreadTimeOut(true);
+    }
 
     private final Map<String, ChildModelTask> childTaskMap = new ConcurrentHashMap<>();
 
@@ -364,10 +377,11 @@ public abstract class ModelTask extends Model {
                 }
                 if (model != null) {
                     if (ModelType.TASK == model.getType()) {
-                        if (((ModelTask) model).startTask(force)) {
-                            // 带代际检查的睡眠：停止时在下一个边界结束整轮（未绑定时同 Thread.sleep）
+                        ModelTask task = (ModelTask) model;
+                        if (task.startTask(force) && !task.isSync()) {
+                            // 同步任务返回时已经跑完，不再追加等待；异步提交之间保留短暂限流
                             try {
-                                TimeUtil.sleep(750);
+                                TimeUtil.sleep(DISPATCH_INTERVAL_MS);
                             } catch (TaskCancelledException e) {
                                 return;
                             }
@@ -436,7 +450,7 @@ public abstract class ModelTask extends Model {
      * 跨账号执行要用它判断「中断前是不是有任务在跑」：
      * 有 → 切回原账号后要接着跑；没有 → 等下一轮再跑。
      * <p>
-     * 派发中的也算「在跑」：一轮任务里模型是逐个起跑的（每个之间有 750ms 间隔），
+     * 派发中的也算「在跑」：一轮任务里模型是逐个起跑的（异步模型之间有短暂派发间隔），
      * 那段空窗里线程表是空的，只看线程表会误判成「没有任务在跑」。
      */
     public static boolean isAnyTaskRunning() {
