@@ -109,9 +109,6 @@ public class AntMember extends BaseAntMember {
 
     private BooleanModelField KuaiDiFuLiJia;
 
-    /** 快递包裹游历：领裹粒橙 */
-    private BooleanModelField parcelJourney;
-
     /** 芝麻信用金豆夺宝游戏：走 SesameAlchemy 的金豆链路 */
     private BooleanModelField sesameAlchemyGoldBeanGame;
 
@@ -172,7 +169,6 @@ public class AntMember extends BaseAntMember {
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
         modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "我的快递 | 福利加", false));
-        modelFields.addField(parcelJourney = new BooleanModelField("parcelJourney", "我的快递 | 包裹游历裹粒橙", false));
         modelFields.addField(sesameAlchemyGoldBeanGame = new BooleanModelField("sesameAlchemyGoldBeanGame", "芝麻信用 | 金豆夺宝游戏", false));
         modelFields.addField(sesameAlchemy = new BooleanModelField("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", false));
         modelFields.addField(sesameAlchemySign = new BooleanModelField("sesameAlchemySign", "芝麻炼金 | 签到", false));
@@ -290,10 +286,6 @@ public class AntMember extends BaseAntMember {
                 GameCenter.run();
                 // 会员场景（xlyy_WJCNJT）宝箱领取：GameCenter 未覆盖这一步，单独补上
                 gameCenterTaskPrize();
-            }
-            // 我的快递 | 包裹游历裹粒橙
-            if (parcelJourney.getValue()) {
-                ParcelJourney.runFromExtension();
             }
             // 芝麻炼金 + 炼金金豆夺宝（任务黑名单与农场金豆夺宝共用 GoldenBeansTaskList）
             SesameAlchemy.setZhimaGameEnabled(sesameAlchemyGoldBeanGame.getValue());

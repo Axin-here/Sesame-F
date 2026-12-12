@@ -293,7 +293,7 @@ public class ConfigV2 {
             Log.record("加载配置: " + userName);
             if (configV2File.exists()) {
                 String json = FileUtil.readFromFile(configV2File);
-                JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
+                JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migrateModelConfigJson(json));
                 String formatted = INSTANCE.toSaveStr();
                 if (formatted != null && !formatted.equals(json)) {
                     // 回写允许改格式、也允许清掉代码里已删除的废弃键；其余数据差异一律保留磁盘原文
@@ -315,9 +315,10 @@ public class ConfigV2 {
                 File defaultConfigV2File = FileUtil.getDefaultConfigV2File();
                 if (defaultConfigV2File.exists()) {
                     String json = FileUtil.readFromFile(defaultConfigV2File);
-                    JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
+                    String migratedJson = migrateModelConfigJson(json);
+                    JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migratedJson);
                     Log.i(TAG, "复制新配置: " + userName);
-                    FileUtil.write2File(json, configV2File);
+                    FileUtil.write2File(migratedJson, configV2File);
                 } else {
                     INSTANCE.setModelFieldsMap(null);
                     unload();
@@ -353,6 +354,45 @@ public class ConfigV2 {
         // 记下本次同步到的文本，供 save() 判断磁盘是否被别的进程改过
         lastSyncedText = configV2File != null && configV2File.exists() ? FileUtil.readFromFile(configV2File) : null;
         return INSTANCE;
+    }
+
+    /**
+     * 包裹游历从会员扩展项拆成独立模型后，把老账号里的字段值与启用状态复制到新分组。
+     * 新分组已有 parcelJourney 时以新值为准，避免每次加载都被旧配置覆盖。
+     */
+    static String migrateModelConfigJson(String json) {
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            JsonNode parsed = mapper.readTree(json);
+            if (!(parsed instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode groupsNode = parsed.get("modelFieldsMap");
+            if (!(groupsNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode groups = (ObjectNode) groupsNode;
+            JsonNode legacyGroup = groups.get("AntMember");
+            if (!(legacyGroup instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode legacyField = legacyGroup.get("parcelJourney");
+            if (legacyField == null) {
+                return json;
+            }
+            ObjectNode target = groups.get("ParcelJourney") instanceof ObjectNode
+                    ? (ObjectNode) groups.get("ParcelJourney") : groups.putObject("ParcelJourney");
+            if (target.has("parcelJourney")) {
+                return json;
+            }
+            target.set("parcelJourney", legacyField.deepCopy());
+            if (!target.has("enable")) {
+                target.putObject("enable").put("value", legacyField.path("value").asBoolean(false));
+            }
+            return mapper.writeValueAsString(parsed);
+        } catch (Exception ignored) {
+            return json;
+        }
     }
 
     /** 当前内存里的模块总开关；未初始化或读取失败时按关闭处理 */
@@ -504,7 +544,7 @@ public class ConfigV2 {
             // 先重建为代码里的默认值再套备份，避免主文件"半解析"后的残留值混进来
             INSTANCE.setModelFieldsMap(null);
             unload();
-            JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
+            JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migrateModelConfigJson(json));
             if (configV2File != null) {
                 FileUtil.write2File(INSTANCE.toSaveStr(), configV2File);
             }

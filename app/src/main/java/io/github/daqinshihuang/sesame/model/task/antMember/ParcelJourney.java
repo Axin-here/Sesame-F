@@ -10,6 +10,7 @@ import java.util.Set;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -59,6 +60,8 @@ public class ParcelJourney extends ModelTask {
 
     private static final String FLAG_DONE = "ParcelJourney::done";
 
+    private BooleanModelField parcelJourney;
+
     /** 单个任务两段式之间的等待，抓包里真实点击间隔 0.3~11 秒 */
     private static final long STAGE_INTERVAL = 900L;
 
@@ -90,23 +93,20 @@ public class ParcelJourney extends ModelTask {
 
     @Override
     public ModelFields getFields() {
-        // 字段已全部搬到「扩展任务」里，这里不再显示任何开关
-        return new ModelFields();
+        ModelFields modelFields = new ModelFields();
+        modelFields.addField(parcelJourney = new BooleanModelField(
+                "parcelJourney", "我的快递 | 包裹游历裹粒橙", false));
+        return modelFields;
     }
 
     @Override
     public Boolean check() {
-        return true;
+        return parcelJourney.getValue();
     }
 
     @Override
     public void run() {
-        runFromExtension();
-    }
-
-    /** 由「其他任务」调用 */
-    public static void runFromExtension() {
-        new ParcelJourney().runInternal();
+        runInternal();
     }
 
     private void runInternal() {
@@ -155,7 +155,7 @@ public class ParcelJourney extends ModelTask {
                     + (actualGain > 0 ? " 实收裹力橙+" + actualGain : "")
                     + (balanceAfter >= 0 ? " 余额=" + balanceAfter : "")
                     + (remainingPending > 0 ? " 仍有待领=" + remainingPending : ""));
-            // 信息记录跟随「包裹游历」开关：本方法只在开关开启时由 AntMember 调用
+            // 信息记录跟随独立模型的「包裹游历」开关
             String info = "包裹游历📦[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]一键领取:"
                     + (receive ? "成功" : "未成功")
                     + (actualGain > 0 ? "(+" + actualGain + ")" : "")

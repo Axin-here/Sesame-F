@@ -16,6 +16,7 @@ import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
 import io.github.daqinshihuang.sesame.model.task.friend.FriendAddModel;
 import io.github.daqinshihuang.sesame.model.task.friend.FriendCleanupModel;
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMember;
+import io.github.daqinshihuang.sesame.model.task.antMember.ParcelJourney;
 import io.github.daqinshihuang.sesame.model.task.antOcean.AntOcean;
 import io.github.daqinshihuang.sesame.model.task.antOrchard.AntOrchard;
 import io.github.daqinshihuang.sesame.model.task.antSports.AntSports;
@@ -63,6 +64,7 @@ public class ModelOrder {
         clazzList.add(SesameDog.class);
         clazzList.add(SesameSports.class);
         clazzList.add(AntMember.class);
+        clazzList.add(ParcelJourney.class);
         clazzList.add(GreenFinance.class);
         clazzList.add(ConsumeGold.class);
         clazzList.add(goldenbeans.class);

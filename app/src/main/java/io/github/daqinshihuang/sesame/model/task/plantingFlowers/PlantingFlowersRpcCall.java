@@ -26,9 +26,9 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import io.github.daqinshihuang.sesame.data.task.TaskExecutionPolicy;
 import io.github.daqinshihuang.sesame.hook.AuthCodeHelper;
 import io.github.daqinshihuang.sesame.util.Log;
-import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 public class PlantingFlowersRpcCall {
 
@@ -84,14 +84,9 @@ public class PlantingFlowersRpcCall {
      * 返回 null 表示登录失败
      */
     public static LoginSession login(String manualToken) {
-        String authCode = null;
-        for (int i = 0; i < 3; i++) {
-            authCode = AuthCodeHelper.getAuthCode(APP_ID);
-            if (authCode != null && !authCode.isEmpty()) {
-                break;
-            }
-            TimeUtil.sleep(1000);
-        }
+        String authCode = TaskExecutionPolicy.executeIdempotent(3, 5000L, 1000L,
+                () -> AuthCodeHelper.getAuthCode(APP_ID),
+                code -> code != null && !code.isEmpty());
 
         String token = null;
         String uid = null;
