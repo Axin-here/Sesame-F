@@ -1241,14 +1241,14 @@ public class ApplicationHook {
 
     /**
      * 安装抓包钩子（请求 + 返回各一个），开关为「抓包记录」。
-     * <p>老接口没有 RpcBridgeExtension.rpc，故要求「使用新接口」开着；重复调用不叠加 hook。
+     * <p>老接口没有 RpcBridgeExtension.rpc，故要求「最新接口」开着；重复调用不叠加 hook。
      */
     private static synchronized void installRpcRecordHook() {
         if (!AppConfig.INSTANCE.getEnableDebugLog()) {
             return;
         }
         if (!AppConfig.INSTANCE.getNewRpc()) {
-            Log.i(TAG, "抓包需要开启「使用新接口」，已跳过");
+            Log.i(TAG, "抓包需要开启「最新接口」，已跳过");
             return;
         }
         if (rpcRequestUnhook != null || rpcResponseUnhook != null) {

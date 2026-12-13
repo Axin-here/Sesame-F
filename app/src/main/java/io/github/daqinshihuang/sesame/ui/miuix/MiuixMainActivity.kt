@@ -420,7 +420,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
     }
 
     /**
-     * 让注入进程整体重启（重新初始化并重挂 hook），用于必须重挂的开关如「使用新接口」；
+     * 让注入进程整体重启（重新初始化并重挂 hook），用于必须重挂的开关如「最新接口」；
      * 只重载 AppConfig 的 broadcastReloadConfig() 不够。
      */
     fun broadcastRestart() {
@@ -508,7 +508,7 @@ fun MainScreen(activity: MiuixMainActivity) {
 
     Scaffold(
         bottomBar = {
-            // 关闭「悬浮分页底栏」时回退到库自带的贴底导航栏
+            // 关闭「悬浮底栏」时回退到库自带的贴底导航栏
             if (!floatingNav) {
                 NavigationBar {
                     val icons = listOf(
@@ -987,8 +987,8 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             mutableFloatStateOf((AppConfig.INSTANCE.logKeepDays ?: 3).coerceIn(1, 30).toFloat())
         }
         SliderModePreference(
-            title = "日志保留天数",
-            summary = "超过 ${keepDays.roundToInt()} 天的日志自动清理",
+            title = "保留天数",
+            summary = "日志保留 ${keepDays.roundToInt()} 天 · 超过 ${keepDays.roundToInt()} 天的日志会自动清理",
             value = keepDays,
             valueRange = 1f..30f,
             valueText = "${keepDays.roundToInt()} 天",
@@ -1005,8 +1005,8 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             mutableFloatStateOf((AppConfig.INSTANCE.logMaxEntries ?: 500).coerceIn(50, 10000).toFloat())
         }
         SliderModePreference(
-            title = "日志窗口显示条数",
-            summary = "改后重新打开日志生效",
+            title = "显示条数",
+            summary = "日志显示 ${maxEntries.roundToInt()} 条 · 更改后重新打开日志生效",
             value = maxEntries,
             valueRange = 50f..10000f,
             valueText = "${maxEntries.roundToInt()} 条",
@@ -1042,8 +1042,8 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 mutableFloatStateOf((AppConfig.INSTANCE.blacklistResetDays ?: 1).toFloat())
             }
             SliderModePreference(
-                title = "黑名单重置周期",
-                summary = "到达所选周期后的 00:00 执行",
+                title = "黑名单周期",
+                summary = "黑名单周期 ${resetDays.roundToInt()} 天 · 到达所选周期后的 00:00 执行",
                 value = resetDays,
                 valueRange = 1f..30f,
                 valueText = "${resetDays.roundToInt()} 天",
@@ -1348,8 +1348,8 @@ fun ConfigTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
-    // 模块功能：全局配置（不分账号），与上面的「按账号配置」并列放在配置页更合理
-    SmallTitle(text = "模块功能")
+    // 功能：全局配置（不分账号），与上面的「按账号配置」并列放在配置页更合理
+    SmallTitle(text = "功能")
     CardColumn {
         // 多号切换相关配置都是全局的，集中在这一处设置，不再分散到每个账号的独立设置里
         ArrowPreference(
@@ -1371,7 +1371,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
         }
         // 这几项原先是「按账号」存在账号配置里，现改为全局配置 AppConfig（模块级，不分账号）
         var newRpc by remember { mutableStateOf(AppConfig.INSTANCE.newRpc ?: true) }
-        BooleanSwitch("使用新接口", newRpc, summary = "最低支持 v10.3.96.8100") {
+        BooleanSwitch("最新接口", newRpc, summary = "最低支持 v10.3.96.8100") {
             AppConfig.INSTANCE.newRpc = it
             AppConfig.save()
             newRpc = it
@@ -1391,7 +1391,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
             minOf(-1000, initialToastOffset).toFloat()..maxOf(1000, initialToastOffset).toFloat()
         }
         SliderModePreference(
-            title = "气泡纵向偏移",
+            title = "纵向偏移",
             summary = "正数向下，负数向上",
             value = toastOffsetY,
             valueRange = toastOffsetRange,
@@ -1482,18 +1482,18 @@ fun SettingsTab(activity: MiuixMainActivity) {
             activity.toggleHideIcon()
             iconHidden = activity.isIconHidden()
         }
-        var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
-        BooleanSwitch("日志查看方式切换", logViewByRun) {
-            AppConfig.INSTANCE.logViewByRun = it
-            AppConfig.save()
-            logViewByRun = it
-        }
         var darkMode by remember { mutableStateOf(AppConfig.INSTANCE.darkMode ?: false) }
         BooleanSwitch("深色模式", darkMode) {
             AppConfig.INSTANCE.darkMode = it
             AppConfig.save()
             darkMode = it
             activity.recreate()
+        }
+        var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
+        BooleanSwitch("日志查看切换", logViewByRun) {
+            AppConfig.INSTANCE.logViewByRun = it
+            AppConfig.save()
+            logViewByRun = it
         }
         var followSystem by remember { mutableStateOf(AppConfig.INSTANCE.followSystem ?: true) }
         BooleanSwitch("跟随系统设置", followSystem) {
@@ -1502,8 +1502,14 @@ fun SettingsTab(activity: MiuixMainActivity) {
             followSystem = it
             activity.recreate()
         }
+        var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
+        BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
+            AppConfig.INSTANCE.keepWifiOnWake = it
+            AppConfig.save()
+            keepWifiOnWake = it
+        }
         var batteryPerm by remember { mutableStateOf(AppConfig.INSTANCE.batteryPerm ?: true) }
-        BooleanSwitch("为支付宝申请后台运行权限", batteryPerm) {
+        BooleanSwitch("申请支付宝后台权限", batteryPerm) {
             AppConfig.INSTANCE.batteryPerm = it
             AppConfig.save()
             batteryPerm = it
@@ -1532,12 +1538,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 )
             }
         }
-        var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
-        BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
-            AppConfig.INSTANCE.keepWifiOnWake = it
-            AppConfig.save()
-            keepWifiOnWake = it
-        }
         var wakeScreenOnNetworkFail by remember { mutableStateOf(AppConfig.INSTANCE.wakeScreenOnNetworkFail ?: false) }
         BooleanSwitch("网络失败时点亮屏幕", wakeScreenOnNetworkFail, "夜间深度睡眠下亮屏可打断深度休眠，给网络重连一个机会") {
             AppConfig.INSTANCE.wakeScreenOnNetworkFail = it
@@ -1558,7 +1558,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
         SwitchPreference(
             checked = monetEnabled,
             onCheckedChange = { LiquidGlass.setMonetEnabled(context, it) },
-            title = "Monet 动态取色",
+            title = "动态取色",
             summary = if (LiquidGlass.monetSupported) {
                 "跟随系统壁纸颜色 (Android 12+)"
             } else {
@@ -1568,11 +1568,11 @@ fun SettingsTab(activity: MiuixMainActivity) {
         SwitchPreference(
             checked = floatingNavEnabled,
             onCheckedChange = { LiquidGlass.setFloatingNavEnabled(context, it) },
-            title = "悬浮分页底栏",
-            summary = "在主界面使用悬浮分页底栏；Android 13 以下效果不完整"
+            title = "悬浮底栏",
+            summary = "在主界面使用悬浮底栏；Android 13 以下效果不完整"
         )
         ArrowPreference(
-            title = "液态玻璃效果",
+            title = "液态玻璃",
             summary = when {
                 glassLevel == GlassLevel.ENHANCED && effectiveGlassLevel != glassLevel ->
                     "当前设备不支持背景模糊，已按「标准」渲染"
@@ -1596,7 +1596,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     Text(
-                        text = "液态玻璃效果",
+                        text = "液态玻璃",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         color = MiuixTheme.colorScheme.onBackground
                     )

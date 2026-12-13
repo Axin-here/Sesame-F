@@ -444,7 +444,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     var searchQuery by remember { mutableStateOf("") }
     // Runtime 页面额外支持 tag 过滤
     var selectedTag by remember { mutableStateOf<String?>(null) }
-    // 设置"日志查看方式切换"开启时,所有类目日志都按轮次聚合(每轮一格);
+    // 设置"日志查看切换"开启时,所有类目日志都按轮次聚合(每轮一格);
     // 轮次边界取自运行日志的"开始执行"时间(全局锚点),使森林/庄园/金豆/其他记录也按统一执行周期显示
     var viewMode by remember(currentTab) {
         mutableStateOf(

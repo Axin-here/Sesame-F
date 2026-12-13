@@ -13,6 +13,11 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.io.Serializable;
 import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import io.github.daqinshihuang.sesame.R;
@@ -76,13 +81,53 @@ public class ModelField<T> implements Serializable {
         try {
             value = JsonUtil.parseObject(objectValue, valueType);
         } catch (Exception e) {
-            // 配置项类型不兼容（典型：老版本或其它上游分支把该字段存成了数组/对象，
-            // 当前版本字段类型却是 Map 等）。不能让一个坏字段拖垮整份配置加载，
+            // 老版本或其它上游分支可能把同一份名单存成了不同形状：
+            // SelectModelField(Set) 序列化为数组、SelectAndCountModelField(Map) 序列化为对象，
+            // 版本/来源切换后读回就会数组↔对象不匹配。直接复位会丢掉用户已配置的白/黑名单，
+            // 先做形状迁移保住名单，再不行才复位。
+            Object migrated = migrateCollectionShape(objectValue);
+            if (migrated != null) {
+                try {
+                    value = JsonUtil.parseObject(migrated, valueType);
+                    Log.record("配置字段[" + code + "]检测到名单形状不一致，已做兼容迁移并保留已选项");
+                    return;
+                } catch (Exception ignored) {
+                    // 迁移后仍无法解析则走默认复位
+                }
+            }
+            // 配置项类型不兼容（非集合形状问题）。不能让一个坏字段拖垮整份配置加载，
             // 也不能保留进程里上一个账号残留的旧值——复位到默认值并记一条清晰日志。
             Log.err("ModelField", "配置字段[" + code + "]类型不兼容，已复位为默认值：实际="
                     + objectValue.getClass().getName() + "，期望=" + valueType, e);
             reset();
         }
+    }
+
+    /**
+     * 集合形状不兼容时的迁移（保住用户已选的名单项）：
+     * - 目标是 Map（如 SelectAndCountModelField 的 {@code Map<String,Integer>}），源是数组/List → 元素→序号。
+     * - 目标是 Set/Collection（如 SelectModelField 的 {@code Set<String>}），源是 Map/对象 → 取其 key 集合。
+     * 无法迁移时返回 null。此处 objectValue 为 Jackson 绑定出的 Java 集合（Map/List），非 JsonNode。
+     */
+    private Object migrateCollectionShape(Object objectValue) {
+        Class<?> raw = valueType == null ? null : TypeUtil.getClass(valueType);
+        if (raw == null) {
+            return null;
+        }
+        // 目标 Map，源是数组/List：元素→序号（保住已选项）
+        if (Map.class.isAssignableFrom(raw) && objectValue instanceof List) {
+            LinkedHashMap<String, Integer> map = new LinkedHashMap<>();
+            int index = 0;
+            for (Object item : (List<?>) objectValue) {
+                map.put(String.valueOf(item), index++);
+            }
+            return map;
+        }
+        // 目标 Set/Collection，源是 Map/对象：取其 key 集合（保住已选项）
+        if (Collection.class.isAssignableFrom(raw) && objectValue instanceof Map) {
+            return new ArrayList<>(((Map<?, ?>) objectValue).keySet());
+        }
+        return null;
     }
 
     @JsonIgnore

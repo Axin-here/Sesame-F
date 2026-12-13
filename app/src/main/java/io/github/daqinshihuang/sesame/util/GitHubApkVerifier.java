@@ -65,6 +65,11 @@ public final class GitHubApkVerifier {
             }
             Log.i("GitHub APK SHA-256 校验通过: " + actual);
             return State.MATCH;
+        } catch (java.io.IOException e) {
+            // 网络不佳导致下载不到校验文件是常态（返回 UNKNOWN 即可），不属于真实异常，
+            // 不应写入「异常记录」误导用户；仅在网络不可达/超时时走这里。
+            Log.i(TAG + ", APK 校验暂不可用（网络原因，已忽略）: " + e.getMessage());
+            return State.UNKNOWN;
         } catch (Throwable t) {
             Log.error(TAG, "APK 校验失败: " + t.getMessage());
             return State.UNKNOWN;

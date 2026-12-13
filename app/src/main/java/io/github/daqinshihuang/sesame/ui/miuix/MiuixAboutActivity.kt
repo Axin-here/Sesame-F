@@ -95,6 +95,11 @@ fun AboutScreen(activity: MiuixAboutActivity) {
             Spacer(Modifier.height(24.dp))
             CardColumn {
                 ArrowPreference(
+                    title = "QQ 交流群",
+                    summary = "$QQ_GROUP_NUMBER · 点击跳转 QQ 加群",
+                    onClick = { joinQQGroup(activity) }
+                )
+                ArrowPreference(
                     title = "在 GitHub 查看源码",
                     onClick = { openWebUrl(activity, "https://github.com/Daqinshihuang/Sesame-F") }
                 )
@@ -124,4 +129,46 @@ private fun openWebUrl(activity: MiuixBaseActivity, url: String) {
     } catch (e: Exception) {
         ToastUtil.show(activity, "无法打开链接")
     }
+}
+
+/** Sesame-F 官方 QQ 交流群群号（与仓库 README 一致）。 */
+private const val QQ_GROUP_NUMBER = "658552430"
+
+/** 一键加 QQ 群：优先拉起 QQ 群名片，失败则复制群号并打开 QQ，便于手动搜索加群。 */
+private fun joinQQGroup(activity: MiuixBaseActivity) {
+    // 群名片 scheme（仅凭群号即可）；部分 QQ 版本不支持时走回退。
+    val cardUri = "mqq://card/show_pslcard?src_type=internal&version=1" +
+            "&uin=$QQ_GROUP_NUMBER&card_type=group&source=qrcode"
+    try {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cardUri)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        return
+    } catch (e: Exception) {
+        // 忽略，走回退
+    }
+    copyGroupNumberAndOpenQQ(activity)
+}
+
+private fun copyGroupNumberAndOpenQQ(activity: MiuixBaseActivity) {
+    val clipboard = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as? android.content.ClipboardManager
+    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ群号", QQ_GROUP_NUMBER))
+    val launched = try {
+        val intent = activity.packageManager.getLaunchIntentForPackage("com.tencent.mobileqq")
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            activity.startActivity(intent)
+            true
+        } else {
+            false
+        }
+    } catch (e: Exception) {
+        false
+    }
+    ToastUtil.show(
+        activity,
+        if (launched) "群号 $QQ_GROUP_NUMBER 已复制，请在 QQ 中搜索加群"
+        else "未安装 QQ，群号 $QQ_GROUP_NUMBER 已复制"
+    )
 }
