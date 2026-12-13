@@ -2886,8 +2886,8 @@ public class ApplicationHook {
      * 模块与宿主使用同一个 APK 即内嵌；分别从不同 APK 加载即本地模块。
      * <p>仅靠 {@code moduleApkPath == hostCodePath} 判定会误伤 NPatch 集成/便携内置模式：
      * 该模式把模块放在宿主 {@code assets/npatch/modules/} 下，框架上报的模块 sourceDir
-     * 不一定等于宿主 base.apk，于是被误判成「本地」。这里改为「宿主 assets 内嵌标记优先，
-     * 同 APK 路径兜底」的双重判定，并打印决策日志便于后续核对。
+     * 不一定等于宿主 base.apk，于是被误判成「本地」。这里改为「宿主 assets 内嵌标记、
+     * 框架释放目录（code_cache/mods）、同 APK 路径」三重判定，并打印决策日志便于后续核对。
      */
     private static String getRuntimeInjectionMode(Context ctx) {
         String modulePath = runtimeModuleApkPath;
@@ -2903,7 +2903,18 @@ public class ApplicationHook {
             Log.i(TAG, "运行环境#注入模式=内嵌（宿主assets含内嵌模块标记） module=" + modulePath + " host=" + hostPath);
             return "内嵌";
         }
-        // 2) 模块与宿主同一个 APK → 内嵌
+        // 2) NPatch 集成/内嵌模式的运行时特征：框架把内嵌模块释放到宿主
+        //    cache/code_cache/mods/<模块包名>/<hash>.apk，并从 code_cache 加载已剥离 assets
+        //    模块的宿主副本。因此「assets 含 npatch/modules 标记」在释放后失效、「模块与宿主
+        //    同 APK」也不成立（两条旧规则都会落空而误判为本地）。命中该释放目录即内嵌。
+        if (modulePath != null && !modulePath.isEmpty()) {
+            String p = modulePath.replace('\\', '/');
+            if (p.contains("/code_cache/mods/") || p.contains("/mods/" + MODULE_PACKAGE_NAME + "/")) {
+                Log.i(TAG, "运行环境#注入模式=内嵌（框架释放目录） module=" + modulePath + " host=" + hostPath);
+                return "内嵌";
+            }
+        }
+        // 3) 模块与宿主同一个 APK → 内嵌
         if (modulePath != null && !modulePath.isEmpty()
                 && hostPath != null && !hostPath.isEmpty()) {
             try {
