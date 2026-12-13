@@ -57,17 +57,32 @@ class MiuixFriendCleanupActivity : MiuixBaseActivity() {
 @Composable
 fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
     var pending by remember { mutableStateOf<List<FriendCleanupPending>?>(null) }
+    var hint by remember { mutableStateOf("") }
     var menuTarget by remember { mutableStateOf<FriendCleanupPending?>(null) }
     val locale = LocalLocale.current.platformLocale
     LaunchedEffect(Unit) {
-        pending = withContext(Dispatchers.IO) {
-            try {
-                FriendCleanupPending.getList(activity.userId.orEmpty())
+        val uid = activity.userId.orEmpty()
+        val (list, diagnostic) = withContext(Dispatchers.IO) {
+            val loaded = try {
+                FriendCleanupPending.getList(uid)
             } catch (e: Throwable) {
                 Log.printStackTrace(e)
                 emptyList()
             }
+            val reason = if (loaded.isEmpty()) {
+                try {
+                    FriendCleanupModel.diagnoseEmpty(uid)
+                } catch (e: Throwable) {
+                    Log.printStackTrace(e)
+                    ""
+                }
+            } else {
+                ""
+            }
+            loaded to reason
         }
+        pending = list
+        hint = diagnostic
     }
 
     Scaffold(
@@ -86,7 +101,7 @@ fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (pending == null) "加载中…" else "暂无待删除好友\n开启「仅预演」跑一轮后会在这里生成名单",
+                        text = if (pending == null) "加载中…" else hint.ifEmpty { "暂无待删除好友" },
                         fontSize = 14.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )

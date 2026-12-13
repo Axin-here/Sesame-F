@@ -25,9 +25,13 @@ import io.github.daqinshihuang.sesame.model.task.antForest.AntForestRpcCall;
 import io.github.daqinshihuang.sesame.model.task.antForest.FriendCleanup;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.FixedOrRangeIntervalLimit;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.RpcIntervalLimit;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+
+import org.json.JSONObject;
 
 /**
  * 独立的好友设置分组：按保护罩剩余时间 / 周偷取能量 / 好友总能量删除好友。
@@ -200,6 +204,64 @@ public class FriendCleanupModel extends ModelTask {
             Log.err(TAG, "addWhiteList err:", t);
         }
         return false;
+    }
+
+    private static boolean fieldBool(ModelFields fields, String code) {
+        if (fields == null) {
+            return false;
+        }
+        Object field = fields.get(code);
+        return field instanceof BooleanModelField
+                && Boolean.TRUE.equals(((BooleanModelField) field).getValue());
+    }
+
+    /**
+     * 待删除名单为空时的诊断文案：根据该账号当前配置告诉用户到底缺什么。
+     *
+     * <p>总开关未开时调度器会静默跳过（{@code startTask} 在 {@code !isEnable()} 时直接返回，
+     * 不打日志），用户只看到「暂无待删除好友」会误以为是功能坏了。这里把原因直接说清楚，
+     * 区分：总开关未开 / 未启用任何删除规则 / 尚未扫描 / 已扫描但无符合条件的好友。
+     */
+    public static String diagnoseEmpty(String accountUid) {
+        try {
+            if (accountUid == null || accountUid.isEmpty()) {
+                return "账号未识别，无法生成名单";
+            }
+            ConfigV2.load(accountUid);
+            ModelFields fields = ConfigV2.INSTANCE.getModelFieldsMap().get("FriendCleanupModel");
+            if (!fieldBool(fields, "enable")) {
+                return "请先开启「好友清理」总开关\n（仅开启「仅预演」不会触发扫描）";
+            }
+            boolean anyRule = fieldBool(fields, "shieldEnable")
+                    || fieldBool(fields, "weekEnable")
+                    || fieldBool(fields, "avgEnable")
+                    || fieldBool(fields, "totalEnable");
+            if (!anyRule) {
+                return "总开关已开启，但未启用任何删除规则\n请至少开启一条：保护罩剩余超时 / 周末周偷取过低 / 日均收取过低 / 好友总能量过低";
+            }
+            // 读状态文件判断是否扫描过：扫过但 pending 为空 = 没有符合条件的好友
+            boolean scanned = false;
+            try {
+                String body = FileUtil.readFromFile(FileUtil.getFriendCleanupFile(accountUid));
+                if (!StringUtil.isEmpty(body)) {
+                    JSONObject root = new JSONObject(body);
+                    scanned = root.has("lastDailyScanDate") || root.has("lastWeekScanKey");
+                }
+            } catch (Throwable ignored) {
+            }
+            // dryRun 缺省按 true 处理（字段默认值就是 true）
+            boolean dryRun = fieldBool(fields, "dryRun")
+                    || fields == null || fields.get("dryRun") == null;
+            if (!scanned) {
+                return dryRun
+                        ? "已就绪：保持「仅预演」开启，跑一轮任务后会在这里生成名单"
+                        : "已就绪：跑一轮任务后会在这里生成名单\n（当前未开启「仅预演」，将直接删除，建议先开仅预演）";
+            }
+            return "已扫描过，但没有符合条件的好友\n可在「好友统计」查看各好友数据，或调整删除阈值后在好友分组点「执行」重扫";
+        } catch (Throwable t) {
+            Log.err(TAG, "diagnoseEmpty err:", t);
+            return "暂无待删除好友\n请开启「好友清理」总开关与至少一条删除规则，跑一轮后生成名单";
+        }
     }
 
     private void openPendingList() {
