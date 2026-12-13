@@ -68,5 +68,8 @@ public class LibXposedEntry extends XposedModule {
         } catch (Throwable ignored) {
         }
         ApplicationHook.setRuntimeFrameworkInfo(name, rootKnown, root, moduleApkPath);
+        log(4, TAG, "event=framework_info name=" + name
+                + " rootKnown=" + rootKnown + " root=" + root
+                + " moduleApkPath=" + moduleApkPath);
     }
 }

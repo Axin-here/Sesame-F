@@ -140,8 +140,11 @@ public final class PuzzleCaptchaHook {
      * 此时直接提交必然失败，表现为“第一次要手动完成”。
      */
     private static final long SLIDER_READY_POLL_INTERVAL_MS = 200L;
-    /** 中间版弹窗要等内部异步 show 完成，5 秒内都可提交。 */
-    private static final int SLIDER_READY_MAX_POLLS = 25;
+    /** 窗口已显示：等验证数据注入的最大轮数（正常几百毫秒内就绪）。 */
+    private static final int SLIDER_READY_MAX_POLLS_SHOWING = 15; // ~3s
+    /** 窗口未显示（isShowing 始终为 false 的异常弹窗 / 异步 show）：只给较短窗口，
+     *  避免每个弹窗空等 5 秒；整轮上千次会累加成数小时，占掉整轮 15% 以上。 */
+    private static final int SLIDER_READY_MAX_POLLS_NOT_SHOWING = 5; // ~1s
     private static final Map<Object, Long> sLastDirectSubmitAt =
             Collections.synchronizedMap(new WeakHashMap<>());
     /** 正在等待视图就绪的弹窗，防止 show() 多次回调时重复排队。 */
@@ -1640,10 +1643,9 @@ public final class PuzzleCaptchaHook {
     }
 
     private static void waitForSliderReady(Object dialog, View view, int poll) {
-        // 中间版 CaptchaDialog.show() 返回时窗口还没真正显示（内部异步 show），
-        // 此时立即放弃会让模式A永远不提交，所以未显示也继续轮询到超时。
-        boolean showing = !(dialog instanceof Dialog) || ((Dialog) dialog).isShowing();
-        if (showing && isSliderReady(view)) {
+        // isShowing() 在部分版本/内嵌环境下始终返回 false，不能作为就绪前置条件；
+        // 视图已附着、可见、有尺寸且验证字段已注入，才是可提交的最强信号。
+        if (isSliderReady(view)) {
             sDirectSubmitScheduled.remove(dialog);
             if (markSubmitted(dialog)) {
                 Log.i(TAG, "验证视图已就绪（等待 " + (poll * SLIDER_READY_POLL_INTERVAL_MS) + "ms），开始提交");
@@ -1651,10 +1653,15 @@ public final class PuzzleCaptchaHook {
             }
             return;
         }
-        if (poll >= SLIDER_READY_MAX_POLLS) {
+        // 中间版 CaptchaDialog.show() 返回时窗口可能还没真正显示（内部异步 show），
+        // 所以未显示也轮询一小段时间；但 isShowing 始终为 false 的异常弹窗只给短窗口，
+        // 避免每个弹窗空等 5 秒（整轮上千次 ≈ 数小时）。
+        boolean showing = !(dialog instanceof Dialog) || ((Dialog) dialog).isShowing();
+        int maxPolls = showing ? SLIDER_READY_MAX_POLLS_SHOWING : SLIDER_READY_MAX_POLLS_NOT_SHOWING;
+        if (poll >= maxPolls) {
             sDirectSubmitScheduled.remove(dialog);
             if (!showing) {
-                Log.i(TAG, "验证弹窗始终未显示，放弃自动提交（等待 "
+                Log.i(TAG, "验证弹窗未显示且视图未就绪，放弃自动提交（等待 "
                         + (poll * SLIDER_READY_POLL_INTERVAL_MS) + "ms）");
                 return;
             }

@@ -2882,23 +2882,59 @@ public class ApplicationHook {
         }
     }
 
-    /** 模块与宿主使用同一个 APK 即内嵌；分别从不同 APK 加载即本地模块。 */
+    /**
+     * 模块与宿主使用同一个 APK 即内嵌；分别从不同 APK 加载即本地模块。
+     * <p>仅靠 {@code moduleApkPath == hostCodePath} 判定会误伤 NPatch 集成/便携内置模式：
+     * 该模式把模块放在宿主 {@code assets/npatch/modules/} 下，框架上报的模块 sourceDir
+     * 不一定等于宿主 base.apk，于是被误判成「本地」。这里改为「宿主 assets 内嵌标记优先，
+     * 同 APK 路径兜底」的双重判定，并打印决策日志便于后续核对。
+     */
     private static String getRuntimeInjectionMode(Context ctx) {
         String modulePath = runtimeModuleApkPath;
-        if (ctx == null || modulePath == null || modulePath.isEmpty()) {
-            return null;
-        }
-        try {
-            String hostPath = ctx.getPackageCodePath();
-            if (hostPath == null || hostPath.isEmpty()) {
-                return null;
+        String hostPath = null;
+        if (ctx != null) {
+            try {
+                hostPath = ctx.getPackageCodePath();
+            } catch (Throwable ignored) {
             }
-            boolean embedded = new java.io.File(modulePath).getCanonicalPath()
-                    .equals(new java.io.File(hostPath).getCanonicalPath());
-            return embedded ? "内嵌" : "本地";
-        } catch (Throwable ignored) {
+        }
+        // 1) 宿主 assets 里存在内嵌模块标记 → 内嵌（NPatch 集成/便携内置等）
+        if (ctx != null && hasEmbeddedModuleMarker(ctx)) {
+            Log.i(TAG, "运行环境#注入模式=内嵌（宿主assets含内嵌模块标记） module=" + modulePath + " host=" + hostPath);
+            return "内嵌";
+        }
+        // 2) 模块与宿主同一个 APK → 内嵌
+        if (modulePath != null && !modulePath.isEmpty()
+                && hostPath != null && !hostPath.isEmpty()) {
+            try {
+                String moduleCanonical = new java.io.File(modulePath).getCanonicalPath();
+                String hostCanonical = new java.io.File(hostPath).getCanonicalPath();
+                if (moduleCanonical.equals(hostCanonical)) {
+                    Log.i(TAG, "运行环境#注入模式=内嵌（同APK） module=" + moduleCanonical + " host=" + hostCanonical);
+                    return "内嵌";
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        // 框架没上报模块路径时无法可靠判定，让 UI 只显示框架名，不硬写「本地」
+        if (modulePath == null || modulePath.isEmpty()) {
+            Log.i(TAG, "运行环境#注入模式=未知（模块路径为空） host=" + hostPath);
             return null;
         }
+        Log.i(TAG, "运行环境#注入模式=本地 module=" + modulePath + " host=" + hostPath);
+        return "本地";
+    }
+
+    /** 宿主 assets 中是否存在内嵌模块标记（NPatch 集成模式：assets/npatch/modules/）。 */
+    private static boolean hasEmbeddedModuleMarker(Context ctx) {
+        try {
+            String[] list = ctx.getAssets().list("npatch/modules");
+            if (list != null && list.length > 0) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     /**

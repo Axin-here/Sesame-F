@@ -53,11 +53,13 @@
 | [byff/Sesame-M](https://github.com/byff/Sesame-M) | 自动切号体系（轮次/常态保持/定时切号）、滑块拼图验证、解除账号限制与各任务增强 | GPL-3.0 |
 | [yu1989324402/Xu](https://github.com/yu1989324402/Xu) | 独立任务模块、MTOP 实例捕获、自动切号等能力 | GPL-3.0 |
 | [Dragon813/Sesame-GR](https://github.com/Dragon813/Sesame-GR) | 拼图处理、账号限制处理、金豆夺宝、包裹游历、芝麻炼金、更多 AI 提供商等能力 | GPL-3.0 |
+| [Loveskyfullmoon/Sesame-Lovesky](https://github.com/Loveskyfullmoon/Sesame-Lovesky) | 游乐记（体育/芝麻粒）自动完成、自动加好友多来源增强、好友清理高峰避让与限流漏收修复、FPA/ABI 适配等个人向维护成果 | GPL-3.0 |
 
 Sesame-M 与 Sesame-GR 自身又承接了更早的项目：
 
 ```
 LazyImmortal/Sesame → TKaxv-7S/Sesame-TK → Dragon813/Sesame-GR → aw1y2z/Sesame-M → Sesame-F
+aw1y2z/Sesame-M → Loveskyfullmoon/Sesame-Lovesky → Sesame-F（游乐记 / 加好友 / 清理等）
 constanline/XQuickEnergy ┐
 pansong291/XQuickEnergy  ┴→ 各分支的早期实现
 ```
@@ -103,7 +105,7 @@ pansong291/XQuickEnergy  ┴→ 各分支的早期实现
 
 ## 特别感谢
 
-- 感谢芝麻粒生态的维护者与贡献者们（TKaxv-7S、Dragon813、LazyImmortal、Fansirsqi、aw1y2z、byff、yu1989324402 等）的无私付出。
+- 感谢芝麻粒生态的维护者与贡献者们（TKaxv-7S、Dragon813、LazyImmortal、Fansirsqi、aw1y2z、byff、yu1989324402、Loveskyfullmoon 等）的无私付出。
 - 感谢早期项目 [constanline/XQuickEnergy](https://github.com/constanline/XQuickEnergy) 与 [pansong291/XQuickEnergy](https://github.com/pansong291/XQuickEnergy) 打下的基础。
 - 感谢 [MIUIX](https://github.com/compose-miuix-ui/miuix)、[libxposed](https://github.com/libxposed/api)、[LSPosed](https://github.com/LSPosed/LSPosed) 等开源组件。
 - 感谢 [c001apk](https://github.com/TG-Twilight/c001apk) 提供的液态玻璃底栏观感与交互参照。

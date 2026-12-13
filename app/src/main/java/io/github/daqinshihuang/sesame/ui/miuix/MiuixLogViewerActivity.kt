@@ -587,12 +587,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         filteredEntries.asReversed()
     }
 
-    // Runtime 页面只保留 tag 名称；条数不再挤占分类与正文空间
-    val runtimeTags = remember(entries) {
-        entries.mapNotNull { it.tag }.toSortedSet()
-    }
-
-    // 沉浸式液玻头：顶栏 + 分类条 + 搜索 + tag 过滤作为一层磨砂玻璃覆盖在列表之上，
+    // 沉浸式液玻头：顶栏 + 搜索作为一层磨砂玻璃覆盖在列表之上，
     // 列表滚动时内容从玻璃下方穿过。列表单独录制到 logBackdrop 供玻璃头采样，
     // 玻璃头自身不被录制，避免采样到自己。
     val density = LocalDensity.current
@@ -618,7 +613,10 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                 Modifier
                     .fillMaxSize()
                     .drawWithContent {
-                        if (glassActive) {
+                        // 滚动/甩动期间跳过重录整表到图形层：每帧 record 整个可滚动列表是
+                        // 滑动卡顿的主因（2.9.0 之前无玻璃头录制故更顺）。滚动中直接画内容，
+                        // 玻璃头采样停留在滚动前的画面；手指抬起、滚动结束后下一帧自动重录刷新。
+                        if (glassActive && !listState.isScrollInProgress) {
                             logBackdrop.record(
                                 density = this@drawWithContent,
                                 layoutDirection = layoutDirection,
@@ -652,11 +650,11 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                        modifier = Modifier.fillMaxSize().padding(start = 0.dp, end = 4.dp),
                         verticalArrangement = Arrangement.Top,
                         // reverseLayout 会交换内容起点/终点的 padding：top 对应列表起点（屏幕底部），
                         // bottom 对应列表终点（屏幕顶部）。按物理方向填反会导致正文穿到玻璃头下面。
-                        contentPadding = PaddingValues(top = 8.dp + listBottomPad, bottom = 8.dp + headerDp)
+                        contentPadding = PaddingValues(top = listBottomPad, bottom = 8.dp + headerDp)
                     ) {
                         itemsIndexed(
                             displayList,
@@ -698,12 +696,12 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     itemCount = displayList.size,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(top = headerDp + 8.dp, bottom = listBottomPad + 10.dp, end = 3.dp)
+                        .padding(top = headerDp + 8.dp, bottom = listBottomPad, end = 3.dp)
                         .width(12.dp)
                         .fillMaxHeight()
                 )
             }
-            // ── 上层：沉浸式玻璃头（顶栏 + 分类条 + 搜索 + tag 过滤）──
+            // ── 上层：沉浸式玻璃头（顶栏 + 分类条 + 条数 + 搜索）──
             GlassSurface(
                 backdrop = if (glassActive) logBackdrop else null,
                 modifier = Modifier
@@ -888,30 +886,13 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                 }
                             }
                         }
-                    }
-                    // ── Runtime 过滤条:按条/按轮两种模式下都提供 tag 过滤 ──
-                    if (!searchExpanded && currentTab == LogTab.RUNTIME && runtimeTags.isNotEmpty()) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp)
-                                .padding(bottom = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            TagChip(
-                                label = "全部",
-                                selected = selectedTag == null,
-                                onClick = { selectedTag = null }
-                            )
-                            for (tag in runtimeTags) {
-                                TagChip(
-                                    label = tag,
-                                    selected = selectedTag == tag,
-                                    onClick = { selectedTag = if (selectedTag == tag) null else tag }
-                                )
-                            }
-                        }
+                        // 分类下方只保留条数：共 N 条（N 取「日志设置 | 显示条数」，默认 500）
+                        Text(
+                            text = "共 $maxLogEntries 条",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp)
+                        )
                     }
                 }
             }
@@ -943,41 +924,6 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     }
 }
 
-/** Tag 过滤 Chip:圆角小药片,选中时高亮 */
-@Composable
-private fun TagChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val fg = if (selected) MiuixTheme.colorScheme.primary
-        else MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val clickable = Modifier.clickable(
-        interactionSource = remember { MutableInteractionSource() },
-        indication = null,
-        onClick = onClick
-    )
-    val chipContent: @Composable RowScope.() -> Unit = {
-        Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
-    }
-    if (selected) {
-        // 选中态与底栏液滴同观感；未选中保留扁平淡底，避免整排都是玻璃。
-        GlassCapsule(
-            modifier = Modifier.height(30.dp).then(clickable),
-            contentPadding = PaddingValues(horizontal = 10.dp),
-            content = chipContent
-        )
-    } else {
-        Row(
-            Modifier
-                .height(30.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer)
-                .then(clickable)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            content = chipContent
-        )
-    }
-}
-
 private enum class LogEntryTone { NORMAL, MUTED, ERROR }
 
 /** 按正文关键词把日志分成普通/中性/错误三档，用于时间轴圆点和错误高亮。 */
@@ -990,7 +936,7 @@ private fun logEntryTone(body: String): LogEntryTone = when {
 
 /** 参照 GR 的记录页：左侧时间 + 中间圆点竖线 + 右侧正文；封禁/失败等错误行会整行淡红高亮。 */
 @Composable
-fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
+fun LogTimelineRow(entry: LogEntry) {
     val tone = logEntryTone(entry.body)
     val dotColor = when (tone) {
         LogEntryTone.ERROR -> Color(0xFFFF3B30)
@@ -1034,16 +980,10 @@ fun LogTimelineRow(entry: LogEntry, showTag: Boolean = false) {
             )
         }
         Spacer(Modifier.width(4.dp))
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            if (showTag && !entry.tag.isNullOrBlank()) {
-                Text(
-                    text = entry.tag + ":",
-                    fontSize = 10.sp,
-                    color = MiuixTheme.colorScheme.primary
-                )
-            }
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 text = entry.body,
+                modifier = Modifier.fillMaxWidth(),
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 color = MiuixTheme.colorScheme.onBackground
@@ -1161,7 +1101,7 @@ fun RunEntryCard(
             Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for (entry in shown) {
-                    LogTimelineRow(entry, showTag = true)
+                    LogTimelineRow(entry)
                 }
             }
         }
