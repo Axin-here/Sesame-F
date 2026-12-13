@@ -268,7 +268,7 @@ public class ConfigV2 {
     public static synchronized ConfigV2 load(String userId) {
         String userName = "";
         File configV2File = null;
-        boolean inheritModuleEnabled = false;
+        Boolean inheritModuleEnabled = null;
         try {
             if (StringUtil.isEmpty(userId)) {
                 configV2File = FileUtil.getDefaultConfigV2File();
@@ -286,9 +286,9 @@ public class ConfigV2 {
             // 模块总开关是使用者对所有账号的统一意图，新配置直接沿用上一账号的开关，
             // 否则切号后会立刻提示「芝麻粒已禁用」并停摆，只能强停支付宝再开。
             boolean freshConfig = !configV2File.exists();
-            inheritModuleEnabled = freshConfig
-                    && currentUserId != null && !currentUserId.equals(userId)
-                    && isModuleEnabled();
+            // 新建账号/配置被重建时同样没有历史值：先看本进程当前账号，再看磁盘上的
+            // 「默认」模板与其它账号。直接落到代码默认值（关）会让用户看到「芝麻粒-F已禁用」。
+            inheritModuleEnabled = freshConfig ? resolveInheritedModuleEnable(userId) : null;
             currentUserId = userId;
             Log.record("加载配置: " + userName);
             if (configV2File.exists()) {
@@ -328,27 +328,37 @@ public class ConfigV2 {
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
+            // 覆盖写盘前留一份原文件，避免解析失败后用户配置彻底找不回
+            preserveBrokenConfig(configV2File);
             // 解析失败先用滚动备份兜底恢复，恢复不了才重置为默认（原来直接重置，整份配置就没了）
             if (!restoreFromBackup(configV2File, userId)) {
+                // 重置前先记下用户已有的模块总开关：代码默认值是「关」，
+                // 直接重置会让原本运行中的模块变成「已禁用」。
+                if (inheritModuleEnabled == null) {
+                    inheritModuleEnabled = resolveInheritedModuleEnable(userId);
+                }
                 Log.i(TAG, "重置配置: " + userName);
                 INSTANCE.setModelFieldsMap(null);
                 unload();
                 if (configV2File != null) {
                     FileUtil.write2File(INSTANCE.toSaveStr(), configV2File);
                 }
+            } else {
+                // 备份已恢复出用户配置，总开关以备份为准，不要用其它账号的意图覆盖它
+                inheritModuleEnabled = null;
             }
         }
         clampAllFields();
         INSTANCE.setInit(true);
         captureBaseline();
-        if (inheritModuleEnabled && configV2File != null) {
+        if (Boolean.TRUE.equals(inheritModuleEnabled) && configV2File != null) {
             BaseModel baseModel = Model.getModel(BaseModel.class);
             if (baseModel != null && !Boolean.TRUE.equals(baseModel.getEnableField().getValue())) {
                 baseModel.getEnableField().setValue(true);
                 String json = INSTANCE.toSaveStr();
                 FileUtil.write2File(json, configV2File);
                 captureBaseline();
-                Log.record("切号沿用模块总开关: 已启用 " + userName);
+                Log.record("新配置沿用模块总开关: 已启用 " + userName);
             }
         }
         // 记下本次同步到的文本，供 save() 判断磁盘是否被别的进程改过
@@ -402,6 +412,75 @@ public class ConfigV2 {
             return baseModel != null && Boolean.TRUE.equals(baseModel.getEnableField().getValue());
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** 配置 JSON 里的 BaseModel 组名（ModelConfig.code = model.getClass().getSimpleName()） */
+    private static final String BASE_MODEL_CONFIG_CODE = "BaseModel";
+
+    /**
+     * 新配置没有历史值时，模块总开关的来源：
+     * 本进程已加载的账号 → 磁盘上的「默认」模板 → 其它已有账号。
+     * 都没有返回 null，保持代码默认值（关闭）。
+     */
+    private static Boolean resolveInheritedModuleEnable(String userId) {
+        if (currentUserId != null && !currentUserId.equals(userId) && isModuleEnabled()) {
+            return Boolean.TRUE;
+        }
+        // 注意：不能调 FileUtil.getDefaultConfigV2File()，它会清掉 lastConfigUserId，
+        // 让 UI 进程后续找不到当前账号的数据目录；这里直接拼路径，只读不产生副作用。
+        File defaultFile = new File(FileUtil.MAIN_DIRECTORY_FILE, "config_v2.json");
+        if (Boolean.TRUE.equals(readModuleEnabledFromFile(defaultFile))) {
+            return Boolean.TRUE;
+        }
+        File[] dirs = FileUtil.CONFIG_DIRECTORY_FILE.listFiles();
+        if (dirs != null) {
+            for (File dir : dirs) {
+                if (!dir.isDirectory() || dir.getName().equals(userId)) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(readModuleEnabledFromFile(new File(dir, "config_v2.json")))) {
+                    return Boolean.TRUE;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 读取磁盘配置里的模块总开关；文件不存在、解析失败或缺字段时返回 null */
+    private static Boolean readModuleEnabledFromFile(File file) {
+        try {
+            if (file == null || !file.isFile()) {
+                return null;
+            }
+            JsonNode root = JsonUtil.copyMapper().readTree(FileUtil.readFromFile(file));
+            JsonNode value = root == null ? null
+                    : root.path("modelFieldsMap").path(BASE_MODEL_CONFIG_CODE).path("enable").path("value");
+            if (value == null || value.isMissingNode() || value.isNull()) {
+                return null;
+            }
+            return value.asBoolean(false);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 覆盖写盘前留一份原文件，便于用户手工找回解析失败的配置 */
+    private static void preserveBrokenConfig(File configV2File) {
+        try {
+            if (configV2File == null || !configV2File.isFile()) {
+                return;
+            }
+            String raw = FileUtil.readFromFile(configV2File);
+            if (StringUtil.isEmpty(raw)) {
+                return;
+            }
+            File badFile = new File(configV2File.getParentFile(), configV2File.getName() + ".bad");
+            if (FileUtil.write2File(raw, badFile)) {
+                Log.record("已保留无法解析的配置文件: " + badFile.getName());
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
         }
     }
 

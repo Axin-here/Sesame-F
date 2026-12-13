@@ -1154,8 +1154,8 @@ public class ApplicationHook {
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
-                    Log.record("芝麻粒-F已禁用");
-                    Toast.show("芝麻粒-F已禁用");
+                    Log.record("芝麻粒-F已关闭（配置-基础-模块开关）");
+                    Toast.show("芝麻粒-F已关闭，请到配置-基础中开启");
                     return false;
                 }
                 if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getBatteryPerm() && !init && !PermissionUtil.checkBatteryPermissions()) {
@@ -1232,6 +1232,13 @@ public class ApplicationHook {
         } catch (Throwable th) {
             Log.err(TAG, "startHandler err:", th);
             Toast.show("芝麻粒-F加载失败");
+            // 初始化异常（配置解析、钩子安装、模型初始化等）不能让任务链断掉：
+            // 补一条兜底排期，否则要等用户手动重开支付宝才会再跑，这一轮之前的执行就白做了。
+            try {
+                execDelayedHandler(FALLBACK_INTERVAL);
+                Log.record("初始化异常，已安排 " + (FALLBACK_INTERVAL / 1000) + " 秒后重试");
+            } catch (Throwable ignored) {
+            }
             return false;
         } finally {
             // 无论成功/失败/未登录，都复位守卫，允许后续（如切号）再次触发重载

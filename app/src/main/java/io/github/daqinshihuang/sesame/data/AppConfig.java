@@ -55,6 +55,8 @@ public class AppConfig {
     private Boolean enableViewErrorLog = true;
     private Boolean enableViewRuntimeLog = true;
     private Boolean logViewByRun = false;
+    /** 日志查看器：新日志到达时是否自动滚动到最新（默认开）。关闭后完全手动滚动。 */
+    private Boolean logAutoFollow = true;
     /**
      * 日志保留天数：清理时删除超过这个天数的日志文件，默认 3。
      * <p>注入进程每轮执行完会调 {@link io.github.daqinshihuang.sesame.util.FileUtil#clearLog()}，
@@ -166,6 +168,9 @@ public class AppConfig {
     public void setLogViewByRun(Boolean value) {
         logViewByRun = value;
     }
+
+    public Boolean getLogAutoFollow() { return logAutoFollow; }
+    public void setLogAutoFollow(Boolean value) { logAutoFollow = value; }
 
     public Boolean getLanguageSimplifiedChinese() {
         return languageSimplifiedChinese;

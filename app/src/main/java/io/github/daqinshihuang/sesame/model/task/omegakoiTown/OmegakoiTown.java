@@ -15,6 +15,7 @@ import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.MessageUtil;
 
 public class OmegakoiTown extends ModelTask {
     private static final String TAG = OmegakoiTown.class.getSimpleName();
@@ -113,19 +114,30 @@ public class OmegakoiTown extends ModelTask {
                             continue;
                         int amount = task.getJSONObject("reward").getInt("amount");
                         String itemId = task.getJSONObject("reward").getString("itemId");
+                        RewardType rewardType;
                         try {
-                            RewardType rewardType = RewardType.valueOf(itemId);
-                            jo = new JSONObject(OmegakoiTownRpcCall.triggerTaskReward(taskId));
-                            if (jo.optBoolean("success")) {
-                                Log.other("小镇任务🌇[" + name + "]#" + amount + "[" + rewardType.rewardName() + "]");
-                            }
+                            rewardType = RewardType.valueOf(itemId);
                         } catch (Throwable th) {
                             Log.i(TAG, "spec RewardType:" + itemId + ";未知的类型");
+                            continue;
+                        }
+                        jo = new JSONObject(OmegakoiTownRpcCall.triggerTaskReward(taskId));
+                        if (jo.optBoolean("success")) {
+                            Log.other("小镇任务🌇[" + name + "]#" + amount + "[" + rewardType.rewardName() + "]");
+                        } else if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
+                            // 服务端繁忙/远端异常：剩下的奖励这会儿也领不到，继续逐个触发只会连刷失败
+                            Log.other("小镇任务⏸服务端繁忙，本轮停止领取剩余奖励");
+                            return;
+                        } else {
+                            Log.i(TAG, "triggerTaskReward 失败 " + jo.optString("errorMessage", jo.optString("errorMsg")));
                         }
                     }
                 }
             } else {
-                Log.record(jo.optString("resultDesc", ""));
+                String desc = jo.optString("resultDesc", "");
+                if (!desc.isEmpty()) {
+                    Log.record(desc);
+                }
                 Log.i(s);
             }
         } catch (Throwable t) {
@@ -209,7 +221,10 @@ public class OmegakoiTown extends ModelTask {
                     }
                 }
             } else {
-                Log.record(jo.optString("resultDesc", ""));
+                String desc = jo.optString("resultDesc", "");
+                if (!desc.isEmpty()) {
+                    Log.record(desc);
+                }
                 Log.i(s);
             }
         } catch (Throwable t) {

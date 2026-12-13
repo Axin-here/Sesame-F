@@ -62,7 +62,8 @@ public class TaskCommon {
             msg.append("，预计").append(unban.group(1)).append("前后解封");
         }
         msg.append("（服务器提示：").append(resultDesc).append("）");
-        msg.append("；按轮次模式：本轮不再收能量、蹲点收取、好友浇水、返水");
+        msg.append("；仅本轮跳过收能量、偷能量、蹲点收取、好友浇水、返水，其余森林任务照常执行");
+        msg.append("；每轮都会重新检测，解封后当轮即恢复收能量");
         Log.forest(msg.toString());
     }
 
@@ -72,7 +73,7 @@ public class TaskCommon {
             return false;
         }
         if (forestRestrictSkipLogged.add(action)) {
-            Log.forest(action + "🚫森林已封禁，本轮跳过" + action);
+            Log.forest(action + "🚫森林已封禁，本轮跳过" + action + "（其余森林任务照常）");
         }
         return true;
     }

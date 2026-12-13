@@ -257,7 +257,9 @@ fun SelectionEditContent(
                 csmf?.add(sel.firstOrNull() ?: "", counts[sel.firstOrNull()] ?: 1)
             }
         }
-        val saved = if (userId != null) ConfigV2.save(userId, true) else false
+        // userId 为空表示「默认」配置，同样需要落盘；之前这里直接返回 false，
+        // 从「默认」进入编辑名单时改动全部丢失并提示「保存失败」。
+        val saved = ConfigV2.save(userId, true)
         Log.i("SelectionEdit", "applyAndSave: field=${field.code}, saved=$saved, value=${configField.value}")
         if (saved) {
             // 本页的保存是"退出时隐式落盘"，成功不弹气泡（失败才提示）

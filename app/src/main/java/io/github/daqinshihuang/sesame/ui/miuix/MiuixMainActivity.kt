@@ -1237,7 +1237,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
     val items = remember(refreshKey) {
         // (userId, 标题, 副标题)：标题固定为「账号N」保证单行不换行，昵称/账号放副标题
         val list = ArrayList<Triple<String?, String, String?>>()
-        list.add(Triple(null, "默认", null))
+        var accountCount = 0
         try {
             val dir = FileUtil.CONFIG_DIRECTORY_FILE
             dir.listFiles()?.forEach { configDir ->
@@ -1252,12 +1252,17 @@ fun ConfigTab(activity: MiuixMainActivity) {
                     val summary = userEntity?.let { ue ->
                         ue.showName?.let { name -> "$name: ${ue.account}" } ?: (ue.account ?: userId)
                     } ?: userId
+                    accountCount++
                     list.add(Triple(userId, label, summary))
                 }
             }
         } catch (e: Exception) {
             Log.printStackTrace(e)
         }
+        // 「默认」不是账号，只是新账号的模板；一个账号都没同步到时要说明原因，
+        // 否则用户会以为模块获取不到账号，改完设置又发现没有落盘目标。
+        list.add(0, Triple(null, "默认",
+            if (accountCount == 0) "尚未同步到支付宝账号：先在支付宝登录，并让模块运行一次" else null))
         list
     }
 
@@ -1494,6 +1499,12 @@ fun SettingsTab(activity: MiuixMainActivity) {
             AppConfig.INSTANCE.logViewByRun = it
             AppConfig.save()
             logViewByRun = it
+        }
+        var logAutoFollow by remember { mutableStateOf(AppConfig.INSTANCE.logAutoFollow ?: true) }
+        BooleanSwitch("日志自动滚动到最新", logAutoFollow) {
+            AppConfig.INSTANCE.logAutoFollow = it
+            AppConfig.save()
+            logAutoFollow = it
         }
         var followSystem by remember { mutableStateOf(AppConfig.INSTANCE.followSystem ?: true) }
         BooleanSwitch("跟随系统设置", followSystem) {

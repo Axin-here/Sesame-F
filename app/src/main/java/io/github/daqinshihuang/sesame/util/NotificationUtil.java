@@ -98,6 +98,11 @@ public class NotificationUtil {
             titleText = "芝麻粒";
             contentText = "启动中";
             mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (mNotifyManager == null) {
+                // 极少数机型/进程状态会取不到通知服务；后面 createNotificationChannel / notify 都会 NPE
+                Log.i("NotificationUtil", "取不到通知服务，跳过常驻通知");
+                return;
+            }
             Intent it = new Intent(Intent.ACTION_VIEW);
             it.setData(Uri.parse("alipays://platformapi/startapp?appId="));
             PendingIntent pi = PendingIntent.getActivity(context, 0, it,
@@ -131,17 +136,21 @@ public class NotificationUtil {
             // （正常路径随后会被 setRunning/updateLastExecText 覆盖，这里只是保证不会空）
             applyText();
             Notification mNotification = builder.build();
+            NotificationManager manager = mNotifyManager;
+            if (manager == null) {
+                return;
+            }
             if (context instanceof Service) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     foregroundMode = false;
-                    mNotifyManager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
+                    manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
                 } else {
                     foregroundMode = true;
                     ((Service) context).startForeground(NOTIFICATION_ID, mNotification);
                 }
             } else {
                 foregroundMode = false;
-                mNotifyManager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
+                manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
             }
         } catch (Exception e) {
             Log.printStackTrace(e);
@@ -370,12 +379,18 @@ public class NotificationUtil {
     @SuppressLint("NotificationPermission")
     private static void sendText() {
         try {
+            NotificationManager manager = mNotifyManager;
+            if (manager == null || builder == null) {
+                // 重载/切号窗口期 stop() 会把管理器置空，此时任务线程收尾仍可能刷新正文。
+                // 直接跳过即可，别让 NPE 打断任务收尾（日志里已出现多次这条空指针）。
+                return;
+            }
             applyText();
             if (foregroundMode) {
                 // startForeground 发布的通知槽位是 (null, id)，刷新不能带 tag，否则会变成第二条
-                mNotifyManager.notify(NOTIFICATION_ID, builder.build());
+                manager.notify(NOTIFICATION_ID, builder.build());
             } else {
-                mNotifyManager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, builder.build());
+                manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, builder.build());
             }
         } catch (Exception e) {
             Log.printStackTrace(e);

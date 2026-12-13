@@ -55,8 +55,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -478,6 +480,24 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     }
 
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // 新日志是否自动跟随到最新：reverseLayout 下索引 0 即最新一条（与右侧滚轮同向），
+    // firstVisibleItemIndex==0 表示人停在底部。不再用 canScrollBackward 判断——它在
+    // reverseLayout 下语义不稳，会出现在底部也被判为"可回滚"从而冻结更新、不再跟随。
+    var autoFollow by remember { mutableStateOf(AppConfig.INSTANCE.logAutoFollow ?: true) }
+    val atBottom by remember {
+        derivedStateOf {
+            listState.layoutInfo.visibleItemsInfo.isEmpty() || listState.firstVisibleItemIndex == 0
+        }
+    }
+    // 轮询设置页的自动跟随开关：日志页开着时改设置也能即时生效
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(500)
+            val v = AppConfig.INSTANCE.logAutoFollow ?: true
+            if (v != autoFollow) autoFollow = v
+        }
+    }
 
     // 切换分类时回到最新（列表 reverseLayout，0 即最新一条）
     LaunchedEffect(currentTab) {
@@ -510,7 +530,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
             }
             // 手动滑动/翻看历史期间冻结列表:按轮卡片高度随新增日志变化,reverseLayout 下
             // 任何内容变化都会把当前视图顶跑;用户回到底部后下一轮刷新自动补上
-            if (listState.isScrollInProgress || listState.canScrollBackward) {
+            if (!autoFollow || listState.isScrollInProgress || !atBottom) {
                 continue
             }
             lastParts = parts
@@ -522,7 +542,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // 有新日志时仅在「人就在最新处、且没有手动滑动」时跟随:
     // 手动翻看历史期间绝不改动滚动位置,否则每秒新增的日志会把你反复顶跑
     LaunchedEffect(revision) {
-        if (entries.isNotEmpty() && !listState.isScrollInProgress && !listState.canScrollBackward) {
+        if (entries.isNotEmpty() && autoFollow && !listState.isScrollInProgress && atBottom) {
             listState.scrollToItem(0)
         }
     }
@@ -880,6 +900,30 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             }
                         }
                     }
+                }
+            }
+            // 不在底部时显示「回到底部」：点击即恢复自动跟随并跳到最新一条
+            if (!atBottom && displayList.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = listBottomPad + 14.dp)
+                        .clip(CircleShape)
+                        .background(MiuixTheme.colorScheme.surface)
+                        .clickable {
+                            autoFollow = true
+                            AppConfig.INSTANCE.logAutoFollow = true
+                            AppConfig.save()
+                            scope.launch { listState.scrollToItem(0) }
+                        }
+                        .padding(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "回到底部",
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
         }

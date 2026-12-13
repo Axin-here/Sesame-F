@@ -398,23 +398,26 @@ public class AntForestV2 extends ModelTask {
 
             JSONObject selfHomeObject = energy.collectSelfEnergy();
             try {
-                JSONObject friendsObject = new JSONObject(AntForestRpcCall.queryEnergyRanking());
-                if (MessageUtil.checkResultCode(TAG, friendsObject)) {
-                    energy.collectFriendsEnergy(friendsObject, "ordinary");
-                    int pos = 20;
-                    List<String> idList = new ArrayList<>();
-                    JSONArray totalDatas = friendsObject.getJSONArray("totalDatas");
-                    while (pos < totalDatas.length()) {
-                        JSONObject friend = totalDatas.getJSONObject(pos);
-                        idList.add(friend.getString("userId"));
-                        pos++;
-                        if (pos % 20 == 0) {
-                            energy.collectFriendsEnergy(idList, "ordinary");
-                            idList.clear();
+                // 封禁期间收能量已被拦截，不必再拉好友榜，省下一次无效请求
+                if (!TaskCommon.isForestRestricted()) {
+                    JSONObject friendsObject = new JSONObject(AntForestRpcCall.queryEnergyRanking());
+                    if (MessageUtil.checkResultCode(TAG, friendsObject)) {
+                        energy.collectFriendsEnergy(friendsObject, "ordinary");
+                        int pos = 20;
+                        List<String> idList = new ArrayList<>();
+                        JSONArray totalDatas = friendsObject.getJSONArray("totalDatas");
+                        while (pos < totalDatas.length()) {
+                            JSONObject friend = totalDatas.getJSONObject(pos);
+                            idList.add(friend.getString("userId"));
+                            pos++;
+                            if (pos % 20 == 0) {
+                                energy.collectFriendsEnergy(idList, "ordinary");
+                                idList.clear();
+                            }
                         }
-                    }
-                    if (!idList.isEmpty()) {
-                        energy.collectFriendsEnergy(idList, "ordinary");
+                        if (!idList.isEmpty()) {
+                            energy.collectFriendsEnergy(idList, "ordinary");
+                        }
                     }
                 }
                 selfHomeObject = energy.collectSelfEnergy();
@@ -422,7 +425,15 @@ public class AntForestV2 extends ModelTask {
                 Log.err(TAG, "queryEnergyRanking err:", t);
             }
 
-            if (!TaskCommon.IS_ENERGY_TIME && selfHomeObject != null) {
+            // 封禁或首页查询失败时 selfHomeObject 为 null。此前这里用 `selfHomeObject != null`
+            // 兜住整段森林任务，导致一封禁就连任务列表/巡护/签到/医疗/阅读等全部不跑，
+            // 一天只剩几百克。改为回退成空对象：依赖首页数据的子任务（金球/道具/动物能量）
+            // 自然空转，其余森林任务照常执行；封禁只影响收能量/偷能量/浇水/返水。
+            if (selfHomeObject == null) {
+                selfHomeObject = new JSONObject();
+            }
+
+            if (!TaskCommon.IS_ENERGY_TIME) {
                 String whackMoleStatus = selfHomeObject.optString("whackMoleStatus");
                 if (Objects.equals("CAN_PLAY", whackMoleStatus) || Objects.equals("CAN_INITIATIVE_PLAY", whackMoleStatus) || Objects.equals("NEED_MORE_FRIENDS", whackMoleStatus)) {
                     AntForestGame.checkAndHandleWhackMole();

@@ -541,7 +541,13 @@ public class AntMemberExchange {
      */
     public static int queryPointBalance() {
         try {
-            JSONObject jo = new JSONObject(AntMemberRpcCall.queryMemberInfo());
+            String raw = AntMemberRpcCall.queryMemberInfo();
+            if (raw == null || raw.isEmpty()) {
+                // 服务端偶发空响应（夜间/风控），直接跳过，避免 new JSONObject("") 抛解析异常刷日志
+                Log.i(TAG, "queryMemberInfo 空响应，本轮跳过");
+                return -1;
+            }
+            JSONObject jo = new JSONObject(raw);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 Log.i(TAG, "queryMemberInfo 失败 " + jo.optString("desc") + " raw=" + jo.toString());
                 return -1;

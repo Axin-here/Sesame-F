@@ -132,7 +132,8 @@ public abstract class ModelTask extends Model {
                 task.run();
             } catch (TaskCancelledException e) {
                 Log.record(task.getName() + "⏹代际已作废，本轮提前结束");
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // 未知错误（含 Error）也只结束本模型本轮，绝不能把错误抛出线程导致后续收尾失真
                 Log.printStackTrace(e);
             } finally {
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
@@ -378,13 +379,19 @@ public abstract class ModelTask extends Model {
                 if (model != null) {
                     if (ModelType.TASK == model.getType()) {
                         ModelTask task = (ModelTask) model;
-                        if (task.startTask(force) && !task.isSync()) {
-                            // 同步任务返回时已经跑完，不再追加等待；异步提交之间保留短暂限流
-                            try {
-                                TimeUtil.sleep(DISPATCH_INTERVAL_MS);
-                            } catch (TaskCancelledException e) {
-                                return;
+                        // 逐模型兜底：某个模型启动时的未知异常（配置字段/钩子类缺失等）
+                        // 只跳过它自己，不能让整轮派发中断、后面的模型全部不跑。
+                        try {
+                            if (task.startTask(force) && !task.isSync()) {
+                                // 同步任务返回时已经跑完，不再追加等待；异步提交之间保留短暂限流
+                                try {
+                                    TimeUtil.sleep(DISPATCH_INTERVAL_MS);
+                                } catch (TaskCancelledException e) {
+                                    return;
+                                }
                             }
+                        } catch (Throwable t) {
+                            Log.err("ModelTask", "启动失败:" + task.getName(), t);
                         }
                     }
                 }
@@ -423,8 +430,12 @@ public abstract class ModelTask extends Model {
         io.github.daqinshihuang.sesame.model.base.TaskCommon.resetForestRestrict();
         int count = 0;
         for (Model model : targets) {
-            if (((ModelTask) model).startTask(false)) {
-                count++;
+            try {
+                if (((ModelTask) model).startTask(false)) {
+                    count++;
+                }
+            } catch (Throwable t) {
+                Log.err("ModelTask", "分组启动失败:" + model.getName(), t);
             }
         }
         return count;

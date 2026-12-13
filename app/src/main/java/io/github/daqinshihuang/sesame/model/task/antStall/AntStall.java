@@ -998,6 +998,16 @@ public class AntStall extends ModelTask {
                     return;
                 }
                 else {
+                    String code = jo.optString("code");
+                    // 600000028 被助力次数上限 / 600000029 一对一邀请受限 / 600000031 邀请过于频繁：
+                    // 对当前账号已是终态，继续给剩余好友逐个发请求只会连刷失败。
+                    if (Objects.equals("600000028", code)
+                            || Objects.equals("600000029", code)
+                            || Objects.equals("600000031", code)) {
+                        Status.flagToday("stall::shareP2PLimit::" + friendUserId);
+                        Log.farm("新村助力🛑" + jo.optString("desc", "助力受限") + "，本轮停止继续助力");
+                        return;
+                    }
                     Status.flagToday("stall::shareP2PLimit::" + friendUserId);
                 }
                 // 600000010 人传人邀请关系不存在

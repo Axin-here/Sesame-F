@@ -126,7 +126,10 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
     /**
      * 统一落盘入口：本页字段变更只写内存，退出时写一次盘；有改动走 force=true，
      * 免掉 save() 内部的全量序列化比较。
-     * <p>没有账号或写盘失败必须出声，否则改动无声消失。
+     * <p>写盘失败必须出声，否则改动无声消失。
+     * <p>userId 为空表示「默认」配置：它同样是可编辑、可落盘的模板配置，
+     * ConfigV2.save(null, ...) 会写进 config_v2.json。这里不再以「未获取到账号」拦截，
+     * 否则用户从「默认」进入后改的设置会全部丢失。
      */
     fun save() {
         val changed = ConfigV2.hasFieldChanges()
@@ -134,12 +137,6 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         if (globalChanged) {
             globalChanged = false
             ToastUtil.show(this, "全局配置已保存")
-        }
-        if (userId == null) {
-            if (changed) {
-                ToastUtil.show(this, "未获取到账号，改动未保存")
-            }
-            return
         }
         if (!changed) {
             // onPause 已静默保存时字段基线已刷新，这里仍需补发一次宿主重载通知。
@@ -162,10 +159,10 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
     private var restartPending = false
 
     private fun saveQuietly() {
-        val currentUserId = userId ?: return
+        // userId 为空时保存的是「默认」模板，与正常退出走同一条落盘路径
         if (!ConfigV2.hasFieldChanges()) return
         try {
-            if (ConfigV2.save(currentUserId, true)) {
+            if (ConfigV2.save(userId, true)) {
                 restartPending = true
             } else {
                 Log.error("MiuixGroupFields", "静默保存失败，改动尚未落盘")
