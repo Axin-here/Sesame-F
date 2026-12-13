@@ -305,7 +305,16 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     }
                 }
                 if (fields.isNotEmpty()) list.add(title to fields)
-            list
+                // 森林有数十个字段，全部放进同一个 LazyColumn item 会形成超高卡片，
+                // 在部分设备上超过可渲染尺寸后整页只剩背景。分块后让每个 item 保持有界高度，
+                // 同时保留同一张卡片内字段连续排列的样式。
+                val chunked = ArrayList<Pair<String?, MutableList<GroupFieldsRow.Field>>>()
+                list.forEach { (sectionTitle, sectionFields) ->
+                    sectionFields.chunked(12).forEachIndexed { index, fieldsChunk ->
+                        chunked.add((if (index == 0) sectionTitle else null) to fieldsChunk.toMutableList())
+                    }
+                }
+            chunked
         }
         Column(
             modifier = Modifier

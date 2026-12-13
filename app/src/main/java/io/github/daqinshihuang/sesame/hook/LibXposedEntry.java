@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.compat.XC_LoadPackage;
+import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
@@ -15,6 +16,7 @@ public class LibXposedEntry extends XposedModule {
 
     @Override
     public void onModuleLoaded(@NonNull XposedModuleInterface.ModuleLoadedParam param) {
+        reportFrameworkInfo();
         backend = new LibXposedHookBackend(this);
         XHelpers.setBackend(backend);
         log(4, TAG, "event=module_loaded api=" + getApiVersion()
@@ -24,6 +26,7 @@ public class LibXposedEntry extends XposedModule {
 
     @Override
     public void onPackageReady(@NonNull XposedModuleInterface.PackageReadyParam param) {
+        reportFrameworkInfo();
         // 某些框架可能跳过 onModuleLoaded，这里兜底注入后端。
         if (backend == null) {
             backend = new LibXposedHookBackend(this);
@@ -35,5 +38,35 @@ public class LibXposedEntry extends XposedModule {
         lpparam.processName = ApplicationHook.getCurrentProcessName(param.getPackageName());
         lpparam.classLoader = param.getClassLoader();
         new ApplicationHook().handleLoadPackage(lpparam);
+    }
+
+    private void reportFrameworkInfo() {
+        String name = null;
+        boolean rootKnown = false;
+        boolean root = false;
+        try {
+            name = getFrameworkName();
+        } catch (Throwable ignored) {
+        }
+        try {
+            long properties = getFrameworkProperties();
+            rootKnown = true;
+            root = (properties & XposedInterface.PROP_CAP_SYSTEM) != 0;
+        } catch (Throwable ignored) {
+        }
+        // LSPosed 属于 root 注入；部分实现不下发系统能力位时也不能误显示成免 root。
+        if (name != null && name.toLowerCase(java.util.Locale.ROOT).contains("lsposed")) {
+            rootKnown = true;
+            root = true;
+        }
+        String moduleApkPath = null;
+        try {
+            android.content.pm.ApplicationInfo moduleInfo = getModuleApplicationInfo();
+            if (moduleInfo != null) {
+                moduleApkPath = moduleInfo.sourceDir;
+            }
+        } catch (Throwable ignored) {
+        }
+        ApplicationHook.setRuntimeFrameworkInfo(name, rootKnown, root, moduleApkPath);
     }
 }

@@ -537,7 +537,7 @@ public class FriendWatch extends IdAndName {
         }
     }
 
-    /** 本周是否确有收取记录；没有可靠数据时周清理必须跳过，避免把旧值/空值当成 0。 */
+    /** 本周是否有可用于清理判断的统计；新装或统计不足 7 天时仍视为不可用。 */
     public static boolean hasWeekData() {
         return hasWeekData(UserIdMap.getCurrentUid());
     }
@@ -560,8 +560,20 @@ public class FriendWatch extends IdAndName {
                     continue;
                 }
                 JSONObject friend = jo.optJSONObject(id);
-                if (friend != null && friend.optInt("weekGet", 0) > 0
-                        && currentWeek.equals(friend.optString("weekKey", fileWeek))) {
+                if (friend == null || !currentWeek.equals(friend.optString("weekKey", fileWeek))) {
+                    continue;
+                }
+                if (friend.optInt("weekGet", 0) > 0) {
+                    return true;
+                }
+                // 全周没有任何正数收取也是有效结果，不能误判成“本周无数据”而跳过清理。
+                // 只有已持续统计满 7 天的当前周零记录才可参与低活跃判断；新装/缺数据仍跳过。
+                long startTimeMillis = friend.optLong("startTimeMillis", 0L);
+                if (startTimeMillis <= 0) {
+                    startTimeMillis = parseStartMillis(friend.optString("startTime", ""));
+                }
+                if (startTimeMillis > 0
+                        && System.currentTimeMillis() - startTimeMillis >= 7 * 86400_000L) {
                     return true;
                 }
             }

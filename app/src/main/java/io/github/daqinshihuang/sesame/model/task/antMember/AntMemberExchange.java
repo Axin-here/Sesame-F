@@ -40,6 +40,13 @@ public class AntMemberExchange {
     private static final int LOWER_POINT = 0;
     private static final int UPPER_POINT = 99999999;
 
+    /** 整点首次尝试后，在 5 分钟窗口内补抢；每日成功标记会阻止重复兑换。 */
+    private static final long[] SEC_KILL_ATTEMPT_OFFSETS_MS = {
+            0L, 30_000L, 60_000L, 120_000L, 180_000L, 300_000L
+    };
+    private static final long SEC_KILL_RETRY_WINDOW_MS =
+            SEC_KILL_ATTEMPT_OFFSETS_MS[SEC_KILL_ATTEMPT_OFFSETS_MS.length - 1];
+
     /* ==================== 动态全量拉库 ==================== */
 
     /** 天天兑宝贝专区（硬编码 deliveryId） */
@@ -839,27 +846,47 @@ public class AntMemberExchange {
                 }
             }
             if (best <= 0) {
-                Log.i(TAG, "秒杀时间配置无效或已过今日全部时间点，未调度");
+                Log.i(TAG, "秒杀时间配置无效，未调度");
                 return;
             }
-            long delay = best - now;
-            final String taskId = "AntMemberSecKill_" + best;
-            model.addChildTask(new ModelTask.ChildModelTask(taskId, "antMember",
-                    AntMemberExchange::executeSecKill, now + Math.max(0, delay - 500)));
-            Log.i(TAG, "已调度整点秒杀 " + bestText + "（" + (delay / 1000) + "s 后）");
+            Calendar targetTime = Calendar.getInstance();
+            targetTime.setTimeInMillis(best);
+            int targetHour = targetTime.get(Calendar.HOUR_OF_DAY);
+            int scheduledAttempts = 0;
+            for (long offset : SEC_KILL_ATTEMPT_OFFSETS_MS) {
+                long execTime = best + offset;
+                // 进程在整点后几分钟才启动时，只补排窗口内尚未错过的尝试。
+                if (execTime < now) {
+                    continue;
+                }
+                boolean lastAttempt = offset == SEC_KILL_RETRY_WINDOW_MS;
+                String taskId = "AntMemberSecKill_" + best + "_" + offset;
+                if (model.addChildTask(new ModelTask.ChildModelTask(taskId, "antMember",
+                        () -> executeSecKill(targetHour, lastAttempt), execTime))) {
+                    scheduledAttempts++;
+                }
+            }
+            if (scheduledAttempts > 0) {
+                Log.i(TAG, "已调度整点秒杀 " + bestText + "（" + Math.max(0, best - now) / 1000
+                        + "s 后，5分钟窗口内剩余" + scheduledAttempts + "次尝试）");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "scheduleSecKill err:", t);
         }
     }
 
-    /** 秒杀执行体：批量兑换当前整点 grabHour 匹配的权益，并排下一次。 */
-    public static void executeSecKill() {
+    /** 秒杀执行体：按目标整点匹配权益，补抢跨小时时也不会错配。 */
+    private static void executeSecKill(int targetHour, boolean lastAttempt) {
         try {
-            doBurstExchange();
+            doBurstExchange(targetHour);
         } catch (Throwable t) {
             Log.err(TAG, "executeSecKill err:", t);
+        } finally {
+            // 仅窗口末次尝试滚动到下一轮，避免每个补抢任务都重复创建下一轮任务。
+            if (lastAttempt) {
+                rescheduleSecKill();
+            }
         }
-        rescheduleSecKill();
     }
 
     /** 当前整点执行完后，重排下一个秒杀时间点（支持多时间点如 10:00,20:00）。 */
@@ -877,13 +904,14 @@ public class AntMemberExchange {
         }
     }
 
-    /**
-     * 整点批量兑换：拉全库后，兑换 grabHour 等于当前小时的权益各一次。
-     */
-    public static void doBurstExchange() {
+    /** 批量兑换 grabHour 等于目标小时的权益；每日成功标记避免补抢重复兑换。 */
+    private static void doBurstExchange(int hour) {
         try {
-            fetchDynamicBenefits();
-            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            // 权益库由会员主任务提前拉取并持久化。整点只做兑换，避免几十次拉库请求错过秒杀时机；
+            // 首次使用或缓存被清空时才在现场补拉。
+            if (MemberBenefitIdMap.getMap().isEmpty() || MemberBenefitIdMap.getDetailMap().isEmpty()) {
+                fetchDynamicBenefits();
+            }
             int pointBalance = queryPointBalance();
             if (pointBalance < 0) {
                 return;
@@ -944,7 +972,7 @@ public class AntMemberExchange {
 
     /* ==================== 工具方法 ==================== */
 
-    /** 计算今天下一个 HH:mm 的毫秒时间戳；已过则返回 0。 */
+    /** 计算下一个 HH:mm；整点后的 5 分钟补抢窗口内仍返回本次，完全过窗才滚动到明日。 */
     private static long nextMillisOfHourMinute(String hhmm) {
         try {
             String[] hp = hhmm.split(":");
@@ -962,8 +990,9 @@ public class AntMemberExchange {
             c.set(Calendar.SECOND, 0);
             c.set(Calendar.MILLISECOND, 0);
             long t = c.getTimeInMillis();
-            if (t <= System.currentTimeMillis()) {
-                return 0;
+            if (t + SEC_KILL_RETRY_WINDOW_MS <= System.currentTimeMillis()) {
+                c.add(Calendar.DAY_OF_YEAR, 1);
+                t = c.getTimeInMillis();
             }
             return t;
         } catch (Throwable t) {

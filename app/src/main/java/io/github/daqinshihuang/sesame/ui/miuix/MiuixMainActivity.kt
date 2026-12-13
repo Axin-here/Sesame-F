@@ -135,6 +135,11 @@ class MiuixMainActivity : MiuixBaseActivity() {
     var uiRunType by mutableStateOf<RunType>(RunType.PACKAGE)
     var hasPermission by mutableStateOf(false)
 
+    /** 宿主回包带来的真实框架信息；null 表示该部分无法可靠判断。 */
+    var frameworkName by mutableStateOf("检测中")
+    var frameworkInjection by mutableStateOf<String?>(null)
+    var frameworkRoot by mutableStateOf<Boolean?>(null)
+
     /** 日志分类同时保存在 Activity 与本地 UI 状态中，分页切换和进程重建后都能恢复。 */
     var selectedLogTab by mutableStateOf(LogTab.RUNTIME)
 
@@ -186,6 +191,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
             if (runTypeProbeTimes >= MAX_RUN_TYPE_PROBE_TIMES) {
                 // 连续探测均无激活证据才落定；框架一次 IPC 失败或宿主慢回包不会触发降级闪烁。
                 ViewAppInfo.setRunTypeByCode(RunType.DISABLE.getCode())
+                frameworkName = "未连接"
+                frameworkInjection = null
+                frameworkRoot = null
                 updateSubTitle(RunType.DISABLE)
                 return@Runnable
             }
@@ -262,6 +270,22 @@ class MiuixMainActivity : MiuixBaseActivity() {
                         runTypeProbeTimes = 0
                         handler.removeCallbacks(titleRunner)
                         updateSubTitle(RunType.MODEL)
+                        if (intent.getBooleanExtra("frameworkInfoKnown", false)) {
+                            frameworkName = intent.getStringExtra("frameworkName")
+                                ?.takeIf { it.isNotBlank() } ?: "未知"
+                            frameworkInjection = intent.getStringExtra("frameworkInjection")
+                                ?.takeIf { it.isNotBlank() }
+                            frameworkRoot = if (intent.getBooleanExtra("frameworkRootKnown", false)) {
+                                intent.getBooleanExtra("frameworkRoot", false)
+                            } else {
+                                null
+                            }
+                        } else {
+                            // App 已更新但支付宝仍运行旧宿主时，不沿用任何默认框架猜测。
+                            frameworkName = "未知"
+                            frameworkInjection = null
+                            frameworkRoot = null
+                        }
                         if (isClick) {
                             ToastUtil.show(context, "芝麻粒加载状态正常")
                             isClick = false
@@ -336,6 +360,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
         val generation = ++runTypeProbeGeneration
         runTypeProbeTimes = 0
         if (uiRunType != RunType.MODEL) {
+            frameworkName = "检测中"
+            frameworkInjection = null
+            frameworkRoot = null
             ViewAppInfo.setRunTypeByCode(RunType.PACKAGE.getCode())
             updateSubTitle(RunType.PACKAGE)
         }
@@ -702,6 +729,20 @@ fun HomeTab(activity: MiuixMainActivity) {
         StatusRow("SDK API", Build.VERSION.SDK_INT.toString())
         StatusRow("设备", MiuixMainActivity.getDeviceDisplayName())
         StatusRow("系统架构", Build.SUPPORTED_ABIS?.firstOrNull() ?: "")
+        val injection = activity.frameworkInjection
+        val frameworkDisplay = if (injection.isNullOrBlank() || activity.frameworkName.contains(injection)) {
+            activity.frameworkName
+        } else {
+            "${activity.frameworkName} $injection"
+        }
+        StatusRow(
+            when (activity.frameworkRoot) {
+                true -> "root"
+                false -> "免root"
+                null -> "框架"
+            },
+            frameworkDisplay
+        )
         val buildState = githubBuildState.value
         StatusRow(
             "GitHub 构建校验",
@@ -917,7 +958,7 @@ fun LogRecordSettings(
         }
         var tieTie by remember { mutableStateOf(AppConfig.INSTANCE.enableViewTieTieLog ?: true) }
         LogSwitchRow(
-            "查看贴贴日志", tieTie,
+            "贴贴记录", tieTie,
             onClick = { onOpenLog(LogType.TIETIE) },
             summary = "钉钉贴贴/浇水流水，仅控制展示"
         ) {
@@ -928,9 +969,9 @@ fun LogRecordSettings(
         }
         var ddRuntime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true) }
         LogSwitchRow(
-            "钉钉日志", ddRuntime,
+            "钉钉记录", ddRuntime,
             onClick = { onOpenLog(LogType.DD_RUNTIME) },
-            summary = "其他钉钉日志只在这里展示"
+            summary = "其他钉钉记录只在这里展示"
         ) {
             ddRuntime = it
             AppConfig.INSTANCE.enableViewDdRuntimeLog = it
@@ -988,10 +1029,9 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
         }
         SliderModePreference(
             title = "保留天数",
-            summary = "日志保留 ${keepDays.roundToInt()} 天 · 超过 ${keepDays.roundToInt()} 天的日志会自动清理",
+            summary = "超过 ${keepDays.roundToInt()} 天的日志会自动清理",
             value = keepDays,
             valueRange = 1f..30f,
-            valueText = "${keepDays.roundToInt()} 天",
             onValueChange = { keepDays = it },
             onValueChangeFinished = {
                 val value = keepDays.roundToInt().coerceIn(1, 30)
@@ -1006,10 +1046,9 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
         }
         SliderModePreference(
             title = "显示条数",
-            summary = "日志显示 ${maxEntries.roundToInt()} 条 · 更改后重新打开日志生效",
+            summary = "更改后重新打开日志生效",
             value = maxEntries,
             valueRange = 50f..10000f,
-            valueText = "${maxEntries.roundToInt()} 条",
             onValueChange = { maxEntries = it },
             onValueChangeFinished = {
                 val value = maxEntries.roundToInt().coerceIn(50, 10000)
@@ -1043,10 +1082,9 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             }
             SliderModePreference(
                 title = "黑名单周期",
-                summary = "黑名单周期 ${resetDays.roundToInt()} 天 · 到达所选周期后的 00:00 执行",
+                summary = "到达所选周期后的 00:00 执行",
                 value = resetDays,
                 valueRange = 1f..30f,
-                valueText = "${resetDays.roundToInt()} 天",
                 onValueChange = { resetDays = it },
                 onValueChangeFinished = {
                     AppConfig.INSTANCE.blacklistResetDays = resetDays.roundToInt().coerceIn(1, 30)
@@ -1669,6 +1707,12 @@ fun SliderModePreference(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit
 ) {
+    var expanded by remember(title) { mutableStateOf(false) }
+    var text by remember(title) { mutableStateOf(value.roundToInt().toString()) }
+    val toggleInput = {
+        text = value.roundToInt().toString()
+        expanded = !expanded
+    }
     if (sliderModeState.value) {
         SliderPreference(
             title = title,
@@ -1676,20 +1720,18 @@ fun SliderModePreference(
             value = value,
             valueRange = valueRange,
             valueText = valueText,
+            onClick = toggleInput,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished
         )
-        return
+    } else {
+        val displaySummary = listOfNotNull(valueText, summary).joinToString(" · ")
+        ArrowPreference(
+            title = title,
+            summary = displaySummary.ifBlank { "点击输入数值" },
+            onClick = toggleInput
+        )
     }
-
-    var expanded by remember(title) { mutableStateOf(false) }
-    var text by remember(title) { mutableStateOf(value.roundToInt().toString()) }
-    val displaySummary = listOfNotNull(valueText, summary).joinToString(" · ")
-    ArrowPreference(
-        title = title,
-        summary = displaySummary.ifBlank { "点击输入数值" },
-        onClick = { expanded = !expanded }
-    )
     if (expanded) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             top.yukonga.miuix.kmp.basic.TextField(

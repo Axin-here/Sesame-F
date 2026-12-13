@@ -683,6 +683,11 @@ public class AntStall extends ModelTask {
                 String taskType = task.getString("taskType");
                 JSONObject bizInfo = new JSONObject(task.getString("bizInfo"));
                 String title = bizInfo.getString("title");
+                // 黑名单只限制自动去做；用户已手动完成的任务无论是否在黑名单都应正常领奖。
+                if (Objects.equals(TaskStatus.FINISHED.name(), taskStatus)) {
+                    receiveTaskAward(taskType, title);
+                    continue;
+                }
                 //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (AntStallTaskList.getValue().contains(title)) {
                     TaskAlternative.handleGameTask(new GameTask("AntStallTaskList",

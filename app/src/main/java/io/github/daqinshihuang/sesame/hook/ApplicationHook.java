@@ -115,6 +115,12 @@ public class ApplicationHook {
     @Getter
     private static final String modelVersion = BuildConfig.VERSION_NAME;
 
+    /** 实际加载本模块的框架信息，由 libxposed 入口读取并随宿主状态回包传给首页。 */
+    private static volatile String runtimeFrameworkName;
+    private static volatile boolean runtimeFrameworkRootKnown;
+    private static volatile boolean runtimeFrameworkRoot;
+    private static volatile String runtimeModuleApkPath;
+
     private static final Map<Object, Object[]> rpcHookMap = new ConcurrentHashMap<>();
 
     private static final Map<String, PendingIntent> wakenAtTimeAlarmMap = new ConcurrentHashMap<>();
@@ -357,6 +363,13 @@ public class ApplicationHook {
 
     public static void setOffline(boolean offline) {
         ApplicationHook.offline = offline;
+    }
+
+    static void setRuntimeFrameworkInfo(String name, boolean rootKnown, boolean root, String moduleApkPath) {
+        runtimeFrameworkName = name;
+        runtimeFrameworkRootKnown = rootKnown;
+        runtimeFrameworkRoot = root;
+        runtimeModuleApkPath = moduleApkPath;
     }
 
     /** 现代框架完成模块加载后的公共初始化；框架相关日志由 LibXposedEntry 记录。 */
@@ -2869,6 +2882,25 @@ public class ApplicationHook {
         }
     }
 
+    /** 模块与宿主使用同一个 APK 即内嵌；分别从不同 APK 加载即本地模块。 */
+    private static String getRuntimeInjectionMode(Context ctx) {
+        String modulePath = runtimeModuleApkPath;
+        if (ctx == null || modulePath == null || modulePath.isEmpty()) {
+            return null;
+        }
+        try {
+            String hostPath = ctx.getPackageCodePath();
+            if (hostPath == null || hostPath.isEmpty()) {
+                return null;
+            }
+            boolean embedded = new java.io.File(modulePath).getCanonicalPath()
+                    .equals(new java.io.File(hostPath).getCanonicalPath());
+            return embedded ? "内嵌" : "本地";
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     /**
      * 激活/探活的统一回包：定向到模块包 + 带令牌，App 侧据此确认这是宿主发的而不是第三方伪造的。
      * <p>静态是因为现代框架的模块加载早于 Service.onCreate，那时还拿不到当前实例上的 {@code context}。
@@ -2891,6 +2923,16 @@ public class ApplicationHook {
             Intent reply = new Intent(ACTION_STATUS_REPLY);
             reply.setPackage(MODULE_PACKAGE_NAME);
             reply.putExtra("token", token);
+            reply.putExtra("frameworkInfoKnown", runtimeFrameworkName != null);
+            if (runtimeFrameworkName != null) {
+                reply.putExtra("frameworkName", runtimeFrameworkName);
+            }
+            reply.putExtra("frameworkRootKnown", runtimeFrameworkRootKnown);
+            reply.putExtra("frameworkRoot", runtimeFrameworkRoot);
+            String injectionMode = getRuntimeInjectionMode(ctx);
+            if (injectionMode != null) {
+                reply.putExtra("frameworkInjection", injectionMode);
+            }
             ctx.sendBroadcast(reply);
         } catch (Throwable th) {
             Log.err(TAG, "sesame sendBroadcast status err:", th);

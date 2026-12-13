@@ -70,7 +70,7 @@ public class AntKitchen {
     /**
      * @param autoCook       是否自动做美食
      * @param autoFinishTask 是否自动申报完成「浏览/签到」类任务
-     * @param blackList      用户配置的任务黑名单（按标题），命中的任务不领也不申报
+     * @param blackList      用户配置的任务黑名单（按标题），只限制自动申报，不拦截已完成任务领奖
      * @param autoBlackList  是否自动拉黑：领奖失败且列表复核未领到时把任务写进黑名单
      */
     public static void execute(boolean autoCook, boolean autoFinishTask,
@@ -269,9 +269,9 @@ public class AntKitchen {
                     AntKitchenTaskListMap.add(title, title);
                     changed = true;
                 }
-                if (blackList != null && blackList.contains(title)) {
+                if ("TODO".equals(status) && blackList != null && blackList.contains(title)) {
                     logOncePerDay("blacklist::" + title,
-                            "小鸡大厨任务[" + title + "]在黑名单中，跳过");
+                            "小鸡大厨任务[" + title + "]在黑名单中，跳过自动执行");
                     continue;
                 }
                 int awardCount = task.optInt("canReceiveAwardCount", 0);

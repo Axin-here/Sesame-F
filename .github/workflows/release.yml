@@ -200,7 +200,7 @@ jobs:
             echo "### 安装包"
             cat "$TMP/sec_apk.md"
             echo
-            echo '> Normal 为单包通吃版：基于 libxposed API 102（LSPosed 等免 Root 框架）+ 传统 Xposed API 82~93（Root / 传统框架）双入口，安装一个即可'
+            echo '> Normal 为单包通吃版：基于 libxposed API 102（NPatch、FPA、LSPosed 等现代免 Root 框架）+ 传统 Xposed API 82~93（Root / 传统框架）双入口，安装一个即可'
             echo '> 要求 Android 8.0（API 26）及以上系统'
             echo "> 对比范围：$PREV_LABEL → v$VERSION"
             echo '> 安装前请核对同目录 SHA-256 文件。'

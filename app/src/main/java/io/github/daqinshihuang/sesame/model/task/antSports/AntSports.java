@@ -753,7 +753,7 @@ public class AntSports extends ModelTask {
                                 } else {
                                     name = null;
                                 }
-                                if (cityId.equals("000000") || cityId.equals("232700") || cityId.equals("620900") || cityId.equals("653100") || cityId.equals("710100")) {
+                                if (isUnavailableCityId(cityId)) {
                                     continue;
                                 }
                                 JSONObject queryCityPathJo = new JSONObject(AntSportsRpcCall.queryCityPath(cityId));
@@ -958,7 +958,21 @@ public class AntSports extends ModelTask {
         return theme;
     }
 
+    /** 世界地图仍会下发部分已下线/占位城市，路线接口对它们固定返回 REQ_PARAM_ILLEGAL。 */
+    private static boolean isUnavailableCityId(String cityId) {
+        return StringUtil.isEmpty(cityId)
+                || "000000".equals(cityId)
+                || "232700".equals(cityId)
+                || "620900".equals(cityId)
+                || "653100".equals(cityId)
+                || "710100".equals(cityId);
+    }
+
     private JSONObject queryCityPath(String cityId) {
+        // 路线统计也走这里；统一拦截，避免只有部分调用点跳过而每轮仍产生四次无效请求。
+        if (isUnavailableCityId(cityId)) {
+            return null;
+        }
         JSONObject city = null;
         try {
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryCityPath(cityId));
@@ -1096,7 +1110,7 @@ public class AntSports extends ModelTask {
             JSONArray cityList = theme.getJSONArray("cityList");
             for (int i = 0; i < cityList.length(); i++) {
                 String cityId = cityList.getJSONObject(i).getString("cityId");
-                if (cityId.equals("000000") || cityId.equals("232700") || cityId.equals("620900") || cityId.equals("653100") || cityId.equals("710100")) {
+                if (isUnavailableCityId(cityId)) {
                     continue;
                 }
                 JSONObject city = queryCityPath(cityId);
@@ -2040,8 +2054,8 @@ public class AntSports extends ModelTask {
             }
             // 抢好友信息记录：能量/卡币/健康分/步数/我家好友
             clubInfo(joBubble);
-            JSONObject mainRoom = joBubble.getJSONObject("mainRoom");
-            if (mainRoom.has("bubbleList")) {
+            JSONObject mainRoom = joBubble.optJSONObject("mainRoom");
+            if (mainRoom != null && mainRoom.has("bubbleList")) {
                 JSONArray bubbleList = mainRoom.getJSONArray("bubbleList");
                 for (int k = 0; k < bubbleList.length(); k++) {
                     String bubbleId = bubbleList.getJSONObject(k).getString("bubbleId");
@@ -2477,8 +2491,13 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.build(branchId, mapId, multiNum));
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
-                JSONObject data = jsonResult.getJSONObject("data");
-                JSONObject endStageInfo = data.getJSONObject("endStageInfo");
+                JSONObject data = jsonResult.optJSONObject("data");
+                JSONObject endStageInfo = data == null ? null : data.optJSONObject("endStageInfo");
+                if (endStageInfo == null) {
+                    // 建造完成/活动切换时服务端可能不返回进度；无法确认是否消耗能量，安全停止本轮。
+                    Log.i("悦动健康🧾能量泵[" + mapName + "]建造响应缺少进度，本轮停止");
+                    return 0;
+                }
                 int buildingEnergyFinal = endStageInfo.optInt("buildingEnergyFinal");
                 String buildingId = endStageInfo.optString("buildingId");
                 int endbuildingEnergyProcess = endStageInfo.optInt("buildingEnergyProcess");

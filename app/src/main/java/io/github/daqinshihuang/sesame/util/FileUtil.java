@@ -579,6 +579,10 @@ public class FileUtil {
     public static File getMemberBenefitIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "memberBenefit.json");
     }
+
+    public static File getMemberBenefitDetailMapFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "memberBenefitDetail.json");
+    }
     
     public static File getPromiseSimpleTemplateIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "promiseSimpleTemplate.json");

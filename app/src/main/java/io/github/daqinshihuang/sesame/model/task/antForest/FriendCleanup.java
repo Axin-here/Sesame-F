@@ -144,9 +144,13 @@ public final class FriendCleanup {
             }
             boolean weekDataReliable = FriendWatch.hasWeekData(selfId);
 
+            List<String> scanRules = new ArrayList<>();
+            if (dailyDue && shieldEnable) scanRules.add("保护罩");
+            if (dailyDue && avgEnable) scanRules.add("日均收取");
+            if (dailyDue && totalEnable) scanRules.add("总能量");
+            if (weekDue && weekEnable) scanRules.add("周偷取");
             Log.record("好友清理🧹开始扫描：好友" + friends.size() + "人"
-                    + (dailyDue ? "，保护罩/日均收取/总能量" : "")
-                    + (weekDue ? "，周偷取" : "")
+                    + (scanRules.isEmpty() ? "" : "，实际规则[" + String.join("/", scanRules) + "]")
                     + (dryRun ? "（预演，不删除）" : ""));
 
             long shieldThresholdMs = Math.max(1, shieldHours) * 3600_000L;
@@ -227,7 +231,7 @@ public final class FriendCleanup {
             }
 
             if (weekDue && weekEnable && !weekDataReliable) {
-                Log.record("好友清理⏭本周还没有偷取记录，跳过周条件（避免把整周数据误判为0）");
+                Log.record("好友清理⏭本周统计尚未覆盖完整7天，跳过周条件（避免把缺失数据误判为0）");
             }
             if (shieldFailed > 0) {
                 Log.record("好友清理⚠️保护罩查询失败" + shieldFailed + "人，已跳过这些好友");
