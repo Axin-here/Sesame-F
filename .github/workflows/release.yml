@@ -143,24 +143,51 @@ jobs:
           RE_FIX='^(fix|bugfix|hotfix)(\([^)]*\))?[:：][[:space:]]*(.+)$'
           RE_OPT='^(refactor|perf|opt|optimize|improve|style)(\([^)]*\))?[:：][[:space:]]*(.+)$'
           RE_CHORE='^(chore|build|ci|docs|test|release|deps|revert)(\([^)]*\))?[:：][[:space:]]*(.+)$'
-          : > "$TMP/new.md"; : > "$TMP/opt.md"; : > "$TMP/fix.md"; : > "$TMP/chore.md"
-          while IFS= read -r subject; do
-            [[ -z "$subject" ]] && continue
-            text="$subject"
-            if [[ "$subject" =~ $RE_NEW ]]; then
-              cat_file="new"; text="${BASH_REMATCH[3]}"
-            elif [[ "$subject" =~ $RE_FIX ]]; then
-              cat_file="fix"; text="${BASH_REMATCH[3]}"
-            elif [[ "$subject" =~ $RE_OPT ]]; then
-              cat_file="opt"; text="${BASH_REMATCH[3]}"
-            else
-              cat_file="chore"
-              if [[ "$subject" =~ $RE_CHORE ]]; then
-                text="${BASH_REMATCH[3]}"
+          # 更新说明来源优先级：
+          #   1) 仓库内手写的 changelog/v<版本>.md —— 详细分条（新增/优化/修复），发布前由维护者编写；
+          #   2) 找不到时回退为按提交标题自动归类，并在 Actions 里打警告，提醒补写详细说明。
+          BODY="$TMP/body.md"
+          if [[ -f "changelog/v$VERSION.md" ]]; then
+            echo "使用手写更新说明: changelog/v$VERSION.md"
+            cat "changelog/v$VERSION.md" > "$BODY"
+          else
+            echo "::warning title=缺少详细更新说明::未找到 changelog/v$VERSION.md，已回退为按提交标题自动生成"
+            : > "$TMP/new.md"; : > "$TMP/opt.md"; : > "$TMP/fix.md"; : > "$TMP/chore.md"
+            while IFS= read -r subject; do
+              [[ -z "$subject" ]] && continue
+              text="$subject"
+              if [[ "$subject" =~ $RE_NEW ]]; then
+                cat_file="new"; text="${BASH_REMATCH[3]}"
+              elif [[ "$subject" =~ $RE_FIX ]]; then
+                cat_file="fix"; text="${BASH_REMATCH[3]}"
+              elif [[ "$subject" =~ $RE_OPT ]]; then
+                cat_file="opt"; text="${BASH_REMATCH[3]}"
+              else
+                cat_file="chore"
+                if [[ "$subject" =~ $RE_CHORE ]]; then
+                  text="${BASH_REMATCH[3]}"
+                fi
               fi
-            fi
-            echo "- $text" >> "$TMP/$cat_file.md"
-          done < <(git log --first-parent --pretty=tformat:'%s' "${RANGE[@]}" 2>/dev/null || true)
+              echo "- $text" >> "$TMP/$cat_file.md"
+            done < <(git log --first-parent --pretty=tformat:'%s' "${RANGE[@]}" 2>/dev/null || true)
+            {
+              echo "## 更新内容"
+              echo
+              if [[ ! -s "$TMP/new.md" && ! -s "$TMP/opt.md" && ! -s "$TMP/fix.md" && ! -s "$TMP/chore.md" ]]; then
+                echo "本次发布无功能变更。"
+                echo
+              fi
+              for pair in "新增:new" "优化:opt" "修复:fix" "内部调整:chore"; do
+                label="${pair%%:*}"
+                file="${pair##*:}"
+                if [[ -s "$TMP/$file.md" ]]; then
+                  echo "### $label"
+                  cat "$TMP/$file.md"
+                  echo
+                fi
+              done
+            } > "$BODY"
+          fi
 
           # 安装包：单个全架构双入口包，文件名 + SHA-256
           APK="app/build/outputs/apk/normal/release/Sesame-F-Normal-v$VERSION-signed.apk"
@@ -168,21 +195,8 @@ jobs:
           echo "- 单包通吃版：\`$(basename "$APK")\` — SHA-256 \`$SHA\`" > "$TMP/sec_apk.md"
 
           {
-            echo "## 更新内容"
+            cat "$BODY"
             echo
-            if [[ ! -s "$TMP/new.md" && ! -s "$TMP/opt.md" && ! -s "$TMP/fix.md" && ! -s "$TMP/chore.md" ]]; then
-              echo "本次发布无功能变更。"
-              echo
-            fi
-            for pair in "新增:new" "优化:opt" "修复:fix" "内部调整:chore"; do
-              label="${pair%%:*}"
-              file="${pair##*:}"
-              if [[ -s "$TMP/$file.md" ]]; then
-                echo "### $label"
-                cat "$TMP/$file.md"
-                echo
-              fi
-            done
             echo "### 安装包"
             cat "$TMP/sec_apk.md"
             echo
