@@ -18,6 +18,7 @@ LEGACY_PACKAGES = (
     "io.github.aw1y2z.sesame",
     "com.surexu.sesame",
     "io.github.Dragon813.sesame",
+    "com.xse.sesame",
 )
 SOURCE_PACKAGE_ROOT = Path("app/src/main/java")
 SKIP_DIRS = {

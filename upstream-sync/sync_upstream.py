@@ -33,6 +33,8 @@ REMOTES = {
     "remote-byff": "https://github.com/byff/Sesame-M.git",
     "remote-xu": "https://github.com/yu1989324402/Xu.git",
     "remote-gr": "https://github.com/Dragon813/Sesame-GR.git",
+    "remote-lovesky": "https://github.com/Loveskyfullmoon/Sesame-Lovesky.git",
+    "remote-xccado": "https://github.com/xccado/Xu.git",
 }
 
 
