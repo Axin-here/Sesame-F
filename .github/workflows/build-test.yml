@@ -3,6 +3,8 @@ name: Build Test APK
 # 测试专用构建：只出签名 APK 并上传到 Actions Artifact，不创建 tag、不发布 Release。
 # 供性能/功能真机验证使用；验证通过后再走 release.yml 走正式发版流程。
 on:
+  push:
+    branches: ['test/**']
   workflow_dispatch:
     inputs:
       version:
