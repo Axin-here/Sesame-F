@@ -16,6 +16,9 @@
     },
     "remote-lovesky": {
       "commit": "f109ec57a6145e83c8c9c489036bb1f67b0ed3fd"
+    },
+    "remote-xccado": {
+      "commit": "27b879e217c71da8b216e809419a07457d52fcce"
     }
   }
 }
