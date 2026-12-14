@@ -597,6 +597,11 @@ public class AntStall extends ModelTask {
                     if (MessageUtil.isRiskControl(jo)) {
                         return;
                     }
+                    // 接口失效（1004 请求不合法）：对所有好友都会失败，提前终止本轮，避免逐个撞同一失败
+                    if ("1004".equals(jo.optString("errorTip", "").trim())
+                            || "1004".equals(jo.optString("error", "").trim())) {
+                        return;
+                    }
                     continue;
                 }
                 JSONObject seatsMap = jo.optJSONObject("seatsMap");
