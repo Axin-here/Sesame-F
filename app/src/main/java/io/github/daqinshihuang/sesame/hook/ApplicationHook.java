@@ -42,6 +42,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodReplacement;
@@ -361,6 +362,9 @@ public class ApplicationHook {
     /** 主进程"模块初始化开始"标记是否已打印（供日志查看器按轮分组，每个主进程加载周期只打一次） */
     private static volatile boolean initStartLogged = false;
 
+    /** Application.attach 与目标 Service 共用宿主初始化，任意一路先到达都只执行一次。 */
+    private static final AtomicBoolean hostContextInitialized = new AtomicBoolean();
+
     public static void setOffline(boolean offline) {
         ApplicationHook.offline = offline;
     }
@@ -471,26 +475,19 @@ public class ApplicationHook {
                 Log.i("模块初始化开始");
             }
 
-            XHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                    context = (Context) param.args[0];
-                    alipayVersion = new AlipayVersion(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
-                    try {
-                        AlipayMiniMarkHelper.init(classLoader);
-                        AuthCodeHelper.init(classLoader);
-                        // 小程序抓包（游戏等小程序数据）：与日志页「抓包记录」共用开关
-                        MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
-                        installDeferredNetworkHook();
-                        // 同步调用：异步写法会被当成不阻塞，实际这里会等初始化完成
-                        // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
-                        installFeatureHooks();
-                    } catch (Exception e) {
-                        Log.printStackTrace(e);
+            try {
+                XHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        initializeHostContext((Context) param.args[0]);
+                        super.afterHookedMethod(param);
                     }
-                    super.afterHookedMethod(param);
-                }
-            });
+                });
+                Log.i(TAG, "hook Application.attach installed");
+            } catch (Throwable t) {
+                // 首枚 Hook 失败不能跳过其余 Hook；目标 Service.onCreate 会补做宿主初始化。
+                Log.err(TAG, "hook Application.attach err, waiting for service fallback:", t);
+            }
             try {
                 XHelpers.findAndHookMethod("com.alipay.mobile.nebulaappproxy.api.rpc.H5AppRpcUpdate", classLoader, "matchVersion", classLoader.loadClass(ClassUtil.H5PAGE_NAME), Map.class, String.class, XC_MethodReplacement.returnConstant(false));
             } catch (Throwable t) {
@@ -641,6 +638,9 @@ public class ApplicationHook {
                         // 2. 兜底赋值全局 context（对应 Kotlin appContext 的二次赋值）
                         context = appService.getApplicationContext(); // 获取应用全局上下文，更新全局变量
                         service = appService; // 存储 Service 实例，供后续复用
+
+                        // Application.attach Hook 注册失败或回调被错过时，目标 Service 仍保证完整初始化。
+                        initializeHostContext(context);
 
                         // 3. 调用 registerBroadcastReceiver，传入参数 Context（appService）
                         // 这里的 appService 就是对应 Kotlin registerBroadcastReceiver(appContext!!) 的参数
@@ -897,6 +897,36 @@ public class ApplicationHook {
             } catch (Throwable t) {
                 Log.err(TAG, "hook MiscUtils err:", t);
             }
+            Log.i(TAG, "load success: " + lpparam.packageName + " proc=" + lpparam.processName + " hooked=" + hooked);
+        }
+    }
+
+    /**
+     * 初始化依赖宿主 Context 的功能。正常由 Application.attach 触发；若该 Hook 注册失败或回调
+     * 已经错过，则由 RuntimePowerService.onCreate 兜底，避免整个模块只剩一条初始化起点日志。
+     */
+    private void initializeHostContext(Context baseContext) {
+        if (baseContext == null || !hostContextInitialized.compareAndSet(false, true)) {
+            return;
+        }
+        context = baseContext;
+        try {
+            alipayVersion = new AlipayVersion(context.getPackageManager()
+                    .getPackageInfo(context.getPackageName(), 0).versionName);
+        } catch (Throwable t) {
+            // 版本读取失败不应阻断与版本无关的核心 Hook；需要旧版分支的功能仍按默认新版处理。
+            Log.err(TAG, "read host version err:", t);
+        }
+        try {
+            AlipayMiniMarkHelper.init(classLoader);
+            AuthCodeHelper.init(classLoader);
+            // 小程序抓包（游戏等小程序数据）：与日志页「抓包记录」共用开关
+            MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
+            installDeferredNetworkHook();
+            // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
+            installFeatureHooks();
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#initializeHostContext", t);
         }
     }
 
@@ -2976,7 +3006,13 @@ public class ApplicationHook {
             }
             reply.putExtra("frameworkRootKnown", runtimeFrameworkRootKnown);
             reply.putExtra("frameworkRoot", runtimeFrameworkRoot);
-            String injectionMode = getRuntimeInjectionMode(ctx);
+            String injectionMode = null;
+            try {
+                injectionMode = getRuntimeInjectionMode(ctx);
+            } catch (Throwable th) {
+                // 注入模式只是展示信息，识别失败不能连带丢掉宿主在线回包。
+                Log.err(TAG, "detect runtime injection mode err:", th);
+            }
             if (injectionMode != null) {
                 reply.putExtra("frameworkInjection", injectionMode);
             }

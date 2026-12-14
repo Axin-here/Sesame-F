@@ -16,7 +16,7 @@ public class LibXposedEntry extends XposedModule {
 
     @Override
     public void onModuleLoaded(@NonNull XposedModuleInterface.ModuleLoadedParam param) {
-        reportFrameworkInfo();
+        reportFrameworkInfoSafely();
         backend = new LibXposedHookBackend(this);
         XHelpers.setBackend(backend);
         log(4, TAG, "event=module_loaded api=" + getApiVersion()
@@ -26,7 +26,7 @@ public class LibXposedEntry extends XposedModule {
 
     @Override
     public void onPackageReady(@NonNull XposedModuleInterface.PackageReadyParam param) {
-        reportFrameworkInfo();
+        reportFrameworkInfoSafely();
         // 某些框架可能跳过 onModuleLoaded，这里兜底注入后端。
         if (backend == null) {
             backend = new LibXposedHookBackend(this);
@@ -38,6 +38,18 @@ public class LibXposedEntry extends XposedModule {
         lpparam.processName = ApplicationHook.getCurrentProcessName(param.getPackageName());
         lpparam.classLoader = param.getClassLoader();
         new ApplicationHook().handleLoadPackage(lpparam);
+    }
+
+    /** 环境识别只用于首页展示，任何框架实现差异都不能中断真正的模块加载。 */
+    private void reportFrameworkInfoSafely() {
+        try {
+            reportFrameworkInfo();
+        } catch (Throwable t) {
+            try {
+                log(6, TAG, "event=framework_info_failed", t);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void reportFrameworkInfo() {
