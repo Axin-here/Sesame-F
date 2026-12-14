@@ -955,9 +955,6 @@ fun LogRecordSettings(
             if (!it) FileUtil.clearLog("forest")
         }
         ModuleLogSwitch(LogType.MODULE_FRIEND, null, onReloadConfig, onOpenLog)
-        ModuleLogSwitch(LogType.MODULE_PROTECT, null, onReloadConfig, onOpenLog)
-        ModuleLogSwitch(LogType.MODULE_SPECIES, null, onReloadConfig, onOpenLog)
-        ModuleLogSwitch(LogType.MODULE_OCEAN, null, onReloadConfig, onOpenLog)
         var farm by remember { mutableStateOf(AppConfig.INSTANCE.enableFarmLog ?: true) }
         LogSwitchRow("庄园记录", farm, onClick = { onOpenLog(LogType.FARM) }) {
             farm = it
@@ -966,8 +963,6 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("farm")
         }
-        ModuleLogSwitch(LogType.MODULE_STALL, null, onReloadConfig, onOpenLog)
-        ModuleLogSwitch(LogType.MODULE_ORCHARD, null, onReloadConfig, onOpenLog)
         var goldenBeans by remember { mutableStateOf(AppConfig.INSTANCE.enableGoldenBeansLog ?: true) }
         LogSwitchRow("金豆记录", goldenBeans, onClick = { onOpenLog(LogType.GOLDENBEANS) }) {
             goldenBeans = it
@@ -976,8 +971,6 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("goldenbeans")
         }
-        ModuleLogSwitch(LogType.MODULE_SPORTS, null, onReloadConfig, onOpenLog)
-        ModuleLogSwitch(LogType.MODULE_MEMBER, null, onReloadConfig, onOpenLog)
         var other by remember { mutableStateOf(AppConfig.INSTANCE.enableOtherLog ?: true) }
         LogSwitchRow("其他记录", other, onClick = { onOpenLog(LogType.OTHER) }) {
             other = it
@@ -996,23 +989,12 @@ fun LogRecordSettings(
         }
         var tieTie by remember { mutableStateOf(AppConfig.INSTANCE.enableViewTieTieLog ?: true) }
         LogSwitchRow(
-            "贴贴记录", tieTie,
+            "贴浇记录", tieTie,
             onClick = { onOpenLog(LogType.TIETIE) },
             summary = "钉钉贴贴/浇水流水，仅控制展示"
         ) {
             tieTie = it
             AppConfig.INSTANCE.enableViewTieTieLog = it
-            AppConfig.save()
-            onReloadConfig()
-        }
-        var ddRuntime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true) }
-        LogSwitchRow(
-            "钉钉记录", ddRuntime,
-            onClick = { onOpenLog(LogType.DD_RUNTIME) },
-            summary = "其他钉钉记录只在这里展示"
-        ) {
-            ddRuntime = it
-            AppConfig.INSTANCE.enableViewDdRuntimeLog = it
             AppConfig.save()
             onReloadConfig()
         }

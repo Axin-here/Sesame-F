@@ -112,7 +112,7 @@ enum class LogType(val displayName: String) {
     GOLDENBEANS("金豆记录"),
     OTHER("其他记录"),
     INFO("信息记录"),
-    TIETIE("贴贴记录"),
+    TIETIE("贴浇记录"),
     DD_RUNTIME("钉钉记录"),
     DEBUG("抓包记录"),
     ERROR("异常日志"),
@@ -173,20 +173,12 @@ enum class LogType(val displayName: String) {
 enum class LogTab(val label: String, val types: List<LogType>) {
     TOTAL("总记录", listOf(LogType.TOTAL)),
     FOREST("森林", listOf(LogType.FOREST)),
-    FRIEND("好友", listOf(LogType.MODULE_FRIEND)),
-    PROTECT("保护", listOf(LogType.MODULE_PROTECT)),
-    SPECIES("物种", listOf(LogType.MODULE_SPECIES)),
-    OCEAN("海洋", listOf(LogType.MODULE_OCEAN)),
     FARM("庄园", listOf(LogType.FARM)),
-    STALL("新村", listOf(LogType.MODULE_STALL)),
-    ORCHARD("农场", listOf(LogType.MODULE_ORCHARD)),
     GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
-    SPORTS("运动", listOf(LogType.MODULE_SPORTS)),
-    MEMBER("会员", listOf(LogType.MODULE_MEMBER)),
     OTHER("其他", listOf(LogType.OTHER)),
+    FRIEND("好友", listOf(LogType.MODULE_FRIEND)),
     INFO("信息", listOf(LogType.INFO)),
-    TIETIE("贴贴", listOf(LogType.TIETIE)),
-    DD_RUNTIME("钉钉", listOf(LogType.DD_RUNTIME)),
+    TIETIE("贴浇", listOf(LogType.TIETIE)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
     RUNTIME("运行", listOf(LogType.RUNTIME));
@@ -201,13 +193,11 @@ enum class LogTab(val label: String, val types: List<LogType>) {
             OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
             INFO -> AppConfig.INSTANCE.enableInfoLog ?: true
             TIETIE -> AppConfig.INSTANCE.enableViewTieTieLog ?: true
-            DD_RUNTIME -> AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true
             DEBUG -> (AppConfig.INSTANCE.enableDebugLog ?: false) ||
                     (AppConfig.INSTANCE.gameAutoCapture ?: true)
             ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true
             RUNTIME -> AppConfig.INSTANCE.enableViewRuntimeLog ?: true
-            FRIEND, PROTECT, SPECIES, OCEAN, MEMBER, ORCHARD, STALL, SPORTS ->
-                AppConfig.INSTANCE.isModuleLogEnabled(name)
+            FRIEND -> AppConfig.INSTANCE.isModuleLogEnabled(name)
         }
 
     companion object {
