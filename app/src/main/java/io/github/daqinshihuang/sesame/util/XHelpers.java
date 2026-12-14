@@ -7,8 +7,11 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 框架无关的反射与 Hook 兼容工具。
@@ -20,6 +23,16 @@ public class XHelpers {
 
     /** 由现代或传统框架入口注入；业务代码不直接依赖任何一套 Xposed API。 */
     private static volatile HookBackend sBackend;
+
+    /**
+     * callMethod / callStaticMethod 的 Method 查找缓存。
+     * <p>key 用弱引用持有目标 Class，宿主类被 GC 后不会被缓存阻止 ClassLoader 回收；
+     * 命中时省去每次 getDeclaredMethods + 参数匹配的反射开销。
+     */
+    private static final Map<MethodCacheKey, Method> CALL_METHOD_CACHE = new ConcurrentHashMap<>();
+
+    /** 缓存硬上限：达到即整体清空，兜底僵尸 key 与异常膨胀（也顺带释放 argTypes 的强引用）。 */
+    private static final int MAX_METHOD_CACHE_SIZE = 1024;
 
     public static void setBackend(HookBackend backend) {
         sBackend = backend;
@@ -89,6 +102,11 @@ public class XHelpers {
         try {
             m.setAccessible(true);
             return m.invoke(obj, args);
+        } catch (IllegalArgumentException e) {
+            // 对象与 Method 声明类不匹配，通常是宿主热修复/插件化换了 ClassLoader，
+            // 旧 Method 已失效，清空缓存让下次重新查找。
+            CALL_METHOD_CACHE.clear();
+            throw new RuntimeException("callMethod failed: " + name, e);
         } catch (Exception e) {
             throw new RuntimeException("callMethod failed: " + name, e);
         }
@@ -99,6 +117,9 @@ public class XHelpers {
         try {
             m.setAccessible(true);
             return m.invoke(null, args);
+        } catch (IllegalArgumentException e) {
+            CALL_METHOD_CACHE.clear();
+            throw new RuntimeException("callStaticMethod failed: " + name, e);
         } catch (Exception e) {
             throw new RuntimeException("callStaticMethod failed: " + name, e);
         }
@@ -232,15 +253,24 @@ public class XHelpers {
 
     private static Method findMethodBestMatch(Class<?> clazz, String name, Object[] args, boolean staticOnly) {
         Class<?>[] argTypes = getArgTypes(args);
+        MethodCacheKey key = new MethodCacheKey(clazz, name, argTypes, staticOnly);
+        Method cached = CALL_METHOD_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
         Method m = searchMethods(clazz, name, argTypes, staticOnly, true);
-        if (m != null) {
-            return m;
+        if (m == null) {
+            m = searchMethods(clazz, name, argTypes, staticOnly, false);
         }
-        m = searchMethods(clazz, name, argTypes, staticOnly, false);
-        if (m != null) {
-            return m;
+        if (m == null) {
+            throw new RuntimeException("No method " + name + " matching args in " + clazz.getName());
         }
-        throw new RuntimeException("No method " + name + " matching args in " + clazz.getName());
+        m.setAccessible(true);
+        if (CALL_METHOD_CACHE.size() >= MAX_METHOD_CACHE_SIZE) {
+            CALL_METHOD_CACHE.clear();
+        }
+        CALL_METHOD_CACHE.put(key, m);
+        return m;
     }
 
     private static Method searchMethods(Class<?> clazz, String name, Class<?>[] argTypes, boolean staticOnly, boolean declaredOnly) {
@@ -325,5 +355,51 @@ public class XHelpers {
         PRIMITIVE_BOX.put(short.class, Short.class);
         PRIMITIVE_BOX.put(byte.class, Byte.class);
         PRIMITIVE_BOX.put(char.class, Character.class);
+    }
+
+    /** 手动清空 Method 缓存：宿主重启 / ClassLoader 变化关键节点可调用。 */
+    public static void clearCallMethodCache() {
+        CALL_METHOD_CACHE.clear();
+    }
+
+    /** Method 缓存 key：弱引用持有目标 Class，按 identity 区分不同 ClassLoader 的同名类。 */
+    private static final class MethodCacheKey {
+        private final WeakReference<Class<?>> clazz;
+        private final String name;
+        private final Class<?>[] argTypes;
+        private final boolean staticOnly;
+        private final int hash;
+
+        MethodCacheKey(Class<?> clazz, String name, Class<?>[] argTypes, boolean staticOnly) {
+            this.clazz = new WeakReference<>(clazz);
+            this.name = name;
+            this.argTypes = argTypes;
+            this.staticOnly = staticOnly;
+            this.hash = 31 * (31 * (31 * System.identityHashCode(clazz) + name.hashCode())
+                    + (staticOnly ? 1 : 0)) + Arrays.hashCode(argTypes);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof MethodCacheKey)) {
+                return false;
+            }
+            MethodCacheKey that = (MethodCacheKey) o;
+            Class<?> a = this.clazz.get();
+            Class<?> b = that.clazz.get();
+            // 任一 Class 已被 GC 视为不相等；僵尸 key 不会命中，由上限兜底清理
+            return a != null && a == b
+                    && staticOnly == that.staticOnly
+                    && name.equals(that.name)
+                    && Arrays.equals(argTypes, that.argTypes);
+        }
     }
 }
