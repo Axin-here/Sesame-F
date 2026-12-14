@@ -52,6 +52,10 @@ public class AppConfig {
      * 否则「多记点日志」会顺带变成「开放远程执行」。
      */
     private Boolean enableDebugLog = false;
+    /** 小程序抓包总开关：只控制网络记录，不开放 /debugHandler 或共享调试令牌。 */
+    private Boolean gameAutoCapture = true;
+    /** 手动抓包会话：仅在 gameAutoCapture 与本项同时开启时记录，停止后立即生效。 */
+    private Boolean gameCaptureActive = false;
     private Boolean enableViewErrorLog = true;
     private Boolean enableViewRuntimeLog = true;
     private Boolean logViewByRun = false;
@@ -65,6 +69,10 @@ public class AppConfig {
     private Integer logKeepDays = 3;
     /** 日志窗口显示条数上限：查看器初始读多少条、超出丢弃最早多少条，默认 500 */
     private Integer logMaxEntries = 500;
+    /** 总记录及各模块分类记录开关，未显式设置时默认开启。 */
+    private java.util.Map<String, Boolean> moduleLogFlags = new java.util.HashMap<>();
+    /** 日志顶部分类顺序，保存 LogTab.name 的逗号分隔列表；新分类自动追加。 */
+    private String logTabOrder = "";
     /** 黑名单重置：到达指定周期的 00:00 后，清空所有账号配置中的黑名单勾选项 */
     private Boolean blacklistResetEnabled = false;
     private Integer blacklistResetDays = 1;
@@ -220,6 +228,12 @@ public class AppConfig {
     public Boolean getEnableDebugLog() { return enableDebugLog; }
     public void setEnableDebugLog(Boolean value) { enableDebugLog = value; }
 
+    public Boolean getGameAutoCapture() { return gameAutoCapture; }
+    public void setGameAutoCapture(Boolean value) { gameAutoCapture = value; }
+
+    public Boolean getGameCaptureActive() { return gameCaptureActive; }
+    public void setGameCaptureActive(Boolean value) { gameCaptureActive = value; }
+
     public Boolean getEnableViewErrorLog() { return enableViewErrorLog; }
     public void setEnableViewErrorLog(Boolean value) { enableViewErrorLog = value; }
 
@@ -231,6 +245,21 @@ public class AppConfig {
 
     public Integer getLogMaxEntries() { return logMaxEntries; }
     public void setLogMaxEntries(Integer value) { logMaxEntries = value; }
+
+    public String getLogTabOrder() { return logTabOrder; }
+    public void setLogTabOrder(String value) { logTabOrder = value; }
+
+    public boolean isModuleLogEnabled(String code) {
+        Boolean value = moduleLogFlags == null ? null : moduleLogFlags.get(code);
+        return value == null || value;
+    }
+
+    public void setModuleLogEnabled(String code, boolean enabled) {
+        if (moduleLogFlags == null) {
+            moduleLogFlags = new java.util.HashMap<>();
+        }
+        moduleLogFlags.put(code, enabled);
+    }
 
     public Boolean getBlacklistResetEnabled() { return blacklistResetEnabled; }
     public void setBlacklistResetEnabled(Boolean value) {

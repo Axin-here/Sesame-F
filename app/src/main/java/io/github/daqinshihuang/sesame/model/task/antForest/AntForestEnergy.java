@@ -37,10 +37,13 @@ final class AntForestEnergy {
 
     private static final String TAG = AntForestEnergy.class.getSimpleName();
 
-    /** 串行化真正的收取请求，确保首个封禁回包之后的排队线程不会继续发送。 */
-    private static final Object COLLECT_REQUEST_LOCK = new Object();
-
     private final AntForestV2 host;
+
+    /** 抢点时段（蹲点集中触发）临时放开的森林子任务并发上限，与 SystemChildTaskExecutor 对齐 */
+    private static final int BOOST_CHILD_TASK_THREADS =
+            io.github.daqinshihuang.sesame.data.task.SystemChildTaskExecutor.BOOST_CHILD_TASK_THREADS;
+    /** 抢点并发放开的持续窗口（毫秒）：覆盖蹲点集中触发到收取完成 */
+    private static final long BOOST_CONCURRENCY_WINDOW_MS = 60_000L;
 
     AntForestEnergy(AntForestV2 host) {
         this.host = host;
@@ -275,6 +278,11 @@ final class AntForestEnergy {
             }
         } catch (Throwable t) {
             Log.printStackTrace(t);
+            // 网络错误包没有 now 字段:返回 null 让调用方跳过,
+            // 否则错误对象会被当主页继续解析,错误级联到下游
+            if (userHomeObject == null || !userHomeObject.has("now")) {
+                return null;
+            }
         }
         return userHomeObject;
     }
@@ -296,6 +304,10 @@ final class AntForestEnergy {
             // 对时偏差喂给 offsetTimeMath 即可，不写日志
         } catch (Throwable t) {
             Log.printStackTrace(t);
+            // 同 querySelfHome:缺 now 视为无效响应,返回 null
+            if (userHomeObject == null || !userHomeObject.has("now")) {
+                return null;
+            }
         }
         return userHomeObject;
     }
@@ -719,6 +731,10 @@ final class AntForestEnergy {
                 int tryCount = collectEnergyEntity.addTryCount();
                 int collected = 0;
                 long startTime;
+                // 入口先判封禁：有封禁直接退出，不进间隔门控、不发请求（对齐 Lovesky/M/Xu/byff 的安全模型）。
+                if (blockForestCollectIfBanned(null)) {
+                    return;
+                }
                 synchronized (host.collectEnergyLockLimit) {
                     long sleep;
                     if (needDouble) {
@@ -736,15 +752,11 @@ final class AntForestEnergy {
                     startTime = System.currentTimeMillis();
                     host.collectEnergyLockLimit.setForce(startTime);
                 }
-                // 同一时刻只允许一个收取请求在途；首个封禁回包会设置停止标记，后续排队线程直接退出。
-                synchronized (COLLECT_REQUEST_LOCK) {
-                    if (blockForestCollectIfBanned(null)) {
-                        return;
-                    }
-                    ApplicationHook.requestObject(rpcEntity, 0, 0);
-                    if (blockForestCollectIfBanned(rpcEntity.getResponseString())) {
-                        return;
-                    }
+                // 间隔门控后并发发出收取请求（不再全局串行）：首个封禁回包会置 hasErrorWait，
+                // 后续线程在方法入口 / 这里的二次检查直接退出，仅极少量在途请求可能漏出（与竞品一致）。
+                ApplicationHook.requestObject(rpcEntity, 0, 0);
+                if (blockForestCollectIfBanned(rpcEntity.getResponseString())) {
+                    return;
                 }
                 long spendTime = System.currentTimeMillis() - startTime;
                 if (host.balanceNetworkDelay.getValue()) {
@@ -1092,6 +1104,11 @@ final class AntForestEnergy {
         return false;
     }
 
+    /** 蹲点抢点触发：临时放开 CE 组（蹲点+收取同组）并发，窗口过后自动恢复。重复调用只刷新窗口。 */
+    private void boostCollectConcurrency() {
+        host.boostChildConcurrency("CE", BOOST_CHILD_TASK_THREADS, BOOST_CONCURRENCY_WINDOW_MS);
+    }
+
     /** 能量球成熟前的蹲点收取任务：按服务端成熟时间提前 {@code advanceTimeInt} 触发 */
     class BubbleTimerTask extends ChildModelTask {
 
@@ -1103,7 +1120,8 @@ final class AntForestEnergy {
         private final String userName;
 
         BubbleTimerTask(String ui, long bi, long pt, String un) {
-            super(getBubbleTimerTid(ui, bi), pt - host.advanceTimeInt);
+            // 蹲点归入 "CE" 组（与收取同组），便于抢点时统一放开并发，且不污染全局 DEFAULT 组
+            super(getBubbleTimerTid(ui, bi), "CE", (Runnable) null, pt - host.advanceTimeInt);
             userId = ui;
             bubbleId = bi;
             produceTime = pt;
@@ -1127,6 +1145,8 @@ final class AntForestEnergy {
                 if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("蹲点收取")) {
                     return;
                 }
+                // 抢点放开并发：蹲点集中触发时临时提升 CE 组上限，窗口过后自动恢复
+                boostCollectConcurrency();
                 Log.record("执行蹲点收取[" + userName + "]" + "时差[" + averageInteger + "]ms" + "提前[" + host.advanceTimeInt + "]ms");
                 collectEnergy(new CollectEnergyEntity(userId, null, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), userName);
             };

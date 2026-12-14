@@ -16,8 +16,16 @@ public class SystemChildTaskExecutor implements ChildTaskExecutor {
 
     private final Map<String, ThreadPoolExecutor> groupChildTaskExecutorMap = new ConcurrentHashMap<>();
 
-    /** 每组允许同时运行的最大子任务线程数（原先上限是 Integer.MAX_VALUE，等于无限起线程） */
-    private static final int MAX_CHILD_TASK_THREADS = 16;
+    /** 每组 boost 并发的截止时间戳（ms），用于判断恢复任务是否仍有效 */
+    private final Map<String, Long> boostDeadlineMap = new ConcurrentHashMap<>();
+    /** 每组已调度的并发恢复 runnable，重复 boost 时先移除旧的 */
+    private final Map<String, Runnable> boostResetRunnableMap = new ConcurrentHashMap<>();
+
+    /** 每组常态允许同时运行的最大子任务线程数（原先上限是 Integer.MAX_VALUE，等于无限起线程） */
+    private static final int MAX_CHILD_TASK_THREADS = 32;
+
+    /** 抢点时段（蹲点集中触发）临时放开的组并发上限，窗口过后自动回落至 {@link #MAX_CHILD_TASK_THREADS} */
+    public static final int BOOST_CHILD_TASK_THREADS = 64;
 
     public SystemChildTaskExecutor() {
         // mainHandler 仅在 Service onCreate hook 内赋值，构造期可能还没就绪；
@@ -175,6 +183,52 @@ public class SystemChildTaskExecutor implements ChildTaskExecutor {
             }
         }
         return threadPoolExecutor;
+    }
+
+    /**
+     * 临时放开指定组的子任务并发上限，{@code windowMs} 后自动恢复到 {@link #MAX_CHILD_TASK_THREADS}。
+     * 重复调用只刷新窗口（以最晚截止时间为准），不会叠加线程数。用于蹲点抢点集中触发时，
+     * 避免子任务池排队导致「发现成熟球 → 发出收取请求」的延迟被竞品抢先。
+     */
+    public void boostGroupConcurrency(String group, int boostThreads, long windowMs) {
+        if (group == null || boostThreads <= MAX_CHILD_TASK_THREADS || windowMs <= 0) {
+            return;
+        }
+        ThreadPoolExecutor executor = getChildGroupHandler(group);
+        try {
+            executor.setMaximumPoolSize(boostThreads);
+        } catch (Exception ignored) {
+            return;
+        }
+        long deadline = System.currentTimeMillis() + windowMs;
+        boostDeadlineMap.merge(group, deadline, (a, b) -> a > b ? a : b);
+        Runnable oldReset = boostResetRunnableMap.remove(group);
+        if (oldReset != null) {
+            handler.removeCallbacks(oldReset);
+        }
+        Runnable reset = new Runnable() {
+            @Override
+            public void run() {
+                Long cur = boostDeadlineMap.get(group);
+                long now = System.currentTimeMillis();
+                if (cur != null && cur > now) {
+                    // 窗口被后续 boost 刷新延长，重新调度到新截止时间
+                    handler.postDelayed(this, cur - now);
+                    return;
+                }
+                ThreadPoolExecutor ex = groupChildTaskExecutorMap.get(group);
+                if (ex != null) {
+                    try {
+                        ex.setMaximumPoolSize(MAX_CHILD_TASK_THREADS);
+                    } catch (Exception ignored) {
+                    }
+                }
+                boostDeadlineMap.remove(group);
+                boostResetRunnableMap.remove(group, this);
+            }
+        };
+        boostResetRunnableMap.put(group, reset);
+        handler.postDelayed(reset, windowMs);
     }
 
 }

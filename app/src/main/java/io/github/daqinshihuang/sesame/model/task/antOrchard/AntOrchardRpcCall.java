@@ -2,6 +2,9 @@ package io.github.daqinshihuang.sesame.model.task.antOrchard;
 
 import android.util.Base64;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.List;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
@@ -315,6 +318,88 @@ public class AntOrchardRpcCall {
         return orchardSyncIndex();
     }
 
+    /* ============ 广告权益任务（扩展广告 / 施肥礼包广告 / 农场任务肥料） ============ */
+
+    /**
+     * 创建广告互动（农场-扩展 Feed，spaceCode 固定 BABA_FARM_EXPAND_FEEDS）
+     */
+    public static String createAdInteraction() {
+        return ApplicationHook.requestString(
+                "com.alipay.adtask.biz.mobilegw.service.interaction.create",
+                "[{\"source\":\"staticLinkFeed\",\"spaceCode\":\"BABA_FARM_EXPAND_FEEDS\"}]");
+    }
+
+    /**
+     * 完成广告互动领奖（扩展广告）。成功回包形如 {"success":true,"errCode":"0"}，无 resultCode。
+     */
+    public static String finishAdInteraction(String playBizId) {
+        return ApplicationHook.requestString(
+                "com.alipay.adtask.biz.mobilegw.service.interaction.finish",
+                "[{\"playBizId\":\"" + playBizId + "\",\"source\":\"staticLinkFeed\"}]");
+    }
+
+    /**
+     * 农场广告 Feeds 玩法查询（如 SFLBQFDC_FEEDS_20250221144710），拿到 playingBizId 与 playEventInfo
+     */
+    public static String xlightPluginFeeds(String spaceCode, String session) {
+        try {
+            JSONObject positionRequest = new JSONObject();
+            positionRequest.put("extMap", new JSONObject());
+            positionRequest.put("referInfo", new JSONObject());
+            positionRequest.put("searchInfo", new JSONObject());
+            positionRequest.put("spaceCode", spaceCode);
+
+            JSONObject sdkPageInfo = new JSONObject();
+            sdkPageInfo.put("adComponentType", "FEEDS");
+            sdkPageInfo.put("adComponentVersion", "4.28.66");
+            sdkPageInfo.put("enableFusion", true);
+            sdkPageInfo.put("networkType", "WIFI");
+            sdkPageInfo.put("pageFrom", "ch_url-https://render.alipay.com/p/yuyan/180020010001263018/game.html");
+            sdkPageInfo.put("pageNo", 1);
+            sdkPageInfo.put("pageUrl", "https://render.alipay.com/p/yuyan/180020010001256918/multi-stage-task.html"
+                    + "?caprMode=sync&spaceCodeFeeds=" + spaceCode + "&usePlayLink=true");
+            sdkPageInfo.put("session", session);
+            sdkPageInfo.put("unionAppId", "2060090000304921");
+            sdkPageInfo.put("usePlayLink", "true");
+            sdkPageInfo.put("xlightRuntimeSDKversion", "4.28.66");
+            sdkPageInfo.put("xlightSDKType", "h5");
+            sdkPageInfo.put("xlightSDKVersion", "4.28.66");
+
+            JSONObject req = new JSONObject();
+            req.put("positionRequest", positionRequest);
+            req.put("sdkPageInfo", sdkPageInfo);
+            return ApplicationHook.requestString("com.alipay.adexchange.ad.facade.xlightPlugin",
+                    new JSONArray().put(req).toString());
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * 完成广告 Feeds 玩法领奖（携带 extendInfo 与 playEventInfo）。
+     * <p>{@code playEventInfo} 必须是 xlightPlugin 回的 eventRewardInfoList[0] 原样回传，
+     * 缺它服务端不认这次播放。
+     */
+    public static String finishAdInteractionEvent(String playBizId, String iepTaskSceneCode,
+                                                  String iepTaskType, JSONObject playEventInfo) {
+        try {
+            JSONObject extendInfo = new JSONObject();
+            extendInfo.put("iepTaskSceneCode", iepTaskSceneCode == null ? "" : iepTaskSceneCode);
+            extendInfo.put("iepTaskType", iepTaskType == null ? "" : iepTaskType);
+
+            JSONObject req = new JSONObject();
+            req.put("extendInfo", extendInfo);
+            req.put("playBizId", playBizId);
+            if (playEventInfo != null) {
+                req.put("playEventInfo", playEventInfo);
+            }
+            req.put("source", "staticLinkFeed");
+            return ApplicationHook.requestString("com.alipay.adtask.biz.mobilegw.service.interaction.finish",
+                    new JSONArray().put(req).toString());
+        } catch (Exception e) {
+            return "";
+        }
+    }
 
     // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
     public static String gamepreloadConsult(String a, String b) {

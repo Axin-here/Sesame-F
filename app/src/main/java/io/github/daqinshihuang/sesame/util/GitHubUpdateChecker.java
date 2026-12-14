@@ -13,6 +13,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * GitHub 更新检测（同步自上游 Sesame-GR v2.0.3）。
@@ -36,6 +38,10 @@ public final class GitHubUpdateChecker {
      * 必须显式设置，不能依赖 HttpURLConnection 的默认 UA。
      */
     private static final String HTTP_USER_AGENT = "SesameF-Updater";
+
+    /** 网页版兜底：从重定向后的最终 URL 里抠 tag，形如 /releases/tag/v2.1.0 */
+    private static final Pattern TAG_IN_URL_PATTERN =
+            Pattern.compile("/releases/tag/([^/?#]+)");
 
     /** 最新 Release 页面；检测成功后填充，供「最近更新」打开 */
     private static volatile String latestReleaseUrl;
@@ -66,35 +72,54 @@ public final class GitHubUpdateChecker {
         }
         new Thread(() -> {
             try {
-                String json = httpGet(RELEASES_API);
-                if (json == null) {
+                String latestVersion = null;
+                // 主路径：列表 API 遍历所有 Release（含预发布），取版本号最高者
+                try {
+                    String json = httpGet(RELEASES_API);
+                    if (json != null) {
+                        JSONArray releases = new JSONArray(json);
+                        JSONObject newestRelease = null;
+                        String newestVersion = null;
+                        for (int i = 0; i < releases.length(); i++) {
+                            JSONObject candidate = releases.optJSONObject(i);
+                            if (candidate == null || candidate.optBoolean("draft", false)) {
+                                continue;
+                            }
+                            String tag = candidate.optString("tag_name", "");
+                            String version = stripV(tag);
+                            if (version.isEmpty() || parseVersion(version) == null) {
+                                continue;
+                            }
+                            // releases/latest 不包含预发布；测试版也要参与比较，且不能依赖接口返回顺序。
+                            if (newestRelease == null || compareVersions(version, newestVersion) > 0) {
+                                newestRelease = candidate;
+                                newestVersion = version;
+                            }
+                        }
+                        if (newestRelease != null) {
+                            latestVersion = newestVersion;
+                            String url = newestRelease.optString("html_url", "");
+                            latestReleaseUrl = url.isEmpty() ? FALLBACK_RELEASES_URL : url;
+                            latestApkUrl = findUniversalApkUrl(newestRelease.optJSONArray("assets"));
+                        }
+                    }
+                } catch (Throwable apiErr) {
+                    // api.github.com 不可达或限流 403（国内移动网络常见）：走网页版兜底
+                    Log.record("更新检测#API 拉取/解析失败，尝试网页兜底: " + apiErr.getMessage());
+                }
+                // 兜底：api.github.com 失败时，github.com 网页版通常仍可达，从重定向 URL 抠最新 tag
+                if (latestVersion == null) {
+                    String tag = fetchLatestTagFromWeb();
+                    if (tag == null) {
+                        Log.record("更新检测#拉取最新版本失败（API 与网页版均不可达）");
+                        return;
+                    }
+                    latestVersion = stripV(tag);
+                    latestApkUrl = null;
+                }
+                if (!isUpdateAvailable(currentVersion, latestVersion)) {
                     return;
                 }
-                JSONArray releases = new JSONArray(json);
-                JSONObject newestRelease = null;
-                String newestVersion = null;
-                for (int i = 0; i < releases.length(); i++) {
-                    JSONObject candidate = releases.optJSONObject(i);
-                    if (candidate == null || candidate.optBoolean("draft", false)) {
-                        continue;
-                    }
-                    String tag = candidate.optString("tag_name", "");
-                    String version = stripV(tag);
-                    if (version.isEmpty() || parseVersion(version) == null) {
-                        continue;
-                    }
-                    // releases/latest 不包含预发布；测试版也要参与比较，且不能依赖接口返回顺序。
-                    if (newestRelease == null || compareVersions(version, newestVersion) > 0) {
-                        newestRelease = candidate;
-                        newestVersion = version;
-                    }
-                }
-                if (newestRelease == null || !isUpdateAvailable(currentVersion, newestVersion)) {
-                    return;
-                }
-                String url = newestRelease.optString("html_url", "");
-                latestReleaseUrl = url.isEmpty() ? FALLBACK_RELEASES_URL : url;
-                latestApkUrl = findUniversalApkUrl(newestRelease.optJSONArray("assets"));
                 if (onUpdated != null) {
                     onUpdated.run();
                 }
@@ -102,6 +127,38 @@ public final class GitHubUpdateChecker {
                 Log.error("check update failed: " + t.getMessage());
             }
         }, "check-update").start();
+    }
+
+    /**
+     * 网页版兜底：{@code api.github.com} 不可达/限流时，{@code github.com} 通常仍可达。
+     * 请求 {@link #FALLBACK_RELEASES_URL}，HttpURLConnection 自动跟随重定向到
+     * {@code /releases/tag/<tag>}，从最终 URL 正则抠出 tag（同时把最终 URL 填入
+     * {@link #latestReleaseUrl}）。拿不到资产列表，{@link #latestApkUrl} 留空。失败返回 null。
+     */
+    private static String fetchLatestTagFromWeb() {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(FALLBACK_RELEASES_URL).openConnection();
+            connection.setRequestProperty("User-Agent", HTTP_USER_AGENT);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            connection.setInstanceFollowRedirects(true);
+            int code = connection.getResponseCode();
+            String finalUrl = connection.getURL() != null ? connection.getURL().toString() : "";
+            Matcher matcher = TAG_IN_URL_PATTERN.matcher(finalUrl);
+            if (code == 200 && matcher.find()) {
+                latestReleaseUrl = finalUrl;
+                return matcher.group(1);
+            }
+            Log.record("更新检测#网页版兜底失败 http=" + code + " url=" + finalUrl);
+        } catch (Throwable ignored) {
+            // 网页版也不可达：彻底失败
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+        return null;
     }
 
     /**

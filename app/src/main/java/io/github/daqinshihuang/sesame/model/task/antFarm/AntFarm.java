@@ -320,6 +320,10 @@ public class AntFarm extends ModelTask {
     @Override
     public void run() {
         try {
+            // 服务器提示“暂时无法使用蚂蚁庄园”或本模块连续命中风控时，本轮整体跳过
+            if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipModuleIfUnavailable(TAG, "本轮蚂蚁庄园任务")) {
+                return;
+            }
             farmTaskAwardBusy = false;
             feedTroughFullThisRun = false;
             awardTroughFullThisRun = false;

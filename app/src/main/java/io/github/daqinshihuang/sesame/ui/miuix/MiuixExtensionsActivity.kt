@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -87,6 +88,16 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            SmallTitle(text = "助手")
+            CardColumn {
+                ArrowPreference(
+                    title = "AI 助手",
+                    summary = "自然语言问答、功能开关控制与能量总结",
+                    onClick = { context.startActivity(Intent(context, MiuixAIChatActivity::class.java)) }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
             SmallTitle(text = "森林查询")
             CardColumn {
                 val forestButtons = listOf(

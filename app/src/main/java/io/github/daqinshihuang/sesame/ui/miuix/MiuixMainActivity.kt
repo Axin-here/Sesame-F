@@ -170,6 +170,12 @@ class MiuixMainActivity : MiuixBaseActivity() {
     // 标记是否已通过系统设置页请求过权限，用于 onResume 中检测用户是否已授权
     var hasRequestedPermission by mutableStateOf(false)
 
+    /**
+     * 需要手动重新登录的账号简称列表（模块切号遇 1014 时落盘）。
+     * 只在回到前台时读一次文件：日常不轮询，模块遇到才写、首页才显示。
+     */
+    var reloginAccounts by mutableStateOf<List<String>>(emptyList())
+
     /** 激活探测已重试次数,上限见 MAX_RUN_TYPE_PROBE_TIMES */
     private var runTypeProbeTimes = 0
 
@@ -190,8 +196,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
             runTypeProbeTimes++
             if (runTypeProbeTimes >= MAX_RUN_TYPE_PROBE_TIMES) {
                 // 连续探测均无激活证据才落定；框架一次 IPC 失败或宿主慢回包不会触发降级闪烁。
+                Log.i("探活#" + MAX_RUN_TYPE_PROBE_TIMES + " 次未收到状态回包，判定未连接（支付宝可能没在运行）")
                 ViewAppInfo.setRunTypeByCode(RunType.DISABLE.getCode())
-                frameworkName = "未连接"
+                frameworkName = "未连接（先打开支付宝）"
                 frameworkInjection = null
                 frameworkRoot = null
                 updateSubTitle(RunType.DISABLE)
@@ -246,10 +253,17 @@ class MiuixMainActivity : MiuixBaseActivity() {
                         val token = intent.getStringExtra("token")
                         val localToken = HostBridge.getToken(context)
                         if (token == null || token != localToken) {
-                            Log.i("status reply without valid token, ignored")
-                            // 能收到回包说明模块侧确实在运行；令牌缺失通常是首次启动时宿主还没起来，
-                            // 令牌对不上则是宿主重置过令牌（如清数据/重装）。补一次配对再查，
-                            // 否则会出现「模块已启用却一直显示已关闭」，只能靠重进界面恢复。
+                            // 能收到这条定向回包，就说明模块确实注入在支付宝进程里了：
+                            // 令牌对不上只影响“可信”，不该让首页一直停在未连接/检测中。
+                            Log.i("探活#状态回包令牌不符（模块已注入，待重新配对）")
+                            ViewAppInfo.setRunTypeByCode(RunType.MODEL.getCode())
+                            runTypeProbeTimes = 0
+                            handler.removeCallbacks(titleRunner)
+                            frameworkName = "已注入（令牌待修复）"
+                            frameworkInjection = null
+                            frameworkRoot = null
+                            updateSubTitle(RunType.MODEL)
+                            // 补一次配对再查，否则会出现「模块已启用却一直显示已关闭」，只能靠重进界面恢复。
                             val now = SystemClock.elapsedRealtime()
                             if (now - lastTokenRepairAt > TOKEN_REPAIR_INTERVAL_MS) {
                                 lastTokenRepairAt = now
@@ -258,9 +272,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
                                 }
                                 HostBridge.ensurePaired(context)
                                 handler.postDelayed({
-                                    if (uiRunType != RunType.MODEL) {
-                                        sendQueryBroadcast()
-                                    }
+                                    // 已注入的判定要保留，但配对后仍再查一次，拿回真实框架信息
+                                    sendQueryBroadcast()
                                 }, TOKEN_REPAIR_RETRY_DELAY_MS)
                             }
                             return
@@ -352,6 +365,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
         HostBridge.ensurePaired(this)
         probeRunType()
         checkPermissionAndRefresh()
+        // 需要重新登录的账号：只在回前台时读一次模块落盘的状态，日常不轮询
+        reloginAccounts = io.github.daqinshihuang.sesame.util.ReloginState.read().keys
+            .map { UserIdMap.getAccountLabel(it) ?: it }
+            .sorted()
     }
 
     /** 回到前台重新确认；已确认激活时保持原状态，避免宿主尚未回包造成闪变。 */
@@ -443,6 +460,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
     /** 向支付宝进程查询本模块注入状态（不弹 Toast），由 titleRunner 周期性调用 */
     fun sendQueryBroadcast() {
+        if (HostBridge.getToken(this) == null) {
+            // 无令牌时 HostBridge.send 只会发起配对、不会真的查询；这里留痕，避免现场看不出是没配对
+            Log.i("探活#本地无令牌，改为发起配对")
+        }
         HostBridge.send(this, "status", null, null, false)
     }
 
@@ -708,6 +729,14 @@ fun HomeTab(activity: MiuixMainActivity) {
                         style = MiuixTheme.textStyles.body2,
                         color = statusText
                     )
+                    // 轮转切号时模块遇到 1014（账号凭证失效）会落盘，回到首页红字提醒手动登录
+                    if (activity.reloginAccounts.isNotEmpty()) {
+                        Text(
+                            text = "以下账号需要重新登录: ${activity.reloginAccounts.joinToString()}",
+                            style = MiuixTheme.textStyles.body2,
+                            color = Color(0xFFD32F2F)
+                        )
+                    }
                 }
                 if (activated) {
                     Image(
@@ -916,6 +945,7 @@ fun LogRecordSettings(
 ) {
     val context = LocalContext.current
     CardColumn {
+        ModuleLogSwitch(LogType.TOTAL, "所有模块的结果汇总", onReloadConfig, onOpenLog)
         var forest by remember { mutableStateOf(AppConfig.INSTANCE.enableForestLog ?: true) }
         LogSwitchRow("森林记录", forest, onClick = { onOpenLog(LogType.FOREST) }) {
             forest = it
@@ -924,6 +954,10 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("forest")
         }
+        ModuleLogSwitch(LogType.MODULE_FRIEND, null, onReloadConfig, onOpenLog)
+        ModuleLogSwitch(LogType.MODULE_PROTECT, null, onReloadConfig, onOpenLog)
+        ModuleLogSwitch(LogType.MODULE_SPECIES, null, onReloadConfig, onOpenLog)
+        ModuleLogSwitch(LogType.MODULE_OCEAN, null, onReloadConfig, onOpenLog)
         var farm by remember { mutableStateOf(AppConfig.INSTANCE.enableFarmLog ?: true) }
         LogSwitchRow("庄园记录", farm, onClick = { onOpenLog(LogType.FARM) }) {
             farm = it
@@ -932,6 +966,8 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("farm")
         }
+        ModuleLogSwitch(LogType.MODULE_STALL, null, onReloadConfig, onOpenLog)
+        ModuleLogSwitch(LogType.MODULE_ORCHARD, null, onReloadConfig, onOpenLog)
         var goldenBeans by remember { mutableStateOf(AppConfig.INSTANCE.enableGoldenBeansLog ?: true) }
         LogSwitchRow("金豆记录", goldenBeans, onClick = { onOpenLog(LogType.GOLDENBEANS) }) {
             goldenBeans = it
@@ -940,6 +976,8 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("goldenbeans")
         }
+        ModuleLogSwitch(LogType.MODULE_SPORTS, null, onReloadConfig, onOpenLog)
+        ModuleLogSwitch(LogType.MODULE_MEMBER, null, onReloadConfig, onOpenLog)
         var other by remember { mutableStateOf(AppConfig.INSTANCE.enableOtherLog ?: true) }
         LogSwitchRow("其他记录", other, onClick = { onOpenLog(LogType.OTHER) }) {
             other = it
@@ -1016,6 +1054,24 @@ fun LogRecordSettings(
             onReloadConfig()
             if (!it) FileUtil.clearLog("runtime")
         }
+    }
+}
+
+@Composable
+private fun ModuleLogSwitch(
+    logType: LogType,
+    summary: String?,
+    onReloadConfig: () -> Unit,
+    onOpenLog: (LogType) -> Unit
+) {
+    val code = if (logType == LogType.TOTAL) "TOTAL" else logType.name.removePrefix("MODULE_")
+    var enabled by remember(logType) { mutableStateOf(AppConfig.INSTANCE.isModuleLogEnabled(code)) }
+    LogSwitchRow(logType.displayName, enabled, summary = summary, onClick = { onOpenLog(logType) }) {
+        enabled = it
+        AppConfig.INSTANCE.setModuleLogEnabled(code, it)
+        AppConfig.save()
+        onReloadConfig()
+        if (!it) FileUtil.clearLog(logType.prefix)
     }
 }
 
@@ -1462,6 +1518,38 @@ fun ConfigTab(activity: MiuixMainActivity) {
             closeCaptchaDialog = it
             activity.broadcastReloadConfig()
         }
+        var gameAutoCapture by remember { mutableStateOf(AppConfig.INSTANCE.gameAutoCapture ?: true) }
+        var gameCaptureActive by remember { mutableStateOf(AppConfig.INSTANCE.gameCaptureActive ?: false) }
+        BooleanSwitch(
+            "开启抓包（含小程序数据）", gameAutoCapture,
+            summary = "允许手动监控小程序/小游戏网络请求；不开放 PC 调试"
+        ) {
+            gameAutoCapture = it
+            AppConfig.INSTANCE.gameAutoCapture = it
+            if (!it) {
+                gameCaptureActive = false
+                AppConfig.INSTANCE.gameCaptureActive = false
+            }
+            AppConfig.save()
+            activity.broadcastReloadConfig()
+        }
+        BooleanSwitch(
+            "抓包重点监控（手动开始/停止）", gameCaptureActive,
+            summary = if (gameAutoCapture) "开始后到支付宝操作目标小程序，报文写入「抓包」分类；停止后立即断记"
+            else "请先开启上方的小程序抓包"
+        ) {
+            if (it && !gameAutoCapture) {
+                ToastUtil.show(context, "请先开启小程序抓包")
+                return@BooleanSwitch
+            }
+            gameCaptureActive = it
+            AppConfig.INSTANCE.gameCaptureActive = it
+            AppConfig.save()
+            activity.broadcastReloadConfig()
+            if (it && !HostBridge.isPaired(context)) {
+                ToastUtil.show(context, "监控已开启，打开支付宝后生效")
+            }
+        }
     }
 }
 
@@ -1479,11 +1567,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "功能")
     CardColumn {
-        ArrowPreference(
-            title = "AI 助手",
-            summary = "自然语言问答、功能开关控制与能量总结",
-            onClick = { context.startActivity(Intent(context, MiuixAIChatActivity::class.java)) }
-        )
         ArrowPreference(
             title = "好友统计",
             onClick = { context.startActivity(Intent(context, MiuixFriendStatsActivity::class.java)) }
@@ -1537,12 +1620,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
             AppConfig.INSTANCE.logViewByRun = it
             AppConfig.save()
             logViewByRun = it
-        }
-        var logAutoFollow by remember { mutableStateOf(AppConfig.INSTANCE.logAutoFollow ?: true) }
-        BooleanSwitch("日志自动滚动到最新", logAutoFollow) {
-            AppConfig.INSTANCE.logAutoFollow = it
-            AppConfig.save()
-            logAutoFollow = it
         }
         var followSystem by remember { mutableStateOf(AppConfig.INSTANCE.followSystem ?: true) }
         BooleanSwitch("跟随系统设置", followSystem) {

@@ -111,6 +111,10 @@ public class AntOcean extends ModelTask {
     @Override
     public void run() {
         try {
+            // 服务器提示“暂时无法使用神奇海洋”或本模块连续命中风控时，本轮整体跳过
+            if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipModuleIfUnavailable(TAG, "本轮神奇海洋任务")) {
+                return;
+            }
             if (!queryOceanStatus()) {
                 return;
             }

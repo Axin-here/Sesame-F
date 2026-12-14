@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
+import io.github.daqinshihuang.sesame.model.task.antOrchard.AntOrchard;
 import io.github.daqinshihuang.sesame.util.Log;
 
 /** 手动任务执行器：由 ApplicationHook 的后台线程在支付宝注入进程调用。 */
@@ -52,6 +53,10 @@ public final class ManualTaskRunner {
                     if (farm != null) {
                         farm.manualFarmGame();
                     }
+                    break;
+                }
+                case "orchardAdRights": {
+                    AntOrchard.runAdRightsManual();
                     break;
                 }
                 default:

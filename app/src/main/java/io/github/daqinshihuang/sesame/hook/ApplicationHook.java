@@ -352,6 +352,9 @@ public class ApplicationHook {
     /** ClassLoader 加载钩安装标记: 监听到 mtopsdk 类加载时立即补装捕获 hook */
     private static volatile boolean mtopLoaderHookInstalled = false;
 
+    /** MtopBuilder 是否已能由宿主 ClassLoader 主动加载（成功则不挂 loadClass 热路径 hook） */
+    private static volatile boolean mtopBuilderLocated = false;
+
     /** 防止 installMtopDumpHooks 在 loadClass 钩回调里递归重入 */
     private static final ThreadLocal<Boolean> mtopHookGuard = new ThreadLocal<>();
 
@@ -452,6 +455,11 @@ public class ApplicationHook {
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }
+            return;
+        }
+        if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName)
+                && !ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
+            installSubProcessCapture(lpparam);
             return;
         }
         if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName) && ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
@@ -580,6 +588,28 @@ public class ApplicationHook {
                 });
             } catch (Throwable t) {
                 Log.err(TAG, "hook CSGAPushActivity err:", t);
+            }
+            // 体育乐游记只隐去模块自己发起的 H5 容器；arm/running 之外不碰用户窗口。
+            try {
+                XHelpers.findAndHookMethod("android.app.Instrumentation", classLoader,
+                        "callActivityOnResume", Activity.class, new XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam param) {
+                                io.github.daqinshihuang.sesame.model.task.sesameSports.SesameSportsWindow
+                                        .applyIfArmed((Activity) param.args[0]);
+                            }
+
+                            @Override
+                            protected void afterHookedMethod(MethodHookParam param) {
+                                Activity activity = (Activity) param.args[0];
+                                io.github.daqinshihuang.sesame.model.task.sesameSports.SesameSportsWindow
+                                        .reinforce(activity);
+                                io.github.daqinshihuang.sesame.model.task.sesameSports.SesameSportsWindow
+                                        .reinforceDelayed(activity);
+                            }
+                        });
+            } catch (Throwable t) {
+                Log.err(TAG, "hook invisible sports h5 err:", t);
             }
             // 模块 App 点击好友时会把目标好友落盘并立刻拉起支付宝。
             // 这里在支付宝任意页面 resume 时消费该标记，热启动/冷启动都能在第一帧就跳走，
@@ -920,9 +950,11 @@ public class ApplicationHook {
         try {
             AlipayMiniMarkHelper.init(classLoader);
             AuthCodeHelper.init(classLoader);
-            // 小程序抓包（游戏等小程序数据）：与日志页「抓包记录」共用开关
+            // 抓包 Hook 常装且只读，记录由调试开关或手动会话实时控制。
             MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
-            installDeferredNetworkHook();
+            // 类加载是高频路径：启动 10 秒后再检查，只有抓包真正开启才挂监听。
+            new Handler(Looper.getMainLooper()).postDelayed(
+                    ApplicationHook::ensureDeferredNetworkHook, 10_000L);
             // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
             installFeatureHooks();
         } catch (Throwable t) {
@@ -1391,6 +1423,30 @@ public class ApplicationHook {
     }
 
     /**
+     * 主动加载判定：不挂 hook，只看 MtopBuilder/Mtop 是否已可由该 ClassLoader 加载。
+     * 成功则可直接 hook，跳过 ClassLoader.loadClass 这个全进程最热方法的监听
+     * （FPA/LSPatch 的 Vector 引擎下挂 loadClass hook 会把支付宝启动拖死：黑屏 + 进程被 SIGKILL）。
+     */
+    private static boolean tryLocateMtopBuilder(ClassLoader cl) {
+        if (cl == null) {
+            return false;
+        }
+        boolean located = false;
+        try {
+            located = Class.forName("mtopsdk.mtop.intf.MtopBuilder", false, cl) != null;
+        } catch (Throwable ignored) {
+        }
+        if (!located) {
+            try {
+                located = Class.forName("mtopsdk.mtop.intf.Mtop", false, cl) != null;
+            } catch (Throwable ignored) {
+            }
+        }
+        mtopBuilderLocated = located;
+        return located;
+    }
+
+    /**
      * 安装 MTOP 抓包 hook: hook mtopsdk MtopBuilder 的全部 syncRequest/asyncRequest 重载,
      * 顺势捕获宿主 Mtop 实例/ttid/请求头(含 wua、asac), 供芝麻狗/体育乐游记等主动发 MTOP 的模块复用。
      * <p>capture 始终执行(功能必需, 不受调试开关影响); 仅请求/响应明文 dump 用「抓包记录」门控避免刷屏。
@@ -1400,9 +1456,11 @@ public class ApplicationHook {
         if (mtopDumpHooksInstalled || cl == null || Boolean.TRUE.equals(mtopHookGuard.get())) {
             return;
         }
-        // 先装 ClassLoader 加载钩: 若 mtopsdk 由插件 ClassLoader 加载或启动早期尚未加载, 等它真正
-        // 加载时会回调本方法补装(不再仅依赖固定次数的轮询)。幂等。
-        installMtopLoaderHook();
+        // 先用宿主 ClassLoader 主动加载 MtopBuilder：成功说明类已可加载，不必挂 ClassLoader.loadClass
+        // 这个全进程最热方法的 hook（FPA/LSPatch 下挂上去会拖慢启动，甚至黑屏 / 进程被 SIGKILL）。
+        // 主动加载拿不到时也不急着挂 loadClass：先靠 4s 重试反复主动加载（宿主起来后类往往已可加载），
+        // 重试耗尽仍拿不到才挂 loadClass 监听兜底（见 scheduleMtopRetry），把 hot hook 尽量移出启动窗口。
+        tryLocateMtopBuilder(cl);
         mtopHookGuard.set(Boolean.TRUE);
         try {
             Class<?> mtopBuilderClazz = XHelpers.findClassIfExists("mtopsdk.mtop.intf.MtopBuilder", cl);
@@ -1490,6 +1548,9 @@ public class ApplicationHook {
     /** MtopBuilder 延迟重试: 启动早期 mtopsdk 可能尚未加载, 每 4s 重试一次, 最多 5 次。 */
     private static void scheduleMtopRetry(final ClassLoader cl) {
         if (mtopRetryCount.getAndIncrement() >= 5) {
+            // 主动加载多次仍拿不到：退而挂 ClassLoader.loadClass 监听兜底。此时启动热路径已过，
+            // 挂 hot hook 不再影响首屏（FPA/LSPatch 启动黑屏 / SIGKILL 的风险窗口已关闭）。
+            installMtopLoaderHook();
             return;
         }
         try {
@@ -2462,6 +2523,58 @@ public class ApplicationHook {
         rpcBridge = bridge;
     }
 
+    /** 运行中途网络恢复互斥：一次断网只亮屏恢复一次 */
+    private static final Object NETWORK_RECOVERY_LOCK = new Object();
+    private static boolean networkRecoveryInProgress = false;
+
+    /**
+     * 运行中途网络恢复：断网被探测到时亮屏一次 + 等网络就绪，就绪后重试本次请求。
+     * <p>夜间长轮次里链路被深度休眠掐断时，原本只能整轮失败；现在把网络拉回来接着跑。
+     * 一次断网只恢复一次（{@link #networkRecoveryInProgress} 互斥），避免每个失败请求都亮屏。
+     */
+    private static String requestStringWithRecovery(String method, String data, String relation,
+                                                    int tryCount, int retryInterval,
+                                                    boolean allowRecovery) {
+        String response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        if (allowRecovery && isNetworkUnavailableResponse(response)) {
+            synchronized (NETWORK_RECOVERY_LOCK) {
+                if (networkRecoveryInProgress) {
+                    return response;
+                }
+                networkRecoveryInProgress = true;
+                try {
+                    Log.record("运行中途网络不可达#亮屏并等待网络就绪");
+                    NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
+                    acquireWifiLock();
+                    boolean ready = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+                    if (!ready) {
+                        Log.record("网络仍未就绪，放弃本次重试");
+                        return response;
+                    }
+                    Log.record("网络已恢复，重试请求：" + method);
+                    return rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+                } finally {
+                    networkRecoveryInProgress = false;
+                    releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+                }
+            }
+        }
+        return response;
+    }
+
+    /** 响应里是否带「网络不可用」信号（与探活同一套判据） */
+    private static boolean isNetworkUnavailableResponse(String response) {
+        if (response == null || response.isEmpty()) {
+            return false;
+        }
+        try {
+            return io.github.daqinshihuang.sesame.util.MessageUtil.isNetworkUnavailable(
+                    new org.json.JSONObject(response));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public static String requestString(RpcEntity rpcEntity) {
         return rpcBridge.requestString(rpcEntity, 3, -1);
     }
@@ -2483,7 +2596,7 @@ public class ApplicationHook {
     }
 
     public static String requestString(String method, String data, String relation, int tryCount, int retryInterval) {
-        return rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        return requestStringWithRecovery(method, data, relation, tryCount, retryInterval, true);
     }
 
     public static RpcEntity requestObject(RpcEntity rpcEntity) {
@@ -2507,7 +2620,31 @@ public class ApplicationHook {
     }
 
     public static RpcEntity requestObject(String method, String data, String relation, int tryCount, int retryInterval) {
-        return rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
+        RpcEntity entity = rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
+        if (entity != null && isNetworkUnavailableResponse(entity.getResponseString())) {
+            synchronized (NETWORK_RECOVERY_LOCK) {
+                if (networkRecoveryInProgress) {
+                    return entity;
+                }
+                networkRecoveryInProgress = true;
+                try {
+                    Log.record("运行中途网络不可达#亮屏并等待网络就绪");
+                    NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
+                    acquireWifiLock();
+                    boolean ready = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
+                    if (!ready) {
+                        Log.record("网络仍未就绪，放弃本次重试");
+                        return entity;
+                    }
+                    Log.record("网络已恢复，重试请求：" + method);
+                    return rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
+                } finally {
+                    networkRecoveryInProgress = false;
+                    releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+                }
+            }
+        }
+        return entity;
     }
 
     /**
@@ -2741,20 +2878,70 @@ public class ApplicationHook {
         }
     }
 
-    /** 抓包开关：与日志页「抓包记录」共用 AppConfig.enableDebugLog。 */
+    private static boolean subProcessCaptureInstalled = false;
+    private static android.os.FileObserver captureConfigObserver;
+
+    /** 小程序常运行在独立进程：只装只读抓包能力，不初始化主进程任务与 RPC 调试入口。 */
+    private static synchronized void installSubProcessCapture(XC_LoadPackage.LoadPackageParam lpparam) {
+        if (subProcessCaptureInstalled) {
+            return;
+        }
+        subProcessCaptureInstalled = true;
+        ClassLoader childLoader = lpparam.classLoader;
+        String childProcess = lpparam.processName;
+        try {
+            AppConfig.load();
+            MiniProgramCaptureHook.install(childLoader, childProcess, ApplicationHook::miniDebugEnabled);
+            if (miniDebugEnabled()) {
+                ensureDeferredNetworkHook();
+            }
+            // App 的配置保存与这里共享同一文件。inotify 监听比周期轮询更及时，也不会在关闭时空转。
+            captureConfigObserver = new android.os.FileObserver(FileUtil.MAIN_DIRECTORY_FILE.getAbsolutePath(),
+                    android.os.FileObserver.CLOSE_WRITE | android.os.FileObserver.MOVED_TO
+                            | android.os.FileObserver.CREATE) {
+                @Override
+                public void onEvent(int event, String path) {
+                    if (!"appConfig.json".equals(path)) {
+                        return;
+                    }
+                    try {
+                        AppConfig.load();
+                        if (miniDebugEnabled()) {
+                            ensureDeferredNetworkHook();
+                        } else {
+                            MiniProgramCaptureHook.resetWebViewDebugging();
+                        }
+                    } catch (Throwable t) {
+                        Log.printStackTrace(TAG + " child capture reload", t);
+                    }
+                }
+            };
+            captureConfigObserver.startWatching();
+            Log.i(TAG, "child capture installed: " + childProcess);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + " child capture", t);
+        }
+    }
+
+    /** PC 调试或手动小程序会话任一开启即记录；手动会话不会开放 RPC 调试门禁。 */
     static boolean miniDebugEnabled() {
         try {
-            return AppConfig.INSTANCE.getEnableDebugLog();
+            return Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())
+                    || (Boolean.TRUE.equals(AppConfig.INSTANCE.getGameAutoCapture())
+                    && Boolean.TRUE.equals(AppConfig.INSTANCE.getGameCaptureActive()));
         } catch (Throwable ignored) {
             return false;
         }
     }
 
-    /**
-     * 监听后续加载的目标类：小程序/小游戏通道的类多在进程启动后才由宿主动态加载，
-     * 只在 attach 时遍历一次会漏掉；这里等类真正加载出来再交给抓包 Hook。
-     */
-    private static void installDeferredNetworkHook() {
+    private static boolean deferredNetworkHookInstalled = false;
+
+    /** 仅在抓包开启时监听延迟加载的目标类，避免关闭状态下拖慢宿主每一次类加载。 */
+    private static synchronized void ensureDeferredNetworkHook() {
+        if (deferredNetworkHookInstalled || !miniDebugEnabled()) {
+            return;
+        }
+        deferredNetworkHookInstalled = true;
         try {
             XC_MethodHook callback = new XC_MethodHook() {
                 @Override
@@ -2790,20 +2977,22 @@ public class ApplicationHook {
     private static void reloadAppConfig() {
         try {
             AppConfig.load();
-            // 「抓包记录」开关即时装卸钩子（原来只在 initHandler 判定，改了必须重启进程才生效）
-            if (AppConfig.INSTANCE.getEnableDebugLog()) {
+            // PC 调试仍只受原「抓包记录」开关控制；手动抓包不会安装 RPC 执行入口或共享令牌。
+            if (Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {
                 installRpcRecordHook();
-                // 幂等: 若启动早期 mtopsdk 未加载导致未装上, 开调试时补装一次
                 installMtopDumpHooks(classLoader);
-                MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
-                // 调试模式一开就把令牌镜像到共享目录，PC 侧立刻可读，不必等进程重启或下次解析令牌
                 String mirrorToken = resolveHttpToken();
                 if (!mirrorToken.isEmpty()) {
                     syncLegacyHttpToken(mirrorToken);
                 }
             } else {
                 uninstallRpcRecordHook();
-                // 抓包 hook 常装、只读且受开关约束，这里只需把 WebView 调试复位
+            }
+            if (miniDebugEnabled()) {
+                MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
+                ensureDeferredNetworkHook();
+            } else {
+                // Hook 保留但回调实时读开关；停止后立即断记并关闭 WebView 调试。
                 MiniProgramCaptureHook.resetWebViewDebugging();
             }
             // 令牌副本跟随抓包开关：关掉调试就立刻删副本，不留到进程重启

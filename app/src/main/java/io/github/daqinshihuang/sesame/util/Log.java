@@ -66,6 +66,62 @@ public class Log {
     /** 通用运行日志（不在模块上下文时使用），tag 为 RUNTIME */
     private static final Logger runtimeLogger = XLog.tag("RUNTIME").printers(RUNTIME_FILE_PRINTER).build();
 
+    /** 总记录：汇总各模块的结果型短句，技术过程、报文和堆栈不写入。 */
+    private static final Printer TOTAL_FILE_PRINTER = new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
+            .fileNameGenerator(new CustomDateFileNameGenerator("total"))
+            .backupStrategy(new NeverBackupStrategy())
+            .cleanStrategy(new NeverCleanStrategy())
+            .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
+            .build();
+    private static final Logger totalLogger = XLog.tag("TOTAL").printers(TOTAL_FILE_PRINTER).build();
+
+    /** 好友、保护、物种等独立模块记录：module-<GROUP>.<segment>.log */
+    private static final Map<String, Logger> MODULE_FILE_LOGGERS = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> SEPARATE_MODULE_TAGS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "FRIEND", "PROTECT", "SPECIES", "OCEAN", "MEMBER", "ORCHARD", "STALL", "SPORTS"));
+
+    private static Logger moduleLoggerOf(String moduleCode) {
+        if (!SEPARATE_MODULE_TAGS.contains(moduleCode)) {
+            return null;
+        }
+        Logger logger = MODULE_FILE_LOGGERS.get(moduleCode);
+        if (logger == null) {
+            Printer printer = new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
+                    .fileNameGenerator(new CustomDateFileNameGenerator("module-" + moduleCode))
+                    .backupStrategy(new NeverBackupStrategy())
+                    .cleanStrategy(new NeverCleanStrategy())
+                    .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {m}"))
+                    .build();
+            logger = XLog.tag(moduleCode).printers(printer).build();
+            Logger previous = MODULE_FILE_LOGGERS.putIfAbsent(moduleCode, logger);
+            if (previous != null) {
+                logger = previous;
+            }
+        }
+        return logger;
+    }
+
+    private static void writeTotalLog(String msg) {
+        if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.isModuleLogEnabled("TOTAL")) {
+            totalLogger.i(msg);
+        }
+    }
+
+    /** 运行过程中的结果型短句复制到总记录；独立模块同时复制到自己的分类文件。 */
+    private static void writeExtraFiles(String s) {
+        try {
+            String msg = withUser(s);
+            writeTotalLog(msg);
+            String tag = MODULE_TAG.get();
+            Logger moduleLogger = moduleLoggerOf(tag);
+            if (moduleLogger != null
+                    && io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.isModuleLogEnabled(tag)) {
+                moduleLogger.i(msg);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 切号日志（Sesame-F 融合补回，供 switchLog 使用），tag 为 SWITCH */
     private static final Logger switchLogger = XLog.tag("SWITCH").printers(RUNTIME_FILE_PRINTER).build();
 
@@ -126,13 +182,61 @@ public class Log {
         runtimeFileLoggingEnabled = false;
     }
 
-    /** 写运行日志：受当前进程类型和「查看运行日志」开关控制，tag 取当前模块（无则 RUNTIME） */
-    private static void runtimeWrite(String s) {
+    /** 技术 tag 前缀：Hook、接口层和类名过程播报不属于日常结果记录。 */
+    private static final java.util.regex.Pattern TECH_TAG_PREFIX = java.util.regex.Pattern.compile(
+            "^(\\[[^\\]]{0,16}\\])?[A-Za-z][A-Za-z0-9_$.]{1,32}(, |: |:|：| |[\\u4e00-\\u9fa5])");
+
+    /** 总记录与模块分类只保留结果型短句，详细过程仍留在运行日志。 */
+    public static boolean isRecordNoise(String s) {
+        if (s == null || s.isEmpty()) {
+            return true;
+        }
+        if (s.length() > 400 || s.indexOf('\n') >= 0 || TECH_TAG_PREFIX.matcher(s).find()) {
+            return true;
+        }
+        return s.contains("http://") || s.contains("https://") || s.contains("alipays://")
+                || s.contains("-> {") || s.contains("响应=") || s.contains("返回 code=")
+                || s.contains("error:") || s.contains("Error:")
+                || s.contains("MtopUtil") || s.contains("MtopService")
+                || s.contains("MtopTrace") || s.contains("HttpTrace") || s.contains("观察点")
+                || s.contains("已挂载") || s.contains("dry-run") || s.contains("dry‑run")
+                || s.contains("mk1") || s.contains("CaptchaDialogUtil") || s.contains("rdsCaptchaHandle")
+                || s.contains("Hook") || s.contains("BinderProxy") || s.contains("间隔限制")
+                || s.contains("设置定时唤醒") || s.contains("capture hooks")
+                || s.contains("loadClass") || s.contains("ClassLoader") || s.contains("Registering handler")
+                || s.contains("过滑块") || s.contains("{\"") || s.contains("| method:")
+                || s.contains("rpc response") || s.contains("服务器时间") || s.contains("能量成熟时间")
+                || s.contains("收取耗时") || s.contains("🔍探测") || s.contains("subjectAltNames")
+                || s.contains("Content-Type:") || s.contains("Set-Cookie")
+                || s.contains("查询进度") || s.contains("抽奖[第") || s.contains("保护罩查询")
+                || s.contains("刷新进度[") || s.contains("广播") || s.contains("broadcast")
+                || s.contains("Broadcast") || s.contains("intent:Intent") || s.contains("Intent {")
+                || s.contains("Activity 显示") || s.contains("send active status")
+                || s.contains("🔬") || s.contains("🕶️") || s.contains("🫥")
+                || s.contains("注入脚本") || s.contains("注入页面") || s.contains("探针")
+                || s.contains("点击回执") || s.contains("页面自检") || s.contains("🎯 上报任务")
+                || s.contains("🎯 打开任务页") || s.contains("已开始计时")
+                || s.contains("\tat ") || s.contains("at io.github.");
+    }
+
+    /** 只写运行日志，不复制到总记录或模块分类。 */
+    private static void runtimeOnly(String s) {
         if (!runtimeFileLoggingEnabled
-                || !io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog()) {
+                || !Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog())) {
             return;
         }
         runtimeLoggerOf(MODULE_TAG.get()).i(withUser(s));
+    }
+
+    /** 写运行日志，并把非技术内容复制到总记录及独立模块分类。 */
+    private static void runtimeWrite(String s) {
+        if (!runtimeFileLoggingEnabled) {
+            return;
+        }
+        runtimeOnly(s);
+        if (!isRecordNoise(s)) {
+            writeExtraFiles(s);
+        }
     }
 
     private static final Logger debugLogger = XLog.tag("DEBUG").printers(
@@ -259,11 +363,40 @@ public class Log {
      * 模块结果统一到分类页查看。
      */
     private static void writeModuleLog(String s, Boolean toFile, Logger fileTarget) {
-        // 开关可能因旧配置里写成 null 而为空：按关闭处理，避免拆箱 NPE 把整条日志吞掉
-        if (!Boolean.TRUE.equals(toFile)) {
+        if (isRecordNoise(s)) {
+            runtimeOnly(s);
             return;
         }
-        fileTarget.i(withUser(s));
+        String msg = withUser(s);
+        if (Boolean.TRUE.equals(toFile)) {
+            fileTarget.i(msg);
+        }
+        writeTotalLog(msg);
+    }
+
+    /** 森林/庄园/其他保持原文件；好友、物种、新村等按当前模块写入独立分类。 */
+    private static void writeTaggedLog(String s, String categoryTag, Boolean categoryEnabled, Logger categoryLogger) {
+        if (isRecordNoise(s)) {
+            runtimeOnly(s);
+            return;
+        }
+        try {
+            String msg = withUser(s);
+            String tag = MODULE_TAG.get();
+            boolean routed = SEPARATE_MODULE_TAGS.contains(tag) && !tag.equals(categoryTag);
+            if (routed) {
+                if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.isModuleLogEnabled(tag)) {
+                    Logger moduleLogger = moduleLoggerOf(tag);
+                    if (moduleLogger != null) {
+                        moduleLogger.i(msg);
+                    }
+                }
+            } else if (Boolean.TRUE.equals(categoryEnabled)) {
+                categoryLogger.i(msg);
+            }
+            writeTotalLog(msg);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void writeInfo(String s) {
@@ -338,7 +471,7 @@ public class Log {
     }
 
     public static void i(String tag, String s) {
-        i(tag + ", " + s);
+        runtimeOnly(tag + ", " + s);
     }
 
     /**
@@ -382,14 +515,14 @@ public class Log {
      * 而且查看器里也没有对应的日志类目。仍受「查看运行日志」开关控制。
      */
     public static void system(String tag, String s) {
-        runtimeWrite(tag + ", " + s);
+        runtimeOnly(tag + ", " + s);
     }
 
     public static void forest(String s) {
         countModuleLog();
         // 森林日志里出现封禁提示时，立即触发本轮封禁跳过策略；无论森林记录开关是否开启都要检测。
         io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(s);
-        writeModuleLog(s, io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableForestLog(), forestLogger);
+        writeTaggedLog(s, "FOREST", io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableForestLog(), forestLogger);
     }
 
     public static void goldenBeans(String s) {
@@ -399,12 +532,12 @@ public class Log {
 
     public static void farm(String s) {
         countModuleLog();
-        writeModuleLog(s, io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableFarmLog(), farmLogger);
+        writeTaggedLog(s, "FARM", io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableFarmLog(), farmLogger);
     }
 
     public static void other(String s) {
         countModuleLog();
-        writeModuleLog(s, io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableOtherLog(), otherLogger);
+        writeTaggedLog(s, "OTHER", io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableOtherLog(), otherLogger);
     }
 
     /**
@@ -451,6 +584,19 @@ public class Log {
             return;
         }
         debugLogger.d(withUser(s));
+    }
+
+    /** 手动监控不依赖 PC 调试；写入前再次读开关，停止后连在途回调也不会落盘。 */
+    public static void capture(String s) {
+        try {
+            boolean enabled = Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog())
+                    || (Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameAutoCapture())
+                    && Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameCaptureActive()));
+            if (enabled) {
+                debugLogger.d(withUser(s));
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void error(String s) {

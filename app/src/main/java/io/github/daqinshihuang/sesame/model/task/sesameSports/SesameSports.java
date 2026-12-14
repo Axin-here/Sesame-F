@@ -8,6 +8,7 @@
 package io.github.daqinshihuang.sesame.model.task.sesameSports;
 
 import android.content.Context;
+import android.content.Intent;
 
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
@@ -17,6 +18,7 @@ import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.MtopSender;
 import io.github.daqinshihuang.sesame.hook.SesameDogAuth;
+import io.github.daqinshihuang.sesame.hook.WebViewBridge;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -26,9 +28,14 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStreamWriter;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -67,12 +74,21 @@ public class SesameSports extends ModelTask {
     /** 前进之间的随机间隔, 放慢避免风控 */
     private static final long FORWARD_INTERVAL_MIN_MS = 1200L;
     private static final long FORWARD_INTERVAL_MAX_MS = 2600L;
+    /** 体育乐游记活动页(跳转类任务跑完回到这里) */
+    private static final String ACTIVITY_PAGE_URL =
+            "alipays://platformapi/startapp?appId=2018073060792690";
 
-    /** 跑前先刷新/领取体力(先领体力再跑) */
-    private BooleanModelField autoSupplyPoints;
-    /** 自动领取任务中心里已完成但未领取的任务奖励(体力/卡币, 接口抓包已确认) */
-    private BooleanModelField autoClaimTaskReward;
-    /** 自动完成浏览/点击类任务(外部跳转、下单与多日游玩类不处理) */
+    /**
+     * 体力获取总开关: 跑前 {@code refreshPoints} 刷新结算 + 任务中心里已完成任务的一键领取。
+     * <p>原来拆成「跑前先领体力」「自动领取任务奖励」两个开关，实际是同一个目的（把体力拿到手），
+     * 关掉任意一个都跑不动，故合并为一个。
+     */
+    private BooleanModelField autoGainPoints;
+    /**
+     * 自动完成任务: 纯接口类(BROWSE_PAGE/LINK_CLICK)走 preDone，外部页类(BROWSE_EXTERNAL_PAGE)
+     * 走「真 Nebula 容器 + 窗口隐形」（服务端只认 H5 自己发起的打开，后台不可见 WebView 不计数），
+     * 顺带做天天开蚌/天天挖矿/刮刮乐这类纯接口小玩法。全程不切前台。
+     */
     private BooleanModelField autoDoTasks;
     /** 单轮最多自动完成几个任务, 避免一次跑太久 */
     private IntegerModelField maxTaskPerRun;
@@ -86,7 +102,9 @@ public class SesameSports extends ModelTask {
 
     @Override
     public ModelGroup getGroup() {
-        return ModelGroup.OTHER;
+        // 放在「运动」组: 体育乐游记和运动/步数强相关, 用户按"体育"去找时也在这一栏,
+        // 免得混在「其他」的二十多个卡片里翻不到。
+        return ModelGroup.SPORTS;
     }
 
     @Override
@@ -95,25 +113,21 @@ public class SesameSports extends ModelTask {
     }
 
     public SesameSports() {
-        autoSupplyPoints = new BooleanModelField("autoSupplyPoints", "跑前先领体力(刷新结算)", true);
-        autoClaimTaskReward = new BooleanModelField("autoClaimTaskReward",
-                "自动领取任务奖励(体力/卡币)", true);
-        autoDoTasks = new BooleanModelField("autoDoTasks",
-                "自动完成浏览商品/点击类任务(外部跳转不处理)", true);
-        maxTaskPerRun = new IntegerModelField("maxTaskPerRun", "单轮最多完成任务数(保护)", 20, 1, 40);
+        autoGainPoints = new BooleanModelField("autoGainPoints", "自动领体力(跑前结算+任务奖励)", true);
+        autoDoTasks = new BooleanModelField("autoDoTasks", "自动完成任务(后台静默, 不切前台)", true);
         autoSwitchRecord = new BooleanModelField("autoSwitchRecord", "体力富余时自动换城市继续跑", true);
-        maxForwardPerRun = new IntegerModelField("maxForwardPerRun", "单轮前进次数上限(保护)",
+        maxTaskPerRun = new IntegerModelField("maxTaskPerRun", "保护 | 单轮最多完成任务数", 30, 1, 40);
+        maxForwardPerRun = new IntegerModelField("maxForwardPerRun", "保护 | 单轮前进次数上限",
                 DEFAULT_FORWARD_LIMIT, 1, HARD_FORWARD_LIMIT);
     }
 
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(autoSupplyPoints);
-        modelFields.addField(autoClaimTaskReward);
+        modelFields.addField(autoGainPoints);
         modelFields.addField(autoDoTasks);
-        modelFields.addField(maxTaskPerRun);
         modelFields.addField(autoSwitchRecord);
+        modelFields.addField(maxTaskPerRun);
         modelFields.addField(maxForwardPerRun);
         return modelFields;
     }
@@ -223,8 +237,16 @@ public class SesameSports extends ModelTask {
                 return;
             }
 
+            // 2.5) 天天开蚌 / 天天挖矿: 纯服务端接口玩法, 请求体只有 chn / 空对象, 不依赖页面曝光,
+            //      每天各做一次即可, 不影响前台。
+            if (autoDoTasks.getValue()) {
+                playClam();
+                playMining();
+                probeScratch();
+            }
+
             // 3) 先领体力: 刷新结算 + 任务中心盘点(可选领取)
-            if (autoSupplyPoints.getValue()) {
+            if (autoGainPoints.getValue()) {
                 int supplied = supplyPoints(points, unit);
                 if (supplied >= 0) {
                     points = supplied;
@@ -338,8 +360,32 @@ public class SesameSports extends ModelTask {
      * 刷新后视开关领取奖励, 领完再结算一次。返回结算后的体力(取不到返回 -1)。
      */
     private int supplyPoints(int points, int unit) {
-        Log.record("体育乐游记: 跑前补给体力(刷新结算) | 当前体力=" + (points < 0 ? "?" : String.valueOf(points)));
+        Log.record("体育乐游记: 跑前补给体力(签到+刷新结算) | 当前体力=" + (points < 0 ? "?" : String.valueOf(points)));
         int result = -1;
+        // ① 每日签到领体力: 2026-12-13 抓包实测, 活动页「签到领体力」= play.dog.common.sign,
+        //    一次 +10000(次日还有前进加成)。一天只能一次, 已签过服务端会直接返回当前体力/忽略。
+        MtopSender.Result s = SesameSportsRpcCall.sign();
+        debug("sign", describeRaw(s));
+        if (s == null) {
+            Log.record("体育乐游记: 签到无响应(继续用现有体力)");
+        } else if (!s.ok) {
+            debug("sign:notok", s.brief() + " | " + s.note);
+            Log.record("体育乐游记: 今日签到已完成或不可用(" + s.brief() + ")");
+        } else {
+            JSONObject sb = s.body();
+            // 注意: sign 返回的 points 是「今日签到累计获得」(basePoints + 前进加成), 不是当前余额,
+            // 拿它当余额会虚高(signStatus=SIGNED 时余额根本没变)。余额一律以 refreshPoints 为准。
+            int base = sb == null ? -1 : toInt(sb.optString("basePoints"), -1);
+            String signStatus = sb == null ? "" : sb.optString("signStatus");
+            if (base >= 0) {
+                Log.record("体育乐游记: 每日签到 " + ("SIGNED".equals(signStatus) ? "已签到" : "完成")
+                        + " | 签到体力 +" + base + (base > 0 ? "(今日已签过则不重复加)" : ""));
+            } else {
+                Log.record("体育乐游记: 每日签到已处理");
+            }
+        }
+        // ② 连签组件(每日领体力, 类似蚂蚁庄园领饲料): 一天一次, 连签 7 天档位递增。
+        claimDailySignPit();
         MtopSender.Result r = SesameSportsRpcCall.refreshPoints();
         debug("refreshPoints", describeRaw(r));
         if (r == null) {
@@ -365,7 +411,70 @@ public class SesameSports extends ModelTask {
         return result;
     }
 
-    /** 任务中心盘点 + 自动完成浏览/点击类任务 + 可选领取; 返回领取后的体力, 取不到 -1。 */
+    /**
+     * 连签组件每日签到(2026-12-13 02:27 抓包实录)。
+     *
+     * <p>这是活动里独立于 {@code dog.common.sign} 的第二个签到: 「连签 7 天」组件, 每天奖励递增
+     * (第 1 天 +300)。宿主步骤: 先 {@code messi.sign.getUserSignPits{activityId}} 拿 periodId 和
+     * 今日签位状态, 再 {@code messi.sign.sign{activityId, periodId}} 落签。今天没签才签, 已签直接跳过。
+     */
+    private void claimDailySignPit() {
+        final int activityId = toInt(SesameSportsRpcCall.SIGN_ACTIVITY_DOG, -1);
+        if (activityId <= 0) {
+            return;
+        }
+        MtopSender.Result r = SesameSportsRpcCall.signPits(SesameSportsRpcCall.SIGN_ACTIVITY_DOG);
+        debug("signPits", describeRaw(r));
+        if (r == null || !r.ok) {
+            Log.record("体育乐游记: 连签状态读取失败(" + (r == null ? "无响应" : r.brief()) + "), 跳过");
+            return;
+        }
+        JSONObject d = r.body();
+        if (d == null) {
+            return;
+        }
+        int periodId = d.optInt("periodId", -1);
+        if (periodId <= 0) {
+            Log.record("体育乐游记: 连签未取到 periodId, 跳过");
+            return;
+        }
+        boolean todaySigned = false;
+        String todayTitle = "";
+        JSONArray pits = d.optJSONArray("signPits");
+        if (pits != null) {
+            for (int i = 0; i < pits.length(); i++) {
+                JSONObject p = pits.optJSONObject(i);
+                if (p != null && p.optBoolean("isTodayPit", false)) {
+                    todaySigned = p.optBoolean("signed", false);
+                    todayTitle = p.optString("title", "");
+                    break;
+                }
+            }
+        }
+        if (todaySigned) {
+            Log.record("体育乐游记: 连签今日已签 | " + d.optString("periodName", "")
+                    + " 已签 " + d.optString("signCount", "?") + " 天");
+            return;
+        }
+        MtopSender.Result s = SesameSportsRpcCall.doSign(activityId, periodId);
+        debug("signDo", describeRaw(s));
+        if (s != null && s.ok) {
+            JSONObject sd = s.body();
+            String got = "";
+            if (sd != null) {
+                JSONObject benefit = sd.optJSONObject("signBenefit");
+                if (benefit != null) {
+                    got = benefit.optString("title", "");
+                }
+            }
+            Log.record("体育乐游记: 连签成功 " + (got.isEmpty() ? (todayTitle.isEmpty() ? "" : todayTitle) : got)
+                    + " | " + d.optString("periodName", "") + " 第 " + (d.optInt("signCount", 0) + 1) + " 天");
+        } else {
+            Log.record("体育乐游记: 连签失败(" + (s == null ? "无响应" : s.brief() + " | " + s.note) + ")");
+        }
+    }
+
+    /** 任务中心盘点 + 自动完成支持的任务 + 领取奖励; 返回领取后的体力, 取不到 -1。 */
     private int supplyByTaskCenter(int beforePoints) {
         MtopSender.Result r = SesameSportsRpcCall.taskModuleInfo();
         debug("taskModuleInfo", describeRaw(r));
@@ -381,18 +490,37 @@ public class SesameSports extends ModelTask {
             return -1;
         }
         logTaskInventory(r, tasks, "任务中心");
+        // 行动前快照: 只用于跑完后核对「服务端到底认没认」, 不参与决策
+        List<SesameSportsRpcCall.TaskItem> beforeTasks = new ArrayList<>(tasks);
 
-        // 先完成支持的浏览/点击任务, 再刷新任务中心, 最后领取新完成任务的奖励
+        // 3.1) 未完成的任务, 两条路分开做:
+        //   a) 纯接口类(BROWSE_PAGE/LINK_CLICK): preDone 即可, 不跳页;
+        //   b) 外部页类(BROWSE_EXTERNAL_PAGE): 2026-12-13 01:46 实证 —— 用户点「去完成」后宿主只发
+        //      preDone(带 extendParams: chn + dis-point), 然后真的把目标小程序打开让页面加载,
+        //      服务端据此判完成; 纯接口补不上。所以要真打开 + 停够秒数 + 自动返回。
+        int completedByApi = 0;
+        int completedByJump = 0;
         if (autoDoTasks.getValue()) {
-            int completed = completeBrowsableTasks(tasks);
-            if (completed > 0) {
-                MtopSender.Result refreshed = SesameSportsRpcCall.taskModuleInfo();
-                debug("taskModuleInfo:afterDone", describeRaw(refreshed));
-                if (refreshed != null && refreshed.ok) {
-                    r = refreshed;
-                    tasks = SesameSportsRpcCall.parseTasks(r);
-                    logTaskInventory(r, tasks, "完成任务后刷新");
-                }
+            completedByApi = completeBrowsableTasks(tasks);
+        }
+        // 外部页类任务统一走「真 Nebula 容器 + 窗口隐形」。
+        // 2026-12-13 实测结论: 这是目前唯一能被服务端计数的打开方式, 同时因为窗口全屏透明 +
+        // 不挡触摸, 用户看不到也不用切前台。旧的 startActivity 抢前台、后台不可见 WebView
+        // 两条路都已证伪(后者 8 个版本 20+ 任务服务端计数 0), 相关开关已从配置页移除。
+        if (autoDoTasks.getValue()) {
+            completedByJump = completeExternalByCombo(tasks, maxTaskPerRun.getValue());
+        }
+        if (completedByApi + completedByJump > 0) {
+            // 服务端落库有延迟: 刚做完立刻刷新经常还是"未完成", 导致当轮领不到体力。
+            // 这里等一会儿再拉, 让完成状态先落库, 再进领奖流程。
+            TimeUtil.sleep(15000L);
+            MtopSender.Result refreshed = SesameSportsRpcCall.taskModuleInfo();
+            debug("taskModuleInfo:afterDone", describeRaw(refreshed));
+            if (refreshed != null && refreshed.ok) {
+                r = refreshed;
+                tasks = SesameSportsRpcCall.parseTasks(r);
+                logTaskInventory(r, tasks, "完成任务后刷新");
+                logServerVerdict(beforeTasks, tasks);
             }
         }
 
@@ -409,7 +537,7 @@ public class SesameSports extends ModelTask {
         if (claimable.isEmpty()) {
             return -1;
         }
-        if (!autoClaimTaskReward.getValue()) {
+        if (!autoGainPoints.getValue()) {
             Log.record("体育乐游记: 有 " + pending + " 个任务已完成但未领取(约" + pendingPoints
                     + "体力), 请在活动页/任务中心点「领取」, 领取后重跑本任务即可用掉这些体力");
             return -1;
@@ -465,6 +593,47 @@ public class SesameSports extends ModelTask {
         return -1;
     }
 
+    /**
+     * 服务端裁决: 对比跑之前/跑之后的 finishCount, 只把服务端真的记了数的算完成。
+     *
+     * <p>为什么必须有这一步: 浏览类任务的 done 接口会返回 SUCCESS, 但外部跳转/后台访问这类
+     * 「动作做了、服务端没认」的情况也常见, 日志里一味打「✅ 完成」会让人以为做了实际没做。
+     * 这里如实区分「接口报告成功」和「服务端已计数」。
+     */
+    private void logServerVerdict(List<SesameSportsRpcCall.TaskItem> before,
+                                  List<SesameSportsRpcCall.TaskItem> after) {
+        if (before == null || after == null || before.isEmpty()) {
+            return;
+        }
+        java.util.Map<String, SesameSportsRpcCall.TaskItem> now = new java.util.HashMap<>();
+        for (SesameSportsRpcCall.TaskItem t : after) {
+            now.put(t.taskId, t);
+        }
+        int counted = 0;
+        StringBuilder list = new StringBuilder();
+        for (SesameSportsRpcCall.TaskItem old : before) {
+            if (old.done() || old.claimed()) {
+                continue;
+            }
+            SesameSportsRpcCall.TaskItem cur = now.get(old.taskId);
+            if (cur == null) {
+                continue;
+            }
+            boolean gained = cur.finishCount > old.finishCount || cur.done();
+            if (gained) {
+                counted++;
+                if (list.length() < 300) {
+                    list.append(list.length() > 0 ? "、" : "").append(old.title);
+                }
+            }
+        }
+        if (counted > 0) {
+            Log.record("体育乐游记: 服务端已计数 " + counted + " 个任务(" + list + ")");
+        } else {
+            Log.record("体育乐游记: 本次没有任务被服务端计数(接口成功≠已计数, 任务中心仍全部未完成)");
+        }
+    }
+
     /** 打印任务中心盘点, 便于真机核对任务类型与待领取数量。 */
     private void logTaskInventory(MtopSender.Result r, List<SesameSportsRpcCall.TaskItem> tasks, String prefix) {
         int pending = 0;
@@ -488,16 +657,283 @@ public class SesameSports extends ModelTask {
                 + pendingPoints + "体力) | 已领取 " + claimed + " 个 | 未完成 " + todo + " 个(约"
                 + todoPoints + "体力)");
         for (SesameSportsRpcCall.TaskItem task : tasks) {
-            Log.debug("[" + TAG + "] task " + task);
+            Log.debug("[" + TAG + "] task " + task + " url=" + task.jumpUrl());
+            Log.debug("[" + TAG + "] taskData " + task.taskId + " => " + truncate(task.rawData, 600));
+            Log.debug("[" + TAG + "] taskRaw " + task.taskId + " => " + truncate(task.rawTask, 1200));
         }
     }
 
-    /** 自动完成已验证支持的 BROWSE_PAGE / LINK_CLICK 任务, 单任务失败不影响后续任务。 */
+    /**
+     * 自动完成浏览/点击/回首页类任务。
+     *
+     * <p>真机任务中心的任务类型: BROWSE_PAGE(浏览商品 5/15s)、BROWSE_EXTERNAL_PAGE(外部页面 3s)、
+     * LINK_CLICK(点击 3s)、MINI_APP_INDEX_VISIT(从支付宝首页回来)。这些任务都是
+     * 「preDone → 停留 → done」模型; 下单类和多日游玩类不碰。
+     */
+    /**
+     * 自动完成外部页类任务(BROWSE_EXTERNAL_PAGE)。
+     *
+     * <p>2026-12-13 01:46 真机实证: 用户在任务面板点「去完成」时, 宿主只做两件事 ——
+     * 发 {@code preDone}(带 extendParams: chn + dis-point), 然后真的把 notFinishLink 拉起让页面加载。
+     * 之后服务端就认了(37227/38956 当场变已完成, 模块随后 grant 领奖成功)。宿主全程不调 done。
+     *
+     * <p>所以这里照抄宿主: preDone → 拉起链接 → 停够秒数 → 自动返回。
+     * 注意会短暂切前台, 是这类任务唯一被服务端认可的方式。
+     */
+    private int completeExternalByCombo(List<SesameSportsRpcCall.TaskItem> tasks, int maxCount) {
+        // 整个流程期间打开的所有 H5 容器都隐形(全屏透明 + 不挡触摸), 流程结束立即恢复,
+        // 用户之后自己开页面不受影响。
+        SesameSportsWindow.setRunning(true);
+        try {
+            return completeExternalByComboInner(tasks, maxCount);
+        } finally {
+            SesameSportsWindow.setRunning(false);
+        }
+    }
+
+    private int completeExternalByComboInner(List<SesameSportsRpcCall.TaskItem> tasks, int maxCount) {
+        int attempted = 0;
+        int reported = 0;
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            if (attempted >= maxCount) {
+                break;
+            }
+            if (!task.online || task.done() || task.claimed()) {
+                continue;
+            }
+            if (!canJumpComplete(task)) {
+                continue;
+            }
+            List<String> urls = jumpTargets(task);
+            if (urls.isEmpty()) {
+                continue;
+            }
+            attempted++;
+            Log.record("体育乐游记🎯 打开任务页: " + task.title + "(任务 " + task.taskId + ")"
+                    + (urls.size() > 1 ? " 共 " + urls.size() + " 个链接" : ""));
+            MtopSender.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
+            debug("preDone:jump:" + task.taskId, describeRaw(pre));
+            if (pre == null || !pre.ok) {
+                Log.record("体育乐游记⚠️ 任务开始上报失败(" + task.title + "), 跳过打开");
+                continue;
+            }
+            // 关键第二步: 带 backwardTaskId 拉一次任务中心, 给服务端打上「正在做这条任务」的归因标记。
+            // 抓包实录里宿主 preDone 之后紧跟着就发这一条, 少了它页面打开了也不算。
+            MtopSender.Result mark = SesameSportsRpcCall.taskModuleInfoBackward(task.taskId);
+            debug("backward:" + task.taskId, describeRaw(mark));
+            // 关键第三步(2026-12-13 抓包实证): done 只对 BROWSE_PAGE 类型放行
+            // (34080/37059 SUCCESS, 其余类型一律 NOT_SUPPORT_CURRENT_REQUEST)。
+            // BROWSE_PAGE 不需要打开页面、不需要曝光埋点, 直接静默 done 就计数。
+            // 之前按 jumpUrl 判断 browseRewards 是错的, 会漏掉 light.m.taobao.com 等同类任务。
+            if ("BROWSE_PAGE".equals(task.type)) {
+                int apiWait = (task.browseTime > 0 ? task.browseTime : 3) * 1000 + 600;
+                TimeUtil.sleep(apiWait);
+                MtopSender.Result done = SesameSportsRpcCall.doneTaskWithSpm(task.taskId);
+                debug("done:" + task.taskId, describeRaw(done));
+                if (done != null && done.ok) {
+                    reported++;
+                    Log.record("体育乐游记✅ 静默完成(未跳页): " + task.title + "(任务 " + task.taskId + ")");
+                    TimeUtil.sleep(700L);
+                    continue;
+                }
+                Log.record("体育乐游记: 静默完成未通过(" + (done == null ? "无响应" : done.brief())
+                        + "), 回退打开页面: " + task.title);
+            }
+            // 「从支付宝首页回来」(MINI_APP_INDEX_VISIT): 有专门的静默接口,
+            // 服务端直接据此计数, 不需要真做「活动页→首页→活动页」三段往返。
+            if ("MINI_APP_INDEX_VISIT".equals(task.type)) {
+                MtopSender.Result visit = SesameSportsRpcCall.miniAppIndexVisit();
+                debug("visit:" + task.taskId, describeRaw(visit));
+                if (visit != null && visit.ok) {
+                    reported++;
+                    Log.record("体育乐游记✅ 静默完成(首页返回): " + task.title + "(任务 " + task.taskId + ")");
+                } else {
+                    Log.record("体育乐游记⚠️ 首页返回静默失败: " + task.title);
+                }
+                TimeUtil.sleep(800L);
+                continue;
+            }
+            // 点商品类(ITEM_CLICK_TASK): 靠 itemclick 逐件上报累计 hasClickItemNum,
+            // 不需要真打开商品页。2026-12-14 抓包: goodsad.getAds(moduleId=505) 拿商品,
+            // 再逐件 itemclick(strItemId), 直到 needClickItemNum 或商品耗尽。
+            if ("ITEM_CLICK_TASK".equals(task.type)) {
+                reported += completeItemClickTask(task);
+                continue;
+            }
+            // 其余浏览/点击类任务(2026-12-13 用户指定): 放弃真实跳转,
+            // 纯后台模拟「点击→等待→返回」的 mtop 时序, 不再启动任何页面。
+            // preDone 和第一次 backward 已在上方发过, 这里等够 browseTime 后补一次 backward(返回),
+            // 再拉任务中心确认服务端是否计数。
+            int silentWait = (task.browseTime > 0 ? task.browseTime : 3) * 1000 + 2500;
+            TimeUtil.sleep(silentWait);
+            SesameSportsRpcCall.taskModuleInfoBackward(task.taskId);
+            TimeUtil.sleep(900L);
+            if (isTaskCounted(task.taskId)) {
+                reported++;
+                Log.record("体育乐游记✅ 静默完成(模拟点击等待返回): " + task.title + "(任务 " + task.taskId + ")");
+            } else {
+                Log.record("体育乐游记⚠️ 静默模拟未计数: " + task.title + "(任务 " + task.taskId + ")");
+            }
+        }
+        if (attempted > 0) {
+            Log.record("体育乐游记: 本轮打开任务页 " + attempted + " 个 | 成功打开 " + reported + " 个");
+        }
+        return reported;
+    }
+
+    /**
+     * 点商品类任务(ITEM_CLICK_TASK)的静默完成: 拉购物车商品列表 → 逐件
+     * report.click(埋点) + itemclick(任务上报), 服务端按 hasClickItemNum 累计。
+     * 全程不打开任何页面。
+     */
+    private int completeItemClickTask(SesameSportsRpcCall.TaskItem task) {
+        int need = 5;
+        try {
+            JSONObject data = StringUtil.isEmpty(task.rawData) ? null : new JSONObject(task.rawData);
+            int n = data == null ? 0 : data.optInt("onceDoneTaskNeedClickItemNum", 0);
+            if (n > 0) {
+                need = n;
+            }
+        } catch (Throwable ignore) {
+        }
+        JSONObject body = SesameSportsRpcCall.goodsAdBody();
+        JSONArray items = body == null ? null : body.optJSONArray("goodsAdItems");
+        if (items == null || items.length() == 0) {
+            Log.record("体育乐游记⚠️ 点商品拿不到商品列表: " + task.title + "(任务 " + task.taskId + ")");
+            return 0;
+        }
+        String tabId = "";
+        JSONObject tabList = body.optJSONObject("tabList");
+        if (tabList != null) {
+            tabId = tabList.optString("tabId", "");
+        }
+        // 抓包: 每次点击都是 report.click → itemclick 配对, 间隔约 2 秒。
+        int clicked = 0;
+        for (int i = 0; i < items.length() && clicked < need; i++) {
+            JSONObject item = items.optJSONObject(i);
+            String itemId = item == null ? "" : item.optString("strItemId", "");
+            if (StringUtil.isEmpty(itemId)) {
+                continue;
+            }
+            MtopSender.Result rc = SesameSportsRpcCall.goodsAdReportClick(
+                    task.taskId, item, "505", tabId, "a21i0.47045326", i + 3);
+            debug("report.click:" + task.taskId, describeRaw(rc));
+            MtopSender.Result r = SesameSportsRpcCall.itemClickTask(task.taskId, itemId, "CPS");
+            debug("itemclick:" + task.taskId, describeRaw(r));
+            if (r != null && r.ok) {
+                clicked++;
+                Log.record("体育乐游记🎯 点商品 " + clicked + "/" + need + ": " + task.title
+                        + "(任务 " + task.taskId + ")");
+                TimeUtil.sleep(2200L);
+            } else {
+                Log.record("体育乐游记⚠️ 点商品失败(" + (r == null ? "无响应" : r.brief())
+                        + "): " + task.title);
+            }
+        }
+        TimeUtil.sleep(900L);
+        if (isTaskCounted(task.taskId)) {
+            Log.record("体育乐游记✅ 静默完成(点商品): " + task.title + "(任务 " + task.taskId + ")");
+            return 1;
+        }
+        Log.record("体育乐游记⚠️ 点商品未计数: " + task.title + "(任务 " + task.taskId
+                + ", 点 " + clicked + "/" + need + ")");
+        return 0;
+    }
+
+    /** 静默打开详情后, 重新拉任务中心看该任务 finishCount 是否已达标。 */
+    private boolean isTaskCounted(String taskId) {
+        MtopSender.Result r = SesameSportsRpcCall.taskModuleInfo();
+        for (SesameSportsRpcCall.TaskItem t : SesameSportsRpcCall.parseTasks(r)) {
+            if (taskId.equals(t.taskId)) {
+                return t.done();
+            }
+        }
+        return false;
+    }
+
+    /** 哪些任务必须真打开页面才会被服务端计数: 外部页 / 站内浏览页 / 点商品类 / 往返首页类。 */
+    private boolean canJumpComplete(SesameSportsRpcCall.TaskItem task) {
+        if (!task.online || task.done() || task.claimed()) {
+            return false;
+        }
+        switch (task.type) {
+            case "BROWSE_EXTERNAL_PAGE":
+            case "BROWSE_PAGE":
+            case "ITEM_CLICK_TASK":
+            case "MINI_APP_INDEX_VISIT":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * 这条任务要打开的链接。
+     *
+     * <p>点商品类(ITEM_CLICK_TASK)没有单一落地页, 要依次打开 taskData.cartClickShops 里的 5 个商品页,
+     * 服务端按 hasClickItemNum 记进度; 其余类型直接用 notFinishLink。
+     */
+    private List<String> jumpTargets(SesameSportsRpcCall.TaskItem task) {
+        List<String> out = new ArrayList<>();
+        if ("ITEM_CLICK_TASK".equals(task.type)) {
+            try {
+                JSONObject data = StringUtil.isEmpty(task.rawData) ? null : new JSONObject(task.rawData);
+                JSONArray shops = data == null ? null : data.optJSONArray("cartClickShops");
+                if (shops != null) {
+                    for (int i = 0; i < shops.length(); i++) {
+                        JSONObject shop = shops.optJSONObject(i);
+                        String u = shop == null ? "" : shop.optString("shopUrl", "");
+                        if (!StringUtil.isEmpty(u)) {
+                            out.add(u);
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "jumpTargets err", t);
+            }
+            return out;
+        }
+        String url = task.jumpUrl();
+        if (!StringUtil.isEmpty(url)) {
+            out.add(decorateTaskUrl(url, task));
+        }
+        return out;
+    }
+
+    /**
+     * 给任务链接补齐归因参数。
+     *
+     * <p>2026-12-13 05:47 抓包对照(关键):
+     * <ul>
+     *   <li>能计数的 37059, 链接自带 {@code &asTaskId=37059&asTaskType=BROWSE_PAGE
+     *       &spm=a21i0.28763914.tasklist.37059&chn=alipay.zfbsy.gg}, 页面发出 595 条
+     *       {@code wgo.mmstat.com/alisports.game.browse-play} 曝光;</li>
+     *   <li>不计数的 34080, 链接只有 {@code ?wh_ttid=phone&activityCode=...}, 上面四个参数全缺,
+     *       页面发出的埋点里根本没有任务号, 服务端无从归因(该任务埋点抓到 0 条)。</li>
+     * </ul>
+     * 所以打开前按宿主同样的格式补上, 让页面自己把任务号带进埋点。
+     */
+    private String decorateTaskUrl(String url, SesameSportsRpcCall.TaskItem task) {
+        if (StringUtil.isEmpty(url) || !url.startsWith("http")) {
+            return url;
+        }
+        if (url.contains("asTaskId=")) {
+            return url;
+        }
+        String sep = url.contains("?") ? "&" : "?";
+        return url + sep
+                + "asTaskId=" + task.taskId
+                + "&asTaskType=" + task.type
+                + "&spm=a21i0.28763914.tasklist." + task.taskId
+                + "&chn=" + SesameSportsRpcCall.CHN;
+    }
+
+    /** 上报支持的 BROWSE_PAGE / LINK_CLICK 任务, 单任务失败不影响后续任务。 */
     private int completeBrowsableTasks(List<SesameSportsRpcCall.TaskItem> tasks) {
         int max = maxTaskPerRun.getValue();
         int attempted = 0;
-        int completed = 0;
-        int failed = 0;
+        int reported = 0;
+        int hardFailed = 0;
         int skipped = 0;
         for (SesameSportsRpcCall.TaskItem task : tasks) {
             if (!task.autoCompletable()) {
@@ -511,39 +947,924 @@ public class SesameSports extends ModelTask {
                 break;
             }
             attempted++;
-            Log.record("体育乐游记: 自动完成任务: " + task.title + "(" + task.type + ", 浏览"
+            Log.record("体育乐游记🎯 上报任务: " + task.title + "(" + task.type + ", 浏览"
                     + (task.browseTime > 0 ? task.browseTime : 3) + "秒, 任务 " + task.taskId + ")");
+            // 2026-12-13 01:26 抓包定论: 宿主点「去完成」时只发 preDone(带 extendParams: chn + dis-point),
+            // **不发 done**; 之后靠 dis-point 埋点计时由服务端判定完成。done 无论哪个前缀都必失败, 属噪音, 去掉。
             MtopSender.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
             debug("preDone:" + task.taskId, describeRaw(pre));
-            if (pre == null || !pre.ok) {
-                failed++;
+            if (pre != null && pre.ok) {
+                reported++;
+                Log.record("体育乐游记: 已上报 " + task.title + "(" + task.taskId + "), 已开始计时");
+            } else {
+                hardFailed++;
                 Log.record("体育乐游记: 任务开始上报失败(" + task.title + "): "
-                        + (pre == null ? "无响应" : pre.brief() + " | " + pre.note) + ", 跳过完成上报");
+                        + (pre == null ? "无响应" : pre.brief() + " | " + pre.note) + ", 跳过本次计时");
                 TimeUtil.sleep(700L);
                 continue;
             }
             TimeUtil.sleep(task.browseWaitMs());
-            MtopSender.Result done = SesameSportsRpcCall.doneTask(task.taskId);
-            debug("done:" + task.taskId, describeRaw(done));
-            if (done != null && done.ok) {
-                completed++;
-                Log.record("体育乐游记: 任务已完成: " + task.title + "(" + task.taskId + ")");
-            } else {
-                failed++;
-                Log.record("体育乐游记: 任务未完成(" + task.title + "): "
-                        + (done == null ? "无响应" : done.brief() + " | " + done.note));
-            }
             TimeUtil.sleep(700L);
         }
         if (attempted > 0) {
-            Log.record("体育乐游记: 本轮任务处理 " + attempted + " 个 | 完成 " + completed
-                    + " 个" + (failed > 0 ? " | 失败 " + failed + " 个" : ""));
+            Log.record("体育乐游记: 本轮上报 " + attempted + " 个任务 | 开始计时 " + reported
+                    + " 个" + (hardFailed > 0 ? " | 上报失败 " + hardFailed + " 个" : "")
+                    + " | 服务端判定结果见下");
         }
         if (skipped > 0) {
-            Log.record("体育乐游记: 跳过 " + skipped
-                    + " 个不支持自动处理的任务(需真实跳转外部页面/实际下单/连续多日游玩等)");
+            Log.record("体育乐游记: 跳过 " + skipped + " 个需真实下单/连续多日游玩的任务");
+        }
+        return reported;
+    }
+
+    // ═══════════════════════ 天天开蚌 / 天天挖矿 ═══════════════════════
+
+    /**
+     * 天天开蚌: signInfo 只是看今天还有没有蚌可开, 真正的动作是 sign(签到) + autoopen(开蚌)。
+     *
+     * <p>这两个接口 2026-12-13 抓包确认: 请求体只有 {@code {"chn":"alipay.zfbsy.gg"}},
+     * 不带任何页面曝光参数, 纯服务端会话, 因此可以完全不碰前台。
+     */
+    private void playClam() {
+        try {
+            MtopSender.Result info = SesameSportsRpcCall.clamSignInfo();
+            debug("clamSignInfo", describeRaw(info));
+            MtopSender.Result sign = SesameSportsRpcCall.clamSign();
+            debug("clamSign", describeRaw(sign));
+            TimeUtil.sleep(900L);
+            MtopSender.Result open = SesameSportsRpcCall.clamAutoOpen();
+            debug("clamAutoOpen", describeRaw(open));
+            Log.record("体育乐游记🦪 天天开蚌: 签到=" + signNote(sign) + " | 开蚌=" + resultNote(open));
+            TimeUtil.sleep(900L);
+        } catch (Throwable t) {
+            Log.err(TAG, "playClam err", t);
+        }
+    }
+
+    /**
+     * 天天挖矿: index 取矿场状态 → sign 签到 → realtimeinfo 收矿。
+     *
+     * <p>三个接口请求体都是 {@code {}}, 同样不依赖页面曝光。
+     */
+    private void playMining() {
+        try {
+            MtopSender.Result idx = SesameSportsRpcCall.miningIndex();
+            debug("miningIndex", describeRaw(idx));
+            MtopSender.Result sign = SesameSportsRpcCall.miningSign();
+            debug("miningSign", describeRaw(sign));
+            TimeUtil.sleep(900L);
+            MtopSender.Result real = SesameSportsRpcCall.miningRealtime();
+            debug("miningRealtime", describeRaw(real));
+            Log.record("体育乐游记⛏️ 天天挖矿: 签到=" + signNote(sign) + " | 收矿=" + resultNote(real));
+            TimeUtil.sleep(900L);
+        } catch (Throwable t) {
+            Log.err(TAG, "playMining err", t);
+        }
+    }
+
+    /**
+     * 周周刮刮乐: 先只做状态探测。
+     *
+     * <p>这个活动在乐游记左侧入口, 任务不挂在主任务中心的 groups 里, 所以之前一直没被遍历到。
+     * 接口名已从抓包确认存在, 但返回结构还没拿到, 先把原始返回打到模块日志, 下一步再接领取逻辑。
+     */
+    private void probeScratch() {
+        try {
+            MtopSender.Result idx = SesameSportsRpcCall.scratchIndex();
+            debug("scratchIndex", describeRaw(idx));
+            if (idx == null) {
+                Log.record("体育乐游记🎰 周周刮刮乐: 无响应");
+                return;
+            }
+            if (!idx.ok) {
+                Log.record("体育乐游记🎰 周周刮刮乐: " + idx.brief() + " | " + idx.note);
+                return;
+            }
+            JSONObject body = idx.body();
+            String text = body == null ? "{}" : body.toString();
+            Log.record("体育乐游记🎰 周周刮刮乐状态: "
+                    + (text.length() > 600 ? text.substring(0, 600) + "…" : text));
+        } catch (Throwable t) {
+            Log.err(TAG, "probeScratch err", t);
+        }
+    }
+
+    private static String resultNote(MtopSender.Result r) {
+        if (r == null) {
+            return "无响应";
+        }
+        return r.ok ? "成功" : r.brief();
+    }
+
+    /**
+     * 签到类接口的结果说明。
+     *
+     * <p>2026-12-13 实测: 当天已签过时服务端返回 {@code ret=["SIGNED::明日再来"]},
+     * 这不是失败, 是"今天已经签过了", 不能记成失败误导排查。
+     */
+    private static String signNote(MtopSender.Result r) {
+        if (r == null) {
+            return "无响应";
+        }
+        if (r.ok) {
+            return "成功";
+        }
+        String brief = r.brief();
+        if (brief != null && (brief.contains("SIGNED") || brief.contains("明日再来")
+                || brief.contains("已签"))) {
+            return "今日已签";
+        }
+        return brief;
+    }
+
+    // ═══════════════════════════ 跳转类任务 ═══════════════════════════
+
+    /**
+     * 自动打开任务页完成「必须真实跳转」的任务。
+     *
+     * <p>抓包实证(2026-12-10, 真机): 任务中心每条 task 自带 notFinishLink/finishLink,
+     * 就是活动页「去完成」按钮的真实跳转地址。BROWSE_EXTERNAL_PAGE(外部页面浏览3秒)、
+     * MINI_APP_INDEX_VISIT(从支付宝首页回来)、LINK_CLICK(点击类) 这三类不认 preDone/done
+     * 上报, 必须真机把目标页打开并停留, 页面自己上报后 status 才变。
+     *
+     * <p>因此这里逐条: 拉起 notFinishLink → 停留 浏览秒数+2.5s → 回到活动页(首页类先回首页),
+     * 全部跑完再让调用方刷新任务中心确认并领奖。
+     */
+    private int completeJumpTasks(List<SesameSportsRpcCall.TaskItem> tasks) {
+        int max = maxTaskPerRun.getValue();
+        int attempted = 0;
+        int completed = 0;
+        int failed = 0;
+        int noLink = 0;
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            if (!jumpCompletable(task)) {
+                continue;
+            }
+            String url = task.jumpUrl();
+            if (StringUtil.isEmpty(url)) {
+                noLink++;
+                continue;
+            }
+            if (attempted >= max) {
+                Log.record("体育乐游记: 已达单轮任务保护上限(" + max + " 个), 剩余跳转任务下次继续");
+                break;
+            }
+            attempted++;
+            int waitSec = (task.browseTime > 0 ? task.browseTime : 3) + 8;
+            if ("MINI_APP_INDEX_VISIT".equals(task.type)) {
+                // 「从支付宝首页回来」这类不认 notFinishLink(那个淘宝链接点开不计数),
+                // 服务端只认"支付宝首页 -> 活动页"这个动作序列, 所以直接走首页再回活动页
+                Log.record("体育乐游记🎯 回支付宝首页再回活动页完成任务: " + task.title + "(停留约"
+                        + waitSec + "秒, 任务 " + task.taskId + ")");
+                if (!openAlipayHome()) {
+                    failed++;
+                    Log.record("体育乐游记⚠️ 打开支付宝首页失败(无可用上下文): " + task.title);
+                    continue;
+                }
+                TimeUtil.sleep(waitSec * 1000L);
+                openUrl(ACTIVITY_PAGE_URL, "活动页回退");
+                TimeUtil.sleep(2500L);
+                completed++;
+                Log.record("体育乐游记✅ 已从首页回到活动页: " + task.title + "(任务 " + task.taskId + ")");
+                continue;
+            }
+            Log.record("体育乐游记🎯 打开任务页完成任务: " + task.title + "(" + task.type + ", 停留约"
+                    + waitSec + "秒, 任务 " + task.taskId + ")");
+            if (!openUrl(url, "任务页")) {
+                failed++;
+                Log.record("体育乐游记⚠️ 打开任务页失败(无可用上下文): " + task.title);
+                continue;
+            }
+            TimeUtil.sleep(waitSec * 1000L);
+            openUrl(ACTIVITY_PAGE_URL, "活动页回退");
+            TimeUtil.sleep(1500L);
+            completed++;
+            Log.record("体育乐游记✅ 任务页已停留并返回: " + task.title + "(任务 " + task.taskId + ")");
+        }
+        if (attempted > 0) {
+            Log.record("体育乐游记: 跳转类任务处理 " + attempted + " 个 | 已打开 " + completed
+                    + " 个" + (failed > 0 ? " | 打开失败 " + failed + " 个" : "")
+                    + (noLink > 0 ? " | 无跳转地址跳过 " + noLink + " 个" : "")
+                    + " (是否计数以任务中心刷新为准)");
         }
         return completed;
+    }
+
+    // ═══════════════ 在乐游记页面内注入点击(唯一实测有效的方式) ═══════════════
+
+    /**
+     * 打开乐游记活动页, 在它自己的 WebView 里按任务标题点「去完成」。
+     *
+     * <p>2026-12-10 真机对照: 同一个 notFinishLink, 用户在面板点「去完成」算完成,
+     * 模块从外部 startActivity 或后台 WebView 加载都不算 —— 服务端认的是 H5 自己发起的跳转。
+     * 所以这里让页面自己点按钮, 点完目标页会短暂出现, 之后再拉回活动页。
+     */
+    private int completeH5ClickTasks(List<SesameSportsRpcCall.TaskItem> tasks) {
+        int max = Math.min(6, maxTaskPerRun.getValue());
+        List<SesameSportsRpcCall.TaskItem> todo = new ArrayList<>();
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            if (h5Clickable(task)) {
+                todo.add(task);
+            }
+        }
+        if (todo.isEmpty()) {
+            return 0;
+        }
+        int ok = 0;
+        for (int i = 0; i < todo.size(); i++) {
+            if (i >= max) {
+                Log.record("体育乐游记: 页面内点击已达单轮上限(" + max + " 个), 剩余下次继续");
+                break;
+            }
+            SesameSportsRpcCall.TaskItem task = todo.get(i);
+            Log.record("体育乐游记🖱️ 页面内点「去完成」: " + task.title + "(" + task.type + ", 任务 "
+                    + task.taskId + ")");
+            if (!openUrl(ACTIVITY_PAGE_URL, "活动页")) {
+                Log.record("体育乐游记⚠️ 打开活动页失败, 停止页面内点击");
+                break;
+            }
+            TimeUtil.sleep(9000L);
+            Object webView = findActivityWebView();
+            if (webView == null) {
+                // 容器首次启动慢, 再等一会儿重试一次
+                TimeUtil.sleep(7000L);
+                webView = findActivityWebView();
+            }
+            if (webView == null) {
+                Log.record("体育乐游记⚠️ 没拿到活动页 WebView, 停止页面内点击");
+                Log.record("体育乐游记: 当前登记的页面 " + WebViewBridge.dumpUrls());
+                break;
+            }
+            final String pageUrl = WebViewBridge.pageUrl(webView);
+            Log.record("体育乐游记: 注入页面 " + (pageUrl.isEmpty() ? "?" : pageUrl));
+            // 先用一个同步探针确认脚本通道可用, 顺便把页面信息带回来
+            WebViewBridge.evaluate(webView, PROBE_JS, value ->
+                    Log.record("体育乐游记: 页面探针 " + value));
+            TimeUtil.sleep(1500L);
+            boolean submitted = WebViewBridge.evaluate(webView, buildClickJs(task.title), value ->
+                    Log.record("体育乐游记: 点击回执 " + value));
+            if (!submitted) {
+                Log.record("体育乐游记⚠️ 注入失败: " + task.title);
+                continue;
+            }
+            // 留出「展开面板(2.2s) + 点击 + 目标页加载 + H5 上报」的时间
+            TimeUtil.sleep(15000L);
+            WebViewBridge.evaluate(webView, "String(window.__sesameResult||'none')", value ->
+                    Log.record("体育乐游记: 点击结果 " + value));
+            TimeUtil.sleep(1200L);
+            ok++;
+            Log.record("体育乐游记✅ 已注入点击并等待返回: " + task.title);
+        }
+        if (ok > 0) {
+            Log.record("体育乐游记: 页面内点击 " + ok + " 个任务(是否计数以任务中心刷新为准)");
+        }
+        return ok;
+    }
+
+    /** 页面内点击适合的任务: 外部页/首页回来/点击类。点商品类和下单类不在这里做。 */
+    private boolean h5Clickable(SesameSportsRpcCall.TaskItem task) {
+        if (!task.online || task.done() || task.claimed()) {
+            return false;
+        }
+        switch (task.type) {
+            case "BROWSE_EXTERNAL_PAGE":
+            case "MINI_APP_INDEX_VISIT":
+            case "LINK_CLICK":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** 找活动页那个 WebView: 按活动 appId 优先匹配, 再退到活动域名, 避免命中小程序容器首页。 */
+    private Object findActivityWebView() {
+        Object webView = WebViewBridge.find(
+                "2018073060792690", "alisports", "hybrid.alipay-eco.com");
+        if (webView == null) {
+            // 活动页可能把地址换成了中转域名, 退一步: 取非小程序容器的新页面
+            webView = WebViewBridge.find("hybrid", "h5app", "nebula");
+        }
+        if (webView == null) {
+            webView = WebViewBridge.find();
+        }
+        Log.debug("[" + TAG + "] 活动页 WebView=" + (webView == null ? "null" : webView.getClass().getSimpleName())
+                + " 登记页面=" + WebViewBridge.dumpUrls());
+        return webView;
+    }
+
+    /**
+     * 探针: evaluateJavascript 的同步返回值, 用来确认脚本通道是通的、以及当前是哪一页。
+     * 支付宝的 H5 容器会吞 console.log, 只能靠返回值当回执。
+     */
+    private static final String PROBE_JS = "(function(){try{"
+            + "return [location.href,(document.title||''),"
+            + "(document.body?document.body.innerText.length:0),"
+            + "(document.querySelectorAll('*').length)].join('~')"
+            + "}catch(e){return 'ERR:'+e}})()";
+
+    /**
+     * 生成点击脚本: 先展开「做任务加体力」面板, 2.2 秒后按标题定位卡片里的「去完成」并点。
+     * 回执统一打 console 的 __SESAME_TASK__ 前缀, 由抓包 hook 落到模块日志里。
+     */
+    private String buildClickJs(String title) {
+        String safeTitle = title == null ? "" : title.replace("\\", "\\\\").replace("'", "\\'");
+        return "(function(){"
+                + "var S='__SESAME_TASK__';"
+                + "var L=function(o){try{window.__sesameResult=JSON.stringify(o)}catch(e){};try{console.log(S+JSON.stringify(o))}catch(e){}};"
+                + "var T='" + safeTitle + "';"
+                + "var tx=function(el){try{return (el.textContent||'').trim()}catch(e){return ''}};"
+                + "var CK=function(el){try{el.scrollIntoView({block:'center'})}catch(e){}"
+                + "var ts=['pointerdown','mousedown','pointerup','mouseup','click'];"
+                + "for(var i=0;i<ts.length;i++){try{var e=new MouseEvent(ts[i],{bubbles:true,cancelable:true,view:window});el.dispatchEvent(e)}catch(x){}}"
+                + "try{el.click()}catch(x){}};"
+                + "var A=document.querySelectorAll('*');"
+                + "var opened=false;"
+                + "for(var i=0;i<A.length;i++){var el=A[i];if(el.children.length===0){var t=tx(el);if(t==='做任务加体力'||t==='做任务'||t==='任务'){CK(el);opened=true;break}}}"
+                + "L({s:'panel',ok:opened});"
+                + "if(!opened){setTimeout(function(){try{var h=document.querySelector('.task-panel,.taskList,[class*=task-list]');if(h){CK(h)}}catch(e){}},300)}"
+                + "setTimeout(function(){"
+                + "var best=null,bl=1e9,B=document.querySelectorAll('*');"
+                + "for(var j=0;j<B.length;j++){var e2=B[j];var t2=tx(e2);if(t2&&t2.indexOf(T)>=0&&t2.length<bl){bl=t2.length;best=e2}}"
+                + "if(!best){L({s:'title',ok:false});return}"
+                + "var box=best;for(var k=0;k<7&&box.parentElement;k++){box=box.parentElement}"
+                + "var btns=box.querySelectorAll('*');var labels=['去完成','去领','立即领取','去逛','去下单','去玩'];var btn=null;"
+                + "for(var m=0;m<btns.length;m++){var q=btns[m];var t3=tx(q);if(q.children.length===0&&labels.indexOf(t3)>=0){btn=q;break}}"
+                + "if(!btn){L({s:'btn',ok:false});return}"
+                + "CK(btn);L({s:'click',ok:true,label:tx(btn)});"
+                + "},2200);"
+                + "})();";
+    }
+
+    // ═══════════════ 后台静默访问(不切前台) ═══════════════
+
+    /**
+     * 后台静默把任务目标页访问一遍: 建一个不可见的 WebView 加载链接, 停留后销毁。
+     *
+     * <p>为什么不用 startActivity: 2026-12-10 真机验证, 同一个 notFinishLink 从模块外部拉起
+     * 两次都不计数, 用户在乐游记面板点「去完成」一次就计数。差别在于谁来发起。这里换成
+     * 支付宝进程内的 WebView, 带上同一份登录态/UA/Cookie 去访问, 让服务端能记录这次访问,
+     * 同时不把任何界面切到前台。
+     */
+    private int completeSilentVisits(List<SesameSportsRpcCall.TaskItem> tasks) {
+        int max = maxTaskPerRun.getValue();
+        int attempted = 0;
+        int ok = 0;
+        int failed = 0;
+        int miniAppSkipped = 0;
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            if (!silentVisitable(task)) {
+                continue;
+            }
+            List<String> urls = silentUrls(task);
+            if (urls.isEmpty()) {
+                miniAppSkipped++;
+                continue;
+            }
+            if (attempted >= max) {
+                Log.record("体育乐游记: 已达单轮任务保护上限(" + max + " 个), 剩余后台访问任务下次继续");
+                break;
+            }
+            attempted++;
+            int waitSec = (task.browseTime > 0 ? task.browseTime : 3) + 14;
+            Log.record("体育乐游记🕶️ 后台静默访问: " + task.title + "(" + task.type + ", "
+                    + urls.size() + " 个链接, 每个约" + waitSec + "秒, 不切前台)");
+            boolean all = true;
+            for (String u : urls) {
+                if (!silentVisit(u, waitSec)) {
+                    all = false;
+                }
+                TimeUtil.sleep(1200L);
+            }
+            if (all) {
+                ok++;
+                Log.record("体育乐游记✅ 后台访问完成: " + task.title + "(任务 " + task.taskId + ")");
+            } else {
+                failed++;
+                Log.record("体育乐游记⚠️ 后台访问失败: " + task.title + "(任务 " + task.taskId + ")");
+            }
+        }
+        if (attempted > 0) {
+            Log.record("体育乐游记: 后台静默访问 " + attempted + " 个任务 | 成功 " + ok
+                    + " 个" + (failed > 0 ? " | 失败 " + failed + " 个" : "")
+                    + " (是否计数以任务中心刷新为准)");
+        }
+        if (miniAppSkipped > 0) {
+            Log.record("体育乐游记: " + miniAppSkipped + " 个任务是小程序链接(alipays://), "
+                    + "后台访问做不到, 需要真机打开才会计数, 已跳过(不抢前台)");
+        }
+        return ok;
+    }
+
+    /** 哪些任务适合走后台访问: 外部页/首页回来/点击类/点商品类, 且未完成未领取。 */
+    private boolean silentVisitable(SesameSportsRpcCall.TaskItem task) {
+        if (!task.online || task.done() || task.claimed()) {
+            return false;
+        }
+        switch (task.type) {
+            case "BROWSE_PAGE":
+            case "BROWSE_EXTERNAL_PAGE":
+            case "MINI_APP_INDEX_VISIT":
+            case "LINK_CLICK":
+            case "ITEM_CLICK_TASK":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** 取这条任务要访问的链接: 点商品类取 taskData.cartClickShops 里的 5 个商品链接。 */
+    private List<String> silentUrls(SesameSportsRpcCall.TaskItem task) {
+        List<String> out = new ArrayList<>();
+        if ("ITEM_CLICK_TASK".equals(task.type)) {
+            try {
+                JSONObject data = StringUtil.isEmpty(task.rawData) ? null
+                        : new JSONObject(task.rawData);
+                JSONArray shops = data == null ? null : data.optJSONArray("cartClickShops");
+                if (shops != null) {
+                    for (int i = 0; i < shops.length(); i++) {
+                        JSONObject shop = shops.optJSONObject(i);
+                        String url = shop == null ? null : shop.optString("shopUrl", "");
+                        if (!StringUtil.isEmpty(url)) {
+                            out.add(url);
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "silentUrls err", t);
+            }
+            return out;
+        }
+        String url = task.jumpUrl();
+        if (!StringUtil.isEmpty(url)) {
+            String low = url.toLowerCase(java.util.Locale.ROOT);
+            // 2026-12-13 04:36 实况: BROWSE_EXTERNAL_PAGE 的 notFinishLink 绝大多数是
+            // alipays://platformapi/startapp?... 这种小程序链接。WebView 处理不了这个 scheme,
+            // 只能交给系统拉起小程序, 每一条都把支付宝闪到前台。这类任务后台做不到, 直接跳过。
+            if (low.startsWith("http://") || low.startsWith("https://")) {
+                out.add(url);
+            }
+        }
+        return out;
+    }
+
+    /** 只允许 http/https 在 WebView 内部加载, 其它 scheme 一律拦掉, 避免抢前台。 */
+    private static boolean allowInsideWebView(String u) {
+        if (StringUtil.isEmpty(u)) {
+            return false;
+        }
+        String low = u.toLowerCase(java.util.Locale.ROOT);
+        return low.startsWith("http://") || low.startsWith("https://") || low.startsWith("about:");
+    }
+
+    /** WebViewClient 回调: true 表示由我们处理(即拦下), false 表示 WebView 内部继续。 */
+    private static boolean interceptScheme(String u) {
+        if (allowInsideWebView(u)) {
+            return false;
+        }
+        Log.debug("[Sports] 拦截外部跳转: " + u);
+        return true;
+    }
+
+    /** 用一个不可见 WebView 在后台加载 url, 停留 waitSec 秒后销毁。返回是否成功发起加载。 */
+    private boolean silentVisit(final String url, final int waitSec) {
+        if (StringUtil.isEmpty(url)) {
+            return false;
+        }
+        Context ctx = ApplicationHook.getContext();
+        if (ctx == null) {
+            return false;
+        }
+        final Context appCtx = ctx.getApplicationContext() == null ? ctx : ctx.getApplicationContext();
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final boolean[] started = {false};
+        final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                android.webkit.WebView webView = null;
+                android.view.ViewGroup hostView = null;
+                android.view.WindowManager wm = null;
+                try {
+                    android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                    cm.setAcceptCookie(true);
+                    webView = new android.webkit.WebView(appCtx);
+                    android.webkit.WebSettings settings = webView.getSettings();
+                    settings.setJavaScriptEnabled(true);
+                    settings.setDomStorageEnabled(true);
+                    try {
+                        webView.addJavascriptInterface(new SesameSportsNative(), "SesameNative");
+                    } catch (Throwable t) {
+                        Log.record("体育乐游记⚠️ native 通道挂载失败: " + t.getClass().getSimpleName());
+                    }
+                    settings.setDatabaseEnabled(true);
+                    settings.setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);
+                    settings.setUseWideViewPort(true);
+                    settings.setLoadWithOverviewMode(true);
+                    settings.setMediaPlaybackRequiresUserGesture(false);
+                    settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                    settings.setUserAgentString(silentUserAgent(settings));
+                    final String suUa = settings.getUserAgentString();
+                    try {
+                        cm.setAcceptThirdPartyCookies(webView, true);
+                    } catch (Throwable ignored) {
+                    }
+                    // 拦死一切非 http(s) 跳转。少了这一段, 页面里任何 alipays:// / intent://
+                    // 都会被转交系统 Intent, 直接抢前台。
+                    final String bridgeJs = SesameSportsBridge.js(ApplicationHook.getUserId());
+                    final String bridgeTag = "<script>" + bridgeJs + "</script>";
+                    webView.setWebViewClient(new android.webkit.WebViewClient() {
+                        @Override
+                        public boolean shouldOverrideUrlLoading(android.webkit.WebView view,
+                                                                android.webkit.WebResourceRequest request) {
+                            String u = request == null || request.getUrl() == null
+                                    ? "" : request.getUrl().toString();
+                            return interceptScheme(u);
+                        }
+
+                        @Override
+                        public boolean shouldOverrideUrlLoading(android.webkit.WebView view, String u) {
+                            return interceptScheme(u);
+                        }
+
+                        @Override
+                        public android.webkit.WebResourceResponse shouldInterceptRequest(
+                                android.webkit.WebView view, android.webkit.WebResourceRequest request) {
+                            try {
+                                if (request != null && request.isForMainFrame()
+                                        && allowInsideWebView(request.getUrl().toString())) {
+                                    String html = fetchHtml(request.getUrl().toString(), suUa);
+                                    if (html != null) {
+                                        String inj = injectIntoHead(html, bridgeTag);
+                                        Log.record("体育乐游记🕶️ 已注入 AlipayJSBridge (页面 "
+                                                + html.length() + " 字)");
+                                        return new android.webkit.WebResourceResponse("text/html", "utf-8",
+                                                new java.io.ByteArrayInputStream(inj.getBytes("UTF-8")));
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                Log.record("体育乐游记⚠️ Bridge 注入失败: " + t.getClass().getSimpleName());
+                            }
+                            return null;
+                        }
+
+                        @Override
+                        public void onPageStarted(android.webkit.WebView view, String u,
+                                                  android.graphics.Bitmap favicon) {
+                            super.onPageStarted(view, u, favicon);
+                            try {
+                                view.evaluateJavascript(bridgeJs, null);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+
+                        @Override
+                        public void onPageFinished(android.webkit.WebView view, String u) {
+                            super.onPageFinished(view, u);
+                            try {
+                                view.evaluateJavascript(
+                                        "(function(){return !!(window.AlipayJSBridge&&window.__sesameBridgeReady)})()",
+                                        new android.webkit.ValueCallback<String>() {
+                                            @Override
+                                            public void onReceiveValue(String v) {
+                                                Log.record("体育乐游记🕶️ Bridge 就绪=" + v);
+                                            }
+                                        });
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+                    // 关键: 未挂 window 的 WebView 宽高为 0, 页面的 IntersectionObserver /
+                    // getBoundingClientRect 全部判成"未曝光", aplus 不会发埋点。这里挂一个
+                    // 1x1 全透明、不可聚焦的浮窗, 再把 WebView 手动布局成真实手机尺寸。
+                    hostView = new android.widget.FrameLayout(appCtx);
+                    hostView.addView(webView, new android.widget.FrameLayout.LayoutParams(1080, 1920));
+                    wm = (android.view.WindowManager) appCtx.getSystemService(Context.WINDOW_SERVICE);
+                    android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(
+                            1, 1,
+                            android.os.Build.VERSION.SDK_INT >= 26
+                                    ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                                    : android.view.WindowManager.LayoutParams.TYPE_PHONE,
+                            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                    | android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                                    | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                            android.graphics.PixelFormat.TRANSLUCENT);
+                    lp.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
+                    lp.alpha = 0f;
+                    boolean attached = false;
+                    try {
+                        wm.addView(hostView, lp);
+                        attached = true;
+                    } catch (Throwable t) {
+                        // 支付宝没拿到悬浮窗权限时降级: 不挂窗, 只跑手动布局
+                        Log.record("体育乐游记⚠️ 后台浮窗挂载失败(" + t.getClass().getSimpleName()
+                                + "), 降级为无窗口加载");
+                        wm = null;
+                    }
+                    final int w = 1080;
+                    final int h = 1920;
+                    webView.measure(android.view.View.MeasureSpec.makeMeasureSpec(w,
+                                    android.view.View.MeasureSpec.EXACTLY),
+                            android.view.View.MeasureSpec.makeMeasureSpec(h,
+                                    android.view.View.MeasureSpec.EXACTLY));
+                    webView.layout(0, 0, w, h);
+                    webView.loadUrl(url);
+                    started[0] = true;
+                    Log.debug("[" + TAG + "] silentVisit => " + url);
+                    String cookie = "";
+                    try {
+                        cookie = cm.getCookie(url);
+                    } catch (Throwable ignored) {
+                    }
+                    Log.record("体育乐游记🕶️ 后台加载(挂窗=" + (attached ? "是" : "否") + "): "
+                            + (url.length() > 110 ? url.substring(0, 110) + "…" : url)
+                            + " | 站点Cookie " + (cookie == null ? 0 : cookie.length()) + " 字");
+                    // 加载完做一次自检: 页面标题/最终地址/正文首句, 用来判断是不是被踢到登录页
+                    final android.webkit.WebView wv = webView;
+                    handler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                wv.evaluateJavascript(
+                                        "(function(){try{"
+                                                + "var ck=-1;try{ck=(document.cookie||'').length}catch(e){}"
+                                                + "return JSON.stringify({t:document.title,"
+                                                + "u:location.href,"
+                                                + "n:document.querySelectorAll('*').length,"
+                                                + "hl:document.body?document.body.innerHTML.length:0,"
+                                                + "b:!!window.AlipayJSBridge,ck:ck,"
+                                                + "sn:(typeof window.SesameNative),"
+                                                + "mc:(window.__sesameMtopCalls||0),"
+                                                + "la:(window.__sesameLastApi||''),"
+                                                + "er:(window.__sesameErrs||[]).slice(0,3).join('|'),"
+                                                + "tx:(document.body&&document.body.innerText?"
+                                                + "document.body.innerText.replace(/\\s+/g,' ').slice(0,120):'')});"
+                                                + "}catch(e){return 'ERR:'+e}})()",
+                                        new android.webkit.ValueCallback<String>() {
+                                            @Override
+                                            public void onReceiveValue(String v) {
+                                                Log.record("体育乐游记🕶️ 页面自检: " + v);
+                                            }
+                                        });
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }, 12000L);
+                } catch (Throwable t) {
+                    Log.err(TAG, "silentVisit create err:" + url, t);
+                    Log.record("体育乐游记⚠️ 后台窗口创建失败: " + t.getClass().getSimpleName()
+                            + " " + t.getMessage());
+                    latch.countDown();
+                    return;
+                }
+                final android.webkit.WebView target = webView;
+                final android.view.ViewGroup host = hostView;
+                final android.view.WindowManager wmRef = wm;
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            target.stopLoading();
+                            target.loadUrl("about:blank");
+                            if (wmRef != null && host != null) {
+                                wmRef.removeViewImmediate(host);
+                            }
+                            target.removeAllViews();
+                            target.destroy();
+                        } catch (Throwable ignored) {
+                        }
+                        latch.countDown();
+                    }
+                }, waitSec * 1000L);
+            }
+        });
+        try {
+            latch.await(waitSec + 25L, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return started[0];
+    }
+
+    /** 后台 WebView 的 UA: 尽量贴支付宝客户端, 服务端对 UA 有校验时也能过。 */
+    private String silentUserAgent(android.webkit.WebSettings settings) {
+        try {
+            String base = android.webkit.WebSettings.getDefaultUserAgent(ApplicationHook.getContext());
+            if (StringUtil.isEmpty(base)) {
+                base = "Mozilla/5.0 (Linux; Android 16; Mobile) AppleWebKit/537.36 "
+                        + "(KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36";
+            }
+            String ver = "12.12.50.8000";
+            return base + " AliApp(AP/" + ver + ") AlipayClient/" + ver
+                    + " Language/zh-Hans NebulaClient/Nebula";
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 自己把主文档拉下来, 用于注入 bridge; 失败返回 null 交给 WebView 原生加载。 */
+    private static String fetchHtml(String url, String ua) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setInstanceFollowRedirects(true);
+            if (ua != null) {
+                c.setRequestProperty("User-Agent", ua);
+            }
+            c.setRequestProperty("Accept",
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+            c.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
+            try {
+                String ck = android.webkit.CookieManager.getInstance().getCookie(url);
+                if (ck != null && ck.length() > 0) {
+                    c.setRequestProperty("Cookie", ck);
+                }
+            } catch (Throwable ignored) {
+            }
+            int code = c.getResponseCode();
+            if (code < 200 || code >= 400) {
+                return null;
+            }
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(16384);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bo.write(buf, 0, n);
+                if (bo.size() > 4 * 1024 * 1024) {
+                    break;
+                }
+            }
+            in.close();
+            return new String(bo.toByteArray(), "UTF-8");
+        } catch (Throwable t) {
+            Log.debug("[Sports] fetchHtml err: " + t);
+            return null;
+        } finally {
+            if (c != null) {
+                try {
+                    c.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /** 把一段 script 插到 head 最前面; 没有 head 就插到 html 之后或文档开头。 */
+    private static String injectIntoHead(String html, String tag) {
+        if (html == null) {
+            return tag;
+        }
+        html = addCrossOrigin(html);
+        int headIdx = indexOfIgnoreCase(html, "<head");
+        if (headIdx >= 0) {
+            int gt = html.indexOf('>', headIdx);
+            if (gt > 0) {
+                return html.substring(0, gt + 1) + tag + html.substring(gt + 1);
+            }
+        }
+        int htmlIdx = indexOfIgnoreCase(html, "<html");
+        if (htmlIdx >= 0) {
+            int gt = html.indexOf('>', htmlIdx);
+            if (gt > 0) {
+                return html.substring(0, gt + 1) + "<head>" + tag + "</head>" + html.substring(gt + 1);
+            }
+        }
+        int doctype = indexOfIgnoreCase(html, "<!doctype");
+        if (doctype >= 0) {
+            int gt = html.indexOf('>', doctype);
+            if (gt > 0) {
+                return html.substring(0, gt + 1) + tag + html.substring(gt + 1);
+            }
+        }
+        return tag + html;
+    }
+
+    /** 给所有外链 script 补 crossorigin, 否则跨域脚本报错只剩 "Script error."。 */
+    private static String addCrossOrigin(String html) {
+        try {
+            java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                    "<script([^>]*?\\ssrc\\s*=\\s*[\"'][^\"']*[\"'][^>]*?)>",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+            java.util.regex.Matcher m = p.matcher(html);
+            StringBuffer sb = new StringBuffer(html.length() + 256);
+            int n = 0;
+            while (m.find()) {
+                String all = m.group(0);
+                String attrs = m.group(1);
+                if (attrs.toLowerCase(Locale.ROOT).contains("crossorigin")) {
+                    m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(all));
+                } else {
+                    m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(
+                            "<script" + attrs + " crossorigin=\"anonymous\">"));
+                    n++;
+                }
+            }
+            m.appendTail(sb);
+            if (n > 0) {
+                Log.record("体育乐游记🕶️ HTML 补 crossorigin: " + n + " 个外链脚本");
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return html;
+        }
+    }
+
+    private static int indexOfIgnoreCase(String s, String key) {
+        return s.toLowerCase(Locale.ROOT).indexOf(key);
+    }
+
+    /** 这条任务能否靠「打开任务页+停留」完成。下单类/多日游玩类不做。 */
+    private boolean jumpCompletable(SesameSportsRpcCall.TaskItem task) {
+        if (!task.online || task.done() || task.claimed()) {
+            return false;
+        }
+        switch (task.type) {
+            case "BROWSE_EXTERNAL_PAGE":
+            case "MINI_APP_INDEX_VISIT":
+            case "LINK_CLICK":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * 用 alipays:// 或 https:// 链接拉起目标页。
+     *
+     * <p>2026-12-13 05:37 实测: 直接把 https 链接丢给 {@code ACTION_VIEW}, 会被系统浏览器接管,
+     * 页面没有支付宝登录态, aplus 埋点算不出有效曝光, 服务端不计数(34080 / 40188 都栽在这)。
+     * 宿主自己的写法是包一层 {@code alipays://platformapi/startapp?appId=20000067&url=<encoded>},
+     * 走支付宝内置 H5 容器, 这样 cookie / cna / aliuid 都是当前账号的。
+     */
+    private boolean openUrl(String url, String what) {
+        if (StringUtil.isEmpty(url)) {
+            return false;
+        }
+        try {
+            Context ctx = ApplicationHook.getContext();
+            if (ctx == null) {
+                return false;
+            }
+            String target = url;
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                target = "alipays://platformapi/startapp?appId=20000067&url="
+                        + android.net.Uri.encode(url);
+            }
+            Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // 声明「接下来这个容器请隐形」: 容器 onResume 之前会把窗口改成全屏透明 + 不挡触摸
+            SesameSportsWindow.arm();
+            ctx.startActivity(intent);
+            Log.debug("[" + TAG + "] open " + what + " => " + target);
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "openUrl err:" + url, t);
+            return false;
+        }
+    }
+
+    /** 模拟返回键: 优先 root(su), 退回普通 shell。失败也不影响后续任务(下次打开会覆盖当前页)。 */
+    private void pressBack() {
+        String[][] cmds = {
+                {"su", "-c", "input keyevent 4"},
+                {"sh", "-c", "input keyevent 4"},
+                {"input", "keyevent", "4"}
+        };
+        for (String[] c : cmds) {
+            try {
+                Process p = Runtime.getRuntime().exec(c);
+                p.waitFor();
+                if (p.exitValue() == 0) {
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        Log.debug("[" + TAG + "] 返回键未成功, 交给下一次打开覆盖");
+    }
+
+    /** 回到支付宝首页(供「从支付宝首页回来」类任务用)。 */
+    private boolean openAlipayHome() {
+        try {
+            Context ctx = ApplicationHook.getContext();
+            if (ctx == null) {
+                return false;
+            }
+            Intent intent = ctx.getPackageManager().getLaunchIntentForPackage(
+                    "com.eg.android.AlipayGphone");
+            if (intent == null) {
+                return false;
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            Log.debug("[" + TAG + "] open 支付宝首页");
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "openAlipayHome err:", t);
+            return false;
+        }
     }
 
     // ═══════════════════════════ 前进 ═══════════════════════════
@@ -788,16 +2109,24 @@ public class SesameSports extends ModelTask {
         return text;
     }
 
-    /** 体力: data.userPointsInfo.points(字符串)。 */
+    /**
+     * 体力: 优先 data.userPointsInfo.points, 其次 data.points。
+     *
+     * <p>2026-12-13 抓包修正: refreshPoints / sign 返回的是顶层 {@code {"points":"10800","singleConsumePoints":"2000"}},
+     * 没有 userPointsInfo, 旧实现只认 userPointsInfo 才导致日志里一直是「体力=?」。
+     */
     private static int pointsOf(JSONObject body) {
         if (body == null) {
             return -1;
         }
         JSONObject info = body.optJSONObject("userPointsInfo");
-        if (info == null) {
-            return -1;
+        if (info != null) {
+            int p = toInt(info.optString("points"), -1);
+            if (p >= 0) {
+                return p;
+            }
         }
-        return toInt(info.optString("points"), -1);
+        return toInt(body.optString("points"), -1);
     }
 
     /** 单次前进消耗的体力: data.userPointsInfo.singleConsumePoints, 缺省 2000(抓包实测)。 */
@@ -900,8 +2229,8 @@ public class SesameSports extends ModelTask {
                     .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()))
                     .append(" 体育乐游记 | 前进=").append(totalForward).append(" 切换城市=").append(switched)
                     .append(" 剩余体力=").append(points)
-                    .append(" 开关[跑前领体力=").append(autoSupplyPoints.getValue())
-                    .append(", 自动领任务体力=").append(autoClaimTaskReward.getValue())
+                    .append(" 开关[自动领体力=").append(autoGainPoints.getValue())
+                    .append(", 自动做任务=").append(autoDoTasks.getValue())
                     .append(", 自动换城市=").append(autoSwitchRecord.getValue())
                     .append(", 单轮上限=").append(maxForwardPerRun.getValue()).append("] =====");
             sb.append(debugDump);

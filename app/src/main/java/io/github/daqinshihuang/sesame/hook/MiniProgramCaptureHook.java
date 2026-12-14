@@ -230,6 +230,12 @@ public final class MiniProgramCaptureHook {
         for (String clsName : TARGET_CLASSES) {
             tryFindAndHook(clsName, classLoader);
         }
+        // 1.1 H5 容器(乐游记活动页需要拿到页面对象注入 JS)
+        try {
+            WebViewBridge.installH5Container(classLoader);
+        } catch (Throwable t) {
+            Log.err("增强抓包hook", "H5 容器安装失败", t);
+        }
     }
 
     /**
@@ -262,6 +268,13 @@ public final class MiniProgramCaptureHook {
             return;
         }
         String name = clazz.getName();
+        if (CLS_ANDROID_WEBVIEW.equals(name)) {
+            WebViewBridge.install(clazz);
+        }
+        // H5 容器类可能晚于模块加载: 出现一个补挂一个
+        if (WebViewBridge.isH5ContainerClass(name)) {
+            WebViewBridge.hookH5Class(clazz);
+        }
         if (!TARGET_CLASSES.contains(name)) {
             return;
         }
@@ -1586,6 +1599,8 @@ public final class MiniProgramCaptureHook {
     }
 
     private static void hookWebViewClass(final Class<?> webViewClass, final String className) {
+        // 登记 WebView 实例, 供乐游记任务在页面内注入点击(不依赖调试开关)
+        WebViewBridge.install(webViewClass);
         int vcCount = XposedBridge.hookAllMethods(webViewClass, "setWebViewClient", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam p) {
@@ -1648,7 +1663,7 @@ public final class MiniProgramCaptureHook {
             XposedBridge.hookAllMethods(chromeClientClass, "onConsoleMessage", new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
-                    if (!isDebugOn() || p.args == null || p.args.length == 0 || p.args[0] == null) {
+                    if (p.args == null || p.args.length == 0 || p.args[0] == null) {
                         return;
                     }
                     try {
@@ -1657,6 +1672,14 @@ public final class MiniProgramCaptureHook {
                             msg = (String) p.args[0];
                         } else {
                             msg = safeToString(callNoArg(p.args[0], "message"));
+                        }
+                        // 乐游记 H5 注入脚本的回执: 与调试开关无关, 始终记录, 便于排查点没点中
+                        if (msg != null && msg.startsWith("__SESAME_TASK__")) {
+                            Log.record("乐游记H5 " + msg.substring("__SESAME_TASK__".length()));
+                            return;
+                        }
+                        if (!isDebugOn()) {
+                            return;
                         }
                         if (msg == null || !msg.startsWith("__SESAME_NET__")) {
                             return;
@@ -1886,7 +1909,7 @@ public final class MiniProgramCaptureHook {
     }
 
     private static void writeRecord(String time, String methodLine, String params, String data) {
-        Log.debug("记录\n时间: " + time
+        Log.capture("记录\n时间: " + time
                 + "\n方法: " + (methodLine == null ? "" : methodLine)
                 + "\n参数: " + (params == null ? "" : params)
                 + "\n数据: " + (data == null ? "" : data) + "\n");

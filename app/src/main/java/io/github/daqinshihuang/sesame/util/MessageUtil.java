@@ -198,7 +198,10 @@ public class MessageUtil {
 
     /** 无明确失败文案时的兜底记录：风控/预期业务结果不再整段打印 JSON */
     private static void logUnclassifiedFailure(String tag, JSONObject jo) {
+        // 未归类失败也要做受限检测：部分接口把"暂时无法使用X"放在非 memo 字段里
+        TaskCommon.checkRestrict(jo.toString());
         if (isRiskControl(jo)) {
+            TaskCommon.noteRiskControl(tag);
             if (shouldLogRisk("msg::" + tag)) {
                 Log.i(tag, "命中风控(1009)，同类响应今日不再打印");
             }
@@ -231,9 +234,9 @@ public class MessageUtil {
     public static void printErrorMessage(String tag, JSONObject jo, String errorMessageField) {
         try {
             String memo = jo.getString(errorMessageField);
-            // 森林封禁提示一旦出现，立刻进入本轮封禁跳过模式，并由森林日志统一输出醒目提示。
+            // 受限提示（"暂时无法使用X"）一旦出现：森林进入本轮封禁跳过，其它模块标记本轮受限
             boolean forestRestrict = memo.contains(TaskCommon.FOREST_RESTRICT_NOTICE);
-            TaskCommon.checkForestRestrict(memo);
+            TaskCommon.checkRestrict(memo);
             if (forestRestrict) {
                 return;
             }
@@ -243,6 +246,7 @@ public class MessageUtil {
             }
             // 风控 1009：当天同一模块只留一行提示，其余静默（请求照常发送）
             if (isRiskControl(jo)) {
+                TaskCommon.noteRiskControl(tag);
                 if (shouldLogRisk("msg::" + tag)) {
                     Log.i(tag, "命中风控(1009)，同类响应今日不再打印");
                 }

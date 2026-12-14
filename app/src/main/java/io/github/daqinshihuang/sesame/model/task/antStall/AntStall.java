@@ -144,6 +144,10 @@ public class AntStall extends ModelTask {
     @Override
     public void run() {
         try {
+            // 服务器提示“暂时无法使用蚂蚁新村”或本模块连续命中风控时，本轮整体跳过
+            if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipModuleIfUnavailable(TAG, "本轮蚂蚁新村任务")) {
+                return;
+            }
             JSONObject selfHome = querySelfHome();
             if (selfHome == null) {
                 return;

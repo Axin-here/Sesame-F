@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +90,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.util.FileUtil
+import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.dingtalk.DdConfig
@@ -103,6 +106,7 @@ import java.io.File
  * 一级页点击哪个类目,二级页就只展示该类。
  */
 enum class LogType(val displayName: String) {
+    TOTAL("总记录"),
     FOREST("森林记录"),
     FARM("庄园记录"),
     GOLDENBEANS("金豆记录"),
@@ -112,11 +116,20 @@ enum class LogType(val displayName: String) {
     DD_RUNTIME("钉钉记录"),
     DEBUG("抓包记录"),
     ERROR("异常日志"),
-    RUNTIME("运行日志");
+    RUNTIME("运行日志"),
+    MODULE_FRIEND("好友记录"),
+    MODULE_PROTECT("保护记录"),
+    MODULE_SPECIES("物种记录"),
+    MODULE_OCEAN("海洋记录"),
+    MODULE_MEMBER("会员记录"),
+    MODULE_ORCHARD("农场记录"),
+    MODULE_STALL("新村记录"),
+    MODULE_SPORTS("运动记录");
 
-    /** 文件名前缀：日志按「1 小时 / 4MB」切段，形如 forest.20261208-201012.345.log */
+    /** 文件名前缀：沿用现有分段与保留策略，模块分类使用 module-<GROUP>。 */
     val prefix: String
         get() = when (this) {
+            TOTAL -> "total"
             FOREST -> "forest"
             GOLDENBEANS -> "goldenbeans"
             FARM -> "farm"
@@ -127,6 +140,14 @@ enum class LogType(val displayName: String) {
             DEBUG -> "debug"
             ERROR -> "error"
             RUNTIME -> "runtime"
+            MODULE_FRIEND -> "module-FRIEND"
+            MODULE_PROTECT -> "module-PROTECT"
+            MODULE_SPECIES -> "module-SPECIES"
+            MODULE_OCEAN -> "module-OCEAN"
+            MODULE_MEMBER -> "module-MEMBER"
+            MODULE_ORCHARD -> "module-ORCHARD"
+            MODULE_STALL -> "module-STALL"
+            MODULE_SPORTS -> "module-SPORTS"
         }
 
     /** 当前保留窗口内的所有分段，按时间升序；每次访问都重新列目录，跨天/切段后自动跟上 */
@@ -148,11 +169,20 @@ enum class LogType(val displayName: String) {
     }
 }
 
-/** 日志页顶部分类标签：每类一个文件，金豆独立展示；是否显示由设置页对应开关控制 */
+/** 日志页顶部分类：上游细分模块 + 我们已有的信息、钉钉等分类。 */
 enum class LogTab(val label: String, val types: List<LogType>) {
+    TOTAL("总记录", listOf(LogType.TOTAL)),
     FOREST("森林", listOf(LogType.FOREST)),
+    FRIEND("好友", listOf(LogType.MODULE_FRIEND)),
+    PROTECT("保护", listOf(LogType.MODULE_PROTECT)),
+    SPECIES("物种", listOf(LogType.MODULE_SPECIES)),
+    OCEAN("海洋", listOf(LogType.MODULE_OCEAN)),
     FARM("庄园", listOf(LogType.FARM)),
+    STALL("新村", listOf(LogType.MODULE_STALL)),
+    ORCHARD("农场", listOf(LogType.MODULE_ORCHARD)),
     GOLDENBEANS("金豆", listOf(LogType.GOLDENBEANS)),
+    SPORTS("运动", listOf(LogType.MODULE_SPORTS)),
+    MEMBER("会员", listOf(LogType.MODULE_MEMBER)),
     OTHER("其他", listOf(LogType.OTHER)),
     INFO("信息", listOf(LogType.INFO)),
     TIETIE("贴贴", listOf(LogType.TIETIE)),
@@ -161,9 +191,10 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     ERROR("异常", listOf(LogType.ERROR)),
     RUNTIME("运行", listOf(LogType.RUNTIME));
 
-    /** 设置页勾选了才会出现在顶栏分类条 */
+    /** 设置页勾选了才会出现在顶栏分类条。 */
     val enabled: Boolean
         get() = when (this) {
+            TOTAL -> AppConfig.INSTANCE.isModuleLogEnabled("TOTAL")
             FOREST -> AppConfig.INSTANCE.enableForestLog ?: true
             GOLDENBEANS -> AppConfig.INSTANCE.enableGoldenBeansLog ?: true
             FARM -> AppConfig.INSTANCE.enableFarmLog ?: true
@@ -171,17 +202,37 @@ enum class LogTab(val label: String, val types: List<LogType>) {
             INFO -> AppConfig.INSTANCE.enableInfoLog ?: true
             TIETIE -> AppConfig.INSTANCE.enableViewTieTieLog ?: true
             DD_RUNTIME -> AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true
-            DEBUG -> AppConfig.INSTANCE.enableDebugLog ?: false
+            DEBUG -> (AppConfig.INSTANCE.enableDebugLog ?: false) ||
+                    (AppConfig.INSTANCE.gameAutoCapture ?: true)
             ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true
             RUNTIME -> AppConfig.INSTANCE.enableViewRuntimeLog ?: true
+            FRIEND, PROTECT, SPECIES, OCEAN, MEMBER, ORCHARD, STALL, SPORTS ->
+                AppConfig.INSTANCE.isModuleLogEnabled(name)
         }
 
     companion object {
         fun fromLogType(type: LogType): LogTab =
             entries.firstOrNull { type in it.types } ?: RUNTIME
 
-        /** 当前启用的分类（设置页勾选的），保持声明顺序 */
-        val enabledEntries: List<LogTab> get() = entries.filter { it.enabled }
+        /** 已保存顺序优先，未知项忽略，新版本增加的分类自动追加。 */
+        val orderedEntries: List<LogTab>
+            get() {
+                val saved = AppConfig.INSTANCE.logTabOrder.orEmpty().split(',')
+                    .mapNotNull { name -> entries.firstOrNull { it.name == name } }
+                return (saved + entries).distinct()
+            }
+
+        /** 当前启用的分类，顺序与 orderedEntries 一致。 */
+        val enabledEntries: List<LogTab> get() = orderedEntries.filter { it.enabled }
+
+        fun updateOrder(order: List<LogTab>) {
+            AppConfig.INSTANCE.logTabOrder = (order + entries).distinct().joinToString(",") { it.name }
+        }
+
+        fun saveOrder(order: List<LogTab>) {
+            updateOrder(order)
+            AppConfig.save()
+        }
     }
 }
 
@@ -418,20 +469,20 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     LaunchedEffect(currentTab, embedded) {
         if (embedded) (activity as? MiuixMainActivity)?.updateSelectedLogTab(currentTab)
     }
-    // 轮询设置页开关：勾选变化触发重组，分类条随之增删；当前 tab 被取消勾选则切走
-    var switchVersion by remember { mutableIntStateOf(0) }
+    // 开关或顺序变化都触发分类条重组；当前 tab 被取消勾选则切到第一个可用分类。
+    var tabsVersion by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
-        var last = LogTab.entries.joinToString("") { if (it.enabled) "1" else "0" }
+        var last = LogTab.orderedEntries.joinToString(",") { "${it.name}:${it.enabled}" }
         while (true) {
             delay(500)
-            val cur = LogTab.entries.joinToString("") { if (it.enabled) "1" else "0" }
+            val cur = LogTab.orderedEntries.joinToString(",") { "${it.name}:${it.enabled}" }
             if (cur != last) {
                 last = cur
-                switchVersion++
+                tabsVersion++
             }
         }
     }
-    LaunchedEffect(switchVersion) {
+    LaunchedEffect(tabsVersion) {
         if (!currentTab.enabled) {
             currentTabName = (LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME).name
         }
@@ -466,9 +517,15 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // 开始标记都能作为锚点,使森林/庄园/金豆/其他记录也能按统一执行周期正确划分轮次。
     // 同上,读取全文也在 IO 线程进行;读完前用空锚点(各页退化为单轮显示)
     var runtimeAnchors by remember { mutableStateOf(RuntimeAnchors(emptyList(), emptyList())) }
+    // 记录页(总记录/森林…运动等分类)只展示一句话结果：报文原文、链接、探测/注入过程、
+    // 服务器时间与堆栈只在运行日志/抓包记录/异常日志里看。历史日志里的旧噪音同样按此隐藏。
+    val isRecordPage = currentTab != LogTab.DEBUG && currentTab != LogTab.ERROR && currentTab != LogTab.RUNTIME
+    val shownEntries = remember(entries, isRecordPage) {
+        if (!isRecordPage) entries else entries.filterNot { Log.isRecordNoise(it.body) }
+    }
     // 按轮聚合;搜索在聚合后的轮次内逐条匹配
-    val runEntries = remember(entries, runtimeAnchors) {
-        aggregateByRun(entries, runtimeAnchors.runStarts, runtimeAnchors.initStarts)
+    val runEntries = remember(shownEntries, runtimeAnchors) {
+        aggregateByRun(shownEntries, runtimeAnchors.runStarts, runtimeAnchors.initStarts)
     }
     val filteredRuns = remember(runEntries, searchQuery) {
         if (searchQuery.isBlank()) runEntries
@@ -482,21 +539,13 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    // 新日志是否自动跟随到最新：reverseLayout 下索引 0 即最新一条（与右侧滚轮同向），
-    // firstVisibleItemIndex==0 表示人停在底部。不再用 canScrollBackward 判断——它在
-    // reverseLayout 下语义不稳，会出现在底部也被判为"可回滚"从而冻结更新、不再跟随。
-    var autoFollow by remember { mutableStateOf(AppConfig.INSTANCE.logAutoFollow ?: true) }
+    // 标配自动跟随到最新：reverseLayout 下索引 0 即最新一条（与右侧滚轮同向），
+    // firstVisibleItemIndex==0 表示人停在底部。用户手动向上翻看历史时（不在底部 /
+    // 正在滑动）暂停跟随，回到底部后自动恢复，无需设置开关。
+    val autoFollow = true
     val atBottom by remember {
         derivedStateOf {
             listState.layoutInfo.visibleItemsInfo.isEmpty() || listState.firstVisibleItemIndex == 0
-        }
-    }
-    // 轮询设置页的自动跟随开关：日志页开着时改设置也能即时生效
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(500)
-            val v = AppConfig.INSTANCE.logAutoFollow ?: true
-            if (v != autoFollow) autoFollow = v
         }
     }
 
@@ -573,7 +622,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     }
 
     // 计算可见条目:根据搜索文本和 tag 过滤
-    val filteredEntries = entries.filter { e ->
+    val filteredEntries = shownEntries.filter { e ->
         val matchSearch = searchQuery.isBlank() ||
                 (e.tag?.contains(searchQuery, ignoreCase = true) == true) ||
                 e.body.contains(searchQuery, ignoreCase = true)
@@ -751,7 +800,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         }
                     } else {
                         LogTopBar(
-                            title = currentTab.label + "记录",
+                            title = if (currentTab == LogTab.TOTAL) currentTab.label else currentTab.label + "记录",
                             statusBars = !embedded,
                             transparentBackground = true,
                             actions = {
@@ -832,12 +881,51 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             } else null
                         )
                     }
-                    // ── 分类标签条:横向滚动,选中项胶囊高亮 ──
-                    // 仅显示设置页勾选的分类；开关变化时 switchVersion 触发重算
-                    val enabledTabs = remember(switchVersion) { LogTab.enabledEntries }
+                    // ── 分类标签条:横向滚动,选中项胶囊高亮；长按拖动自由排序 ──
+                    val enabledTabs = remember(tabsVersion) { LogTab.enabledEntries }
                     val tabListState = rememberLazyListState()
+                    var draggingTab by remember { mutableStateOf<LogTab?>(null) }
+                    var dragAnchorCenter by remember { mutableFloatStateOf(0f) }
+                    var dragDistance by remember { mutableFloatStateOf(0f) }
+                    val reorderDragging: () -> Unit = reorder@{
+                        val dragged = draggingTab ?: return@reorder
+                        val tabs = LogTab.enabledEntries
+                        val from = tabs.indexOf(dragged)
+                        if (from < 0) return@reorder
+                        val pointer = dragAnchorCenter + dragDistance
+                        val target = tabListState.layoutInfo.visibleItemsInfo
+                            .filter { it.index in tabs.indices }
+                            .minByOrNull { kotlin.math.abs(it.offset + it.size / 2f - pointer) }
+                            ?: return@reorder
+                        if (target.index != from) {
+                            val reordered = tabs.toMutableList()
+                            reordered.add(target.index, reordered.removeAt(from))
+                            LogTab.updateOrder(reordered)
+                            tabsVersion++
+                        }
+                    }
+                    // 拖到左右边缘时继续滚动，长分类列表也能一次拖到任意位置。
+                    LaunchedEffect(draggingTab) {
+                        if (draggingTab == null) return@LaunchedEffect
+                        val edge = with(density) { 40.dp.toPx() }
+                        while (draggingTab != null) {
+                            val layout = tabListState.layoutInfo
+                            val pointer = dragAnchorCenter + dragDistance
+                            val delta = when {
+                                pointer < layout.viewportStartOffset + edge -> -10f
+                                pointer > layout.viewportEndOffset - edge -> 10f
+                                else -> 0f
+                            }
+                            if (delta != 0f) {
+                                tabListState.dispatchRawDelta(delta)
+                                reorderDragging()
+                            }
+                            delay(16)
+                        }
+                    }
                     // 只有选中项不可见或边缘被裁切时才滚动；完整可见时保留用户当前浏览位置。
                     LaunchedEffect(currentTab, enabledTabs) {
+                        if (draggingTab != null) return@LaunchedEffect
                         val index = enabledTabs.indexOf(currentTab)
                         if (index < 0) return@LaunchedEffect
                         val layout = tabListState.layoutInfo
@@ -865,6 +953,34 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                         selectedTag = null
                                     }
                                 }
+                                val dragModifier = Modifier.pointerInput(tab) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            val tabs = LogTab.enabledEntries
+                                            val index = tabs.indexOf(tab)
+                                            val item = tabListState.layoutInfo.visibleItemsInfo
+                                                .firstOrNull { it.index == index }
+                                            if (item != null) {
+                                                dragAnchorCenter = item.offset + item.size / 2f
+                                                dragDistance = 0f
+                                                draggingTab = tab
+                                            }
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragDistance += amount.x
+                                            reorderDragging()
+                                        },
+                                        onDragEnd = {
+                                            draggingTab = null
+                                            AppConfig.save()
+                                        },
+                                        onDragCancel = {
+                                            draggingTab = null
+                                            AppConfig.save()
+                                        }
+                                    )
+                                }
                                 val label: @Composable () -> Unit = {
                                     Text(
                                         text = tab.label,
@@ -876,19 +992,19 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                 }
                                 // 选中态用独立液玻胶囊，与底栏选中液滴同一套观感；未选中保持纯文字。
                                 if (selected) {
-                                    GlassCapsule(modifier = Modifier.clickable(onClick = onSelect)) { label() }
+                                    GlassCapsule(modifier = dragModifier.clickable(onClick = onSelect)) { label() }
                                 } else {
                                     Box(
-                                        Modifier
+                                        dragModifier
                                             .clickable(onClick = onSelect)
                                             .padding(horizontal = 14.dp, vertical = 6.dp)
                                     ) { label() }
                                 }
                             }
                         }
-                        // 分类下方只保留条数：共 N 条（N 取「日志设置 | 显示条数」，默认 500）
+                        // 拖动时提示松手保存，平时仍只保留原条数说明。
                         Text(
-                            text = "共 $maxLogEntries 条",
+                            text = if (draggingTab == null) "共 $maxLogEntries 条" else "拖动分类排序，松手保存",
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp)
@@ -896,7 +1012,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     }
                 }
             }
-            // 不在底部时显示「回到底部」：点击即恢复自动跟随并跳到最新一条
+            // 不在底部时显示「回到底部」：点击即跳到最新一条
             if (!atBottom && displayList.isNotEmpty()) {
                 Box(
                     Modifier
@@ -905,9 +1021,6 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         .clip(CircleShape)
                         .background(MiuixTheme.colorScheme.surface)
                         .clickable {
-                            autoFollow = true
-                            AppConfig.INSTANCE.logAutoFollow = true
-                            AppConfig.save()
                             scope.launch { listState.scrollToItem(0) }
                         }
                         .padding(10.dp)

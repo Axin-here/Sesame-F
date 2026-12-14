@@ -229,6 +229,17 @@ public abstract class ModelTask extends Model {
     }
 
     /**
+     * 临时放开指定子任务组的并发上限，windowMs 后自动恢复常态上限。
+     * 用于蹲点抢点集中触发时，避免子任务池排队导致「发现成熟球 → 发出收取请求」的延迟被竞品抢先。
+     */
+    public void boostChildConcurrency(String group, int boostThreads, long windowMs) {
+        ChildTaskExecutor executor = childTaskExecutor;
+        if (executor instanceof SystemChildTaskExecutor) {
+            ((SystemChildTaskExecutor) executor).boostGroupConcurrency(group, boostThreads, windowMs);
+        }
+    }
+
+    /**
      * 子任务自己收尾时调用：按实例移除，避免同名的新子任务被误删。
      * <p>同名顶替是常态（同一 id 每轮都会重新登记），旧任务收尾时若按 id 直接删，
      * 会把新任务从表里摘掉 —— 新任务就不再被 {@link #isAllTaskFinished()} 计入，
@@ -358,8 +369,8 @@ public abstract class ModelTask extends Model {
         FriendOperationBus.onRoundStart();
         // 整轮开始：清零本轮收取能量。单分组执行（startGroupTask）不算整轮，故不在此清零
         NotificationUtil.startRound();
-        // 每轮开始重置森林封禁跳过态：上一轮检测到封禁，不影响下一轮重新尝试
-        io.github.daqinshihuang.sesame.model.base.TaskCommon.resetForestRestrict();
+        // 每轮开始重置受限/风控跳过态：上一轮检测到封禁或风控冷却，不影响下一轮重新尝试
+        io.github.daqinshihuang.sesame.model.base.TaskCommon.resetRestrictions();
         // 自动触发备份配置文件
         if (!Status.hasFlagToday("Config::backup")) {
             FileUtil.backupConfigV2WithRolling(UserIdMap.getCurrentUid());
@@ -427,7 +438,7 @@ public abstract class ModelTask extends Model {
         // 手动执行分组也算新一轮：推进好友操作总线轮次序号，再起跑
         FriendOperationBus.onRoundStart();
         NotificationUtil.startRound();
-        io.github.daqinshihuang.sesame.model.base.TaskCommon.resetForestRestrict();
+        io.github.daqinshihuang.sesame.model.base.TaskCommon.resetRestrictions();
         int count = 0;
         for (Model model : targets) {
             try {
