@@ -538,7 +538,10 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     var quickScrolling by remember { mutableStateOf(false) }
     val atBottom by remember {
         derivedStateOf {
-            listState.layoutInfo.visibleItemsInfo.isEmpty() || listState.firstVisibleItemIndex == 0
+            // reverseLayout 下索引 0 即最新一条（底部）。按轮模式下单轮卡片可能占满整屏，
+            // 向上翻看历史时 firstVisibleItemIndex 仍是 0 但已有偏移，若不看 scrollOffset
+            // 会误判成「在底部」，导致回到底部按钮一直隐藏。
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
         }
     }
 
@@ -1006,8 +1009,8 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     }
                 }
             }
-            // 有日志时显示「回到底部」：点击即跳到最新一条
-            if (displayList.isNotEmpty()) {
+            // 不在底部时显示「回到底部」，滑回底部自动隐藏；点击即跳到最新一条
+            if (!atBottom && displayList.isNotEmpty()) {
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)

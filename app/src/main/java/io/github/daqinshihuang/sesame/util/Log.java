@@ -17,6 +17,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 public class Log {
 
@@ -352,13 +353,38 @@ public class Log {
      * 日志里**不写 uid、也不写昵称**，避免日志被分享/导出时把账号信息带出去。
      * <p>查看器按「时间 tag: 正文」解析，前缀会落在正文里，不影响解析。
      */
+    /** 手机号脱敏：1[3-9] 开头、前后非数字的 11 位号码 → 138****1234（保留前3后4） */
+    private static final Pattern PHONE_MASK_PATTERN = Pattern.compile("(?<!\\d)(1[3-9]\\d)(\\d{4})(\\d{4})(?!\\d)");
+
+    /** 邮箱脱敏：仅保留首字符与域名 → a***@example.com */
+    private static final Pattern EMAIL_MASK_PATTERN = Pattern.compile("([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})");
+
+    /**
+     * 日志出口统一脱敏：手机号保留前3后4、邮箱仅保留首字符与域名。
+     * <p>先邮箱后手机号：手机号邮箱（如 139****1234@163.com）的本地部分在邮箱阶段即被打码。
+     * <p>前后边界 (?<!\\d) / (?!\\d) 限定 11 位整串，避免误伤订单号、时间戳、版本号与普通长数字。
+     */
+    private static String maskSensitive(String msg) {
+        if (msg == null || msg.isEmpty()) {
+            return msg;
+        }
+        if (msg.indexOf('@') >= 0) {
+            msg = EMAIL_MASK_PATTERN.matcher(msg).replaceAll("$1***@$2");
+        }
+        if (msg.indexOf('1') >= 0) {
+            msg = PHONE_MASK_PATTERN.matcher(msg).replaceAll("$1****$3");
+        }
+        return msg;
+    }
+
     private static String withUser(String msg) {
         // 线程绑定优先：切号期间旧账号线程的日志仍归旧账号，不会被新账号"抢走"
         String label = THREAD_ACCOUNT_LABEL.get();
         if (label == null) {
             label = accountLabel;
         }
-        return label == null ? msg : "[" + label + "]" + msg;
+        String masked = maskSensitive(msg);
+        return label == null ? masked : "[" + label + "]" + masked;
     }
 
     /**
