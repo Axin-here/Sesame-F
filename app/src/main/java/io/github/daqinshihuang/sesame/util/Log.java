@@ -75,10 +75,10 @@ public class Log {
             .build();
     private static final Logger totalLogger = XLog.tag("TOTAL").printers(TOTAL_FILE_PRINTER).build();
 
-    /** 好友、保护、物种等独立模块记录：module-<GROUP>.<segment>.log */
+    /** 仅好友等仍需独立文件的模块记录：module-<GROUP>.<segment>.log */
     private static final Map<String, Logger> MODULE_FILE_LOGGERS = new ConcurrentHashMap<>();
     private static final java.util.Set<String> SEPARATE_MODULE_TAGS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "FRIEND", "PROTECT", "SPECIES", "OCEAN", "MEMBER", "ORCHARD", "STALL", "SPORTS"));
+            "FRIEND"));
 
     private static Logger moduleLoggerOf(String moduleCode) {
         if (!SEPARATE_MODULE_TAGS.contains(moduleCode)) {
@@ -374,7 +374,7 @@ public class Log {
         writeTotalLog(msg);
     }
 
-    /** 森林/庄园/其他保持原文件；好友、物种、新村等按当前模块写入独立分类。 */
+    /** 森林/庄园/其他按调用的分类方法落各自主分类文件；仅好友仍写入独立分类。 */
     private static void writeTaggedLog(String s, String categoryTag, Boolean categoryEnabled, Logger categoryLogger) {
         if (isRecordNoise(s)) {
             runtimeOnly(s);
@@ -544,8 +544,8 @@ public class Log {
      * 模块收尾汇总：按当前线程所属模块（{@link #MODULE_TAG}）路由到对应的分类文件。
      * <p>用于 {@code ModelTask} 在模块 run() 结束后打「本轮完成 / 本轮无操作」，是各模块结果汇总的
      * 唯一入口——新增模块只要在 {@code ModelGroup} 里给了 code，这里自动选对分类文件。
-     * <p>路由：森林/物种（FOREST/SPECIES）→ forest；庄园/新村/农场（FARM/STALL/ORCHARD）→ farm；
-     * 金豆（GOLDENBEANS）→ goldenBeans；其余（海洋/运动/会员/经营/保护/AI/其他）→ other。
+     * <p>路由：森林/物种/保护/海洋（FOREST/SPECIES/PROTECT/OCEAN）→ forest；庄园/新村/农场（FARM/STALL/ORCHARD）→ farm；
+     * 金豆（GOLDENBEANS）→ goldenBeans；其余（运动/会员/经营/AI/其他）→ other。
      */
     /** 本线程本轮是否还有未处理完的任务（模块可显式声明，见 {@link #markUnresolved}） */
     private static final ThreadLocal<Boolean> MODULE_UNRESOLVED = ThreadLocal.withInitial(() -> false);
@@ -568,7 +568,7 @@ public class Log {
 
     public static void moduleSummary(String s) {
         String tag = MODULE_TAG.get();
-        if ("FOREST".equals(tag) || "SPECIES".equals(tag)) {
+        if ("FOREST".equals(tag) || "SPECIES".equals(tag) || "PROTECT".equals(tag) || "OCEAN".equals(tag)) {
             forest(s);
         } else if ("FARM".equals(tag) || "STALL".equals(tag) || "ORCHARD".equals(tag)) {
             farm(s);
