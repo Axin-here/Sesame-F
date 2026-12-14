@@ -191,7 +191,11 @@ public class Log {
         if (s == null || s.isEmpty()) {
             return true;
         }
-        if (s.length() > 400 || s.indexOf('\n') >= 0 || TECH_TAG_PREFIX.matcher(s).find()) {
+        // 首字符非 '[' 且非英文字母时，TECH_TAG_PREFIX 正则必不命中，跳过正则，省去高频日志的正则开销
+        char c0 = s.charAt(0);
+        boolean maybeTech = c0 == '[' || (c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z');
+        if (s.length() > 400 || s.indexOf('\n') >= 0
+                || (maybeTech && TECH_TAG_PREFIX.matcher(s).find())) {
             return true;
         }
         return s.contains("http://") || s.contains("https://") || s.contains("alipays://")
