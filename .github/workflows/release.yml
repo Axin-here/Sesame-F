@@ -226,6 +226,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
+          PRERELEASE_FLAG=""
+          if [[ "$VERSION" == *"-"* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
           OUT_N="app/build/outputs/apk/normal/release"
           FILES=(
             "$OUT_N/Sesame-F-Normal-v${VERSION}-signed.apk"
@@ -240,7 +244,7 @@ jobs:
           echo "Uploading ${#FILES[@]} asset(s):"
           printf '  %s\n' "${FILES[@]##*/}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "芝麻粒-F $VERSION" --notes-file release-notes.md
+            gh release edit "$TAG" --title "芝麻粒-F $VERSION" --notes-file release-notes.md $PRERELEASE_FLAG
             # 移除不属于本次构建的旧附件（旧版本 / 旧图标包），只保留本次产物
             while IFS= read -r name; do
               [[ -z "$name" ]] && continue
@@ -256,5 +260,5 @@ jobs:
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" \
-              --target "$GITHUB_SHA" --title "芝麻粒-F $VERSION" --notes-file release-notes.md
+              --target "$GITHUB_SHA" --title "芝麻粒-F $VERSION" --notes-file release-notes.md $PRERELEASE_FLAG
           fi
