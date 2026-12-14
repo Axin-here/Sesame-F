@@ -45,6 +45,9 @@ import java.util.concurrent.TimeUnit;
 public class AntOcean extends ModelTask {
     private static final String TAG = AntOcean.class.getSimpleName();
 
+    /** 本轮使用道具遇到「道具数量不足」，让万能拼图遍历提前终止，避免对剩余鱼/槽位逐个撞同一失败 */
+    private static final ThreadLocal<Boolean> PROP_NOT_ENOUGH = ThreadLocal.withInitial(() -> false);
+
     /**
      * 获取任务名称
      *
@@ -1176,6 +1179,7 @@ public class AntOcean extends ModelTask {
     // 使用万能拼图
     private static void useUniversalPiece() {
         try {
+            PROP_NOT_ENOUGH.set(false);
             // 获取道具使用类型列表的JSON数据
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanPropList("UNIVERSAL_PIECE"));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -1190,7 +1194,7 @@ public class AntOcean extends ModelTask {
                 int pageNum = 0;
                 boolean hasMore = true;
                 // 兜底：最多翻 50 页。原先只看 hasMore，服务端若恒返回 true 且每页都没消耗，会无限翻页发 RPC
-                while (holdsNum > 0 && hasMore && pageNum < 50) {
+                while (holdsNum > 0 && hasMore && pageNum < 50 && !PROP_NOT_ENOUGH.get()) {
                     // 查询鱼列表的JSON数据
                     pageNum++;
                     jo = new JSONObject(AntOceanRpcCall.queryFishList(pageNum));
@@ -1221,7 +1225,7 @@ public class AntOcean extends ModelTask {
     private static int useUniversalPiece(JSONArray fishVOS, int holdsNum) {
         int count = 0;
         try {
-            for (int i = 0; i < fishVOS.length() && count < holdsNum; i++) {
+            for (int i = 0; i < fishVOS.length() && count < holdsNum && !PROP_NOT_ENOUGH.get(); i++) {
                 JSONObject fishVO = fishVOS.getJSONObject(i);
                 if (!fishVO.has("pieces")) {
                     continue;
@@ -1275,6 +1279,8 @@ public class AntOcean extends ModelTask {
                 int userCount = assetsDetails.length();
                 Log.forest("神奇海洋🐳使用[万能拼图*" + userCount + "]迎回[" + name + "]#剩余[万能拼图*" + holdsNum + "]");
                 return true;
+            } else if ("PROP_NOT_ENOUGH".equals(jo.optString("resultCode", "").trim())) {
+                PROP_NOT_ENOUGH.set(true);
             }
         } catch (Throwable t) {
             Log.err(TAG, "useUniversalPiece error:", t);
