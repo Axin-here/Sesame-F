@@ -13,8 +13,8 @@
                 android:startY="0"
                 android:endX="54"
                 android:endY="108"
-                android:startColor="#2E88FF"
-                android:endColor="#146FF5"
+                android:startColor="#016FFD"
+                android:endColor="#005EF8"
                 android:type="linear" />
         </aapt:attr>
     </path>
