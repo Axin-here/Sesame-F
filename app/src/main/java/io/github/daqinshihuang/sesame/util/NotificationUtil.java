@@ -32,7 +32,7 @@ public class NotificationUtil {
 
     @Getter
     private static volatile long lastNoticeTime = 0;
-    private static String titleText = "芝麻粒";
+    private static String titleText = "芝麻粒-F";
     /** 当前是否走 startForeground 发布（< Android 14 且 context 为 Service）：
      *  该路径下通知槽位是 (null, id)，刷新通知时不能带 tag，否则会变成第二条 */
     private static boolean foregroundMode = false;
@@ -95,7 +95,7 @@ public class NotificationUtil {
         try {
             NotificationUtil.context = context;
             NotificationUtil.stop();
-            titleText = "芝麻粒";
+            titleText = "芝麻粒-F";
             contentText = "启动中";
             mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (mNotifyManager == null) {

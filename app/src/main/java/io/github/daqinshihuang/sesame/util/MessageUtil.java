@@ -543,6 +543,9 @@ public class MessageUtil {
         if (code.isEmpty()) {
             code = jo.optString("errorCode", "").trim();
         }
+        if (code.isEmpty()) {
+            code = jo.optString("error", "").trim();
+        }
         return jo.optBoolean("retryable", false)
                 || jo.optBoolean("retriable", false)
                 || "3000".equals(code)
