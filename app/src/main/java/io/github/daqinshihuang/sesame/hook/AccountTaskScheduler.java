@@ -58,7 +58,7 @@ public final class AccountTaskScheduler {
         }
         try {
             scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory());
-            scheduler.scheduleWithFixedDelay(AccountTaskScheduler::tick, 0, 1, TimeUnit.SECONDS);
+            scheduler.scheduleWithFixedDelay(AccountTaskScheduler::tick, 0, 3, TimeUnit.SECONDS);
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#启动失败", t);
         }
@@ -66,7 +66,7 @@ public final class AccountTaskScheduler {
 
     private static void tick() {
         try {
-            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
+            AccountSwitchConfig.Snapshot config = AccountSwitchConfig.read();
             List<AccountSwitchConfig.TaskSchedule> schedules = config.getAccountTaskSchedules();
             if (schedules == null || schedules.isEmpty()) {
                 return;

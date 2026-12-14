@@ -285,7 +285,7 @@ public final class AccountSwitchController {
             if (scheduler == null) {
                 scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory());
                 scheduler.scheduleWithFixedDelay(AccountSwitchController::tick,
-                        0, 1, TimeUnit.SECONDS);
+                        0, 3, TimeUnit.SECONDS);
             }
             if (switchExecutor == null) {
                 switchExecutor = Executors.newSingleThreadExecutor(new DaemonThreadFactory());
