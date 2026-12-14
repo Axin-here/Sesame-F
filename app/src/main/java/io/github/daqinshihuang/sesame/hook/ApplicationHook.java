@@ -112,6 +112,9 @@ public class ApplicationHook {
     private static long profileOpenExpectAt;
     /** 跳转发起后多久内创建的容器页仍算好友页，需覆盖冷启动耗时。 */
     private static final long PROFILE_CONTAINER_EXPECT_WINDOW = 10_000L;
+    /** 待打开标记的文件检查节流：onResume 与 onWindowFocusChanged 两个全局 Hook 都会触发，按间隔去重，避免每个 Activity 生命周期都 stat 一次磁盘。 */
+    private static volatile long pendingProfileLastCheckAt = 0L;
+    private static final long PENDING_PROFILE_CHECK_INTERVAL_MS = 500L;
 
     @Getter
     private static final String modelVersion = BuildConfig.VERSION_NAME;
@@ -131,6 +134,9 @@ public class ApplicationHook {
 
     @Getter
     private static volatile Object microApplicationContextObject = null;
+
+    /** 宿主服务实例缓存：findServiceByInterface 是高频反射，而服务实例在进程内稳定，缓存避免每次 onResume 等生命周期回调重复反射查找。 */
+    private static final Map<String, Object> serviceObjectCache = new ConcurrentHashMap<>();
 
     // 新增：全局静态变量，存储当前进程名
     public static volatile String processName; // 供其他方法（如 startIfNeeded）调用
@@ -3260,8 +3266,16 @@ public class ApplicationHook {
     }
 
     public static Object getServiceObject(String service) {
+        Object cached = serviceObjectCache.get(service);
+        if (cached != null) {
+            return cached;
+        }
         try {
-            return XHelpers.callMethod(getMicroApplicationContext(), "findServiceByInterface", service);
+            Object obj = XHelpers.callMethod(getMicroApplicationContext(), "findServiceByInterface", service);
+            if (obj != null) {
+                serviceObjectCache.put(service, obj);
+            }
+            return obj;
         } catch (Throwable th) {
             Log.err(TAG, "getServiceObject err", th);
         }
@@ -3708,6 +3722,12 @@ public class ApplicationHook {
      * <p>标记只消费一次，超过 {@link #PENDING_PROFILE_TTL} 视为过期。
      */
     private static void checkPendingProfile(Context context) {
+        // 节流：onResume 与 onWindowFocusChanged 频繁触发，500ms 内只做一次磁盘检查；标记 TTL 20s，此延迟不影响消费
+        long now = System.currentTimeMillis();
+        if (now - pendingProfileLastCheckAt < PENDING_PROFILE_CHECK_INTERVAL_MS) {
+            return;
+        }
+        pendingProfileLastCheckAt = now;
         try {
             java.io.File file = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, PENDING_PROFILE_FILE);
             if (!file.exists()) {
