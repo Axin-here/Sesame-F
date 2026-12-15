@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,10 +34,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.data.ModelField
+import io.github.daqinshihuang.sesame.dingtalk.DdAccount
 import io.github.daqinshihuang.sesame.dingtalk.DdAccountSwitchConfig
 import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
 import io.github.daqinshihuang.sesame.dingtalk.DdGroupCache
 import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry
+import io.github.daqinshihuang.sesame.dingtalk.DdVerifyStats
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.JsonUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -45,6 +48,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -252,8 +258,10 @@ private fun DdSettingsContent(
                         }
                     )
 
-                    DdTab.BLIND, DdTab.EMOTION, DdTab.TA_EMOTION, DdTab.BE_EMOTION, DdTab.VERIFY ->
+                    DdTab.BLIND, DdTab.EMOTION, DdTab.TA_EMOTION, DdTab.BE_EMOTION ->
                         DdGroupListPane(activity, config, userId, tab)
+
+                    DdTab.VERIFY -> DdVerifyPane(activity, config)
 
                     DdTab.WATER -> DdLogPane(DD_LOG_WATER)
                     DdTab.RECORDS -> DdLogPane(DD_LOG_RECORD)
@@ -488,6 +496,109 @@ private fun DdGroupListPane(
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+/** 核贴：核对当天「钉钉收到的贴贴」与「支付宝实际到账能量」，按时间偏离判定是否有效 */
+@Composable
+private fun DdVerifyPane(activity: MiuixDdSettingsActivity, config: DdConfigV2) {
+    val scope = rememberCoroutineScope()
+    val selfUid = remember {
+        runCatching { DdAccount.load().optLong("uid", 0L) }.getOrDefault(0L)
+    }
+    var deviation by remember { mutableFloatStateOf(config.verifyDeviationMsValue().toFloat()) }
+    var busy by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf<List<DdVerifyStats.Group>>(emptyList()) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 8.dp)
+    ) {
+        Text(
+            text = "核对钉钉侧收到的贴贴与支付宝侧森林能量的实际到账：能量相同且时间偏离不超过下方间隔的判为已确认；"
+                + "支付宝记录已推进到该时间之后仍对不上的判为失败。",
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+        )
+        CardColumn {
+            SliderModePreference(
+                title = "判定偏离间隔",
+                summary = "贴贴时间与到账时间的最大差值",
+                value = deviation,
+                valueRange = 0f..10000f,
+                valueText = "${deviation.roundToInt()} ms",
+                onValueChange = { deviation = it },
+                onValueChangeFinished = {
+                    config.setVerifyDeviationMs(deviation.roundToInt())
+                    activity.persistSilent()
+                }
+            )
+            ArrowPreference(
+                title = if (busy) "正在核对…" else "开始核对",
+                summary = if (selfUid <= 0L) "未读取到钉钉账号，无法核对" else "统计今天各群贴贴的到账情况",
+                onClick = {
+                    if (busy) return@ArrowPreference
+                    if (selfUid <= 0L) {
+                        ToastUtil.show(activity, "未读取到钉钉账号，请先运行一次钉钉模块")
+                        return@ArrowPreference
+                    }
+                    busy = true
+                    val groups = config.toRuntimeConfig().groups
+                    val threshold = deviation.roundToInt()
+                    val dingUid = selfUid.toString()
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                DdVerifyStats.today(groups, selfUid, threshold, dingUid, "")
+                            }.getOrDefault(emptyList())
+                        }
+                        stats = result
+                        busy = false
+                        if (result.isEmpty()) {
+                            ToastUtil.show(activity, "今天暂无可核对的贴贴记录")
+                        }
+                    }
+                }
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+
+        if (stats.isEmpty()) {
+            Text(
+                text = if (busy) "正在读取支付宝能量明细…" else "点击「开始核对」后显示各群到账情况。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            )
+            return@Column
+        }
+        stats.forEach { stat ->
+            SmallTitle(text = stat.name)
+            CardColumn {
+                Text(
+                    text = "贴贴 ${stat.totalCount} 条 · 已到账 ${stat.confirmedCount}"
+                        + " · 未确认 ${stat.unconfirmedCount} · 失败 ${stat.failedCount}",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp)
+                )
+                stat.members.forEach { member ->
+                    Text(
+                        text = "${member.name.ifBlank { "UID ${member.uid}" }}："
+                            + "已到账 ${member.confirmedCount} / 未确认 ${member.unconfirmedCount}"
+                            + if (member.failedCount > 0) " / 失败 ${member.failedCount}" else "",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 

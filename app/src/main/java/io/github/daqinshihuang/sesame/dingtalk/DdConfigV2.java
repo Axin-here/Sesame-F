@@ -266,6 +266,16 @@ public class DdConfigV2 {
         }
     }
 
+    /** 核贴：判定已到账的最大时间偏离(毫秒)，供 Kotlin 设置页读写。 */
+    @JsonIgnore
+    public int verifyDeviationMsValue() {
+        return verifyDeviationMs > 0 ? verifyDeviationMs : 800;
+    }
+
+    public void setVerifyDeviationMs(int value) {
+        verifyDeviationMs = Math.max(0, value);
+    }
+
     /** 专列浇水累计目标克数；未配置返回 0。 */
     @JsonIgnore
     public int specialWaterOf(String cid) {        if (specialWaterList == null || cid == null) {
