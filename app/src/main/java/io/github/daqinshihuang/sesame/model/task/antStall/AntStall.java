@@ -18,6 +18,7 @@ import io.github.daqinshihuang.sesame.entity.AlipayAntStallTaskList;
 import io.github.daqinshihuang.sesame.entity.AlipayUser;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
+import io.github.daqinshihuang.sesame.model.base.TaskRateLimiter;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
 import io.github.daqinshihuang.sesame.model.task.readingDada.ReadingDada;
@@ -721,7 +722,7 @@ public class AntStall extends ModelTask {
                         continue;
                     }
                     Log.farm("新村任务🧾完成[" + title + "]");
-                    TimeUtil.sleep(1000);
+                    TaskRateLimiter.await("AntStall.taskList", 1000);
                 }
                 receiveTaskAward(taskType, title);
             }
@@ -1224,7 +1225,7 @@ public class AntStall extends ModelTask {
             Log.err(TAG, "throwManure err:", th);
         }
         finally {
-            TimeUtil.sleep(1000);
+            TaskRateLimiter.await("AntStall.throwManure", 1000);
         }
         return false;
     }
@@ -1340,7 +1341,7 @@ public class AntStall extends ModelTask {
                     double amount = jo.getJSONObject("pasteIncome").getDouble("amount");
                     Log.farm("蚂蚁新村⚠️在[" + UserIdMap.getMaskName(friendUserId) + "]的新村贴罚单#获得[" + amount + "木兰币]");
                 }
-                TimeUtil.sleep(1000);
+                TaskRateLimiter.await("AntStall.pasteTicket", 1000);
             }
         }
         catch (Throwable th) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import fi.iki.elonen.NanoHTTPD;
 import io.github.daqinshihuang.sesame.data.AppConfig;
+import io.github.daqinshihuang.sesame.util.Log;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -15,6 +16,7 @@ import java.util.Map;
  * 统一处理鉴权、异常和请求方法分发（对应原Kotlin的BaseHandler）
  */
 public abstract class BaseHandler implements io.github.daqinshihuang.sesame.hook.HttpHandler {
+    private static final String TAG = BaseHandler.class.getSimpleName();
     private final String secretToken;
     protected final ObjectMapper mapper;
     
@@ -56,7 +58,7 @@ public abstract class BaseHandler implements io.github.daqinshihuang.sesame.hook
             }
         } catch (Exception e) {
             // 3. 全局异常捕获，返回500响应
-            e.printStackTrace(); // 打印堆栈到Logcat
+            Log.err(TAG, "handle err", e);
             String errorMsg = e.getMessage() != null ? e.getMessage() : "Unknown error";
             Map<String, String> errorData = new HashMap<>();
             errorData.put("status", "error");

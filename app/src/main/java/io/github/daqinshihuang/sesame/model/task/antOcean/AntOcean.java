@@ -20,6 +20,7 @@ import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
+import io.github.daqinshihuang.sesame.model.base.TaskRateLimiter;
 import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestRpcCall;
@@ -815,7 +816,7 @@ public class AntOcean extends ModelTask {
                 return;
             }
             if (cleanFriendOcean(userId)) {
-                TimeUtil.sleep(1000);
+                TaskRateLimiter.await("AntOcean.cleanFriendOcean", 1000);
             }
         } catch (Throwable t) {
             Log.err(TAG, "cleanFriendOcean err:", t);
@@ -944,7 +945,7 @@ public class AntOcean extends ModelTask {
                 if (TaskStatus.TODO.name().equals(taskStatus) && !finishOceanTask(jo)) {
                     continue;
                 }
-                TimeUtil.sleep(500);
+                TaskRateLimiter.await("AntOcean.queryTaskList", 500);
 
                 receiveTaskAward(sceneCode, taskType, taskTitle);
             }
@@ -1058,7 +1059,7 @@ public class AntOcean extends ModelTask {
                 if (outcome != Outcome.DONE && outcome != Outcome.TRIGGERED) {
                     break; // 做不了就收手，不再空转剩余次数
                 }
-                TimeUtil.sleep(1000);
+                TaskRateLimiter.await("AntOcean.finishOceanTask", 1000);
             }
             return progressed;
         } catch (Throwable t) {
@@ -1153,7 +1154,7 @@ public class AntOcean extends ModelTask {
                 if (!exchangeUniversalPiece(exchangeNum)) {
                     break;
                 }
-                TimeUtil.sleep(1000);
+                TaskRateLimiter.await("AntOcean.exchangeUniversalPiece", 1000);
                 duplicatePieceNum -= exchangeNum * 10;
             }
         } catch (Throwable t) {
@@ -1260,7 +1261,7 @@ public class AntOcean extends ModelTask {
                 }
             }
             if (useUniversalPiece(assetsDetails, name, holdsNum - assetsDetails.length())) {
-                TimeUtil.sleep(1000);
+                TaskRateLimiter.await("AntOcean.useUniversalPiece", 1000);
                 return assetsDetails.length();
             }
         } catch (Throwable t) {
@@ -1585,7 +1586,7 @@ public class AntOcean extends ModelTask {
                         Status.flagToday("Ocean::FISH_APPRAISE_LIMIT");
                         break outer;
                     }
-                    TimeUtil.sleep(1000);
+                    TaskRateLimiter.await("AntOcean.antfishAppraise", 1000);
                 }
                 // 整页没有一条可评：再拉也是同一批，结束
                 if (!appraisedAny) {
