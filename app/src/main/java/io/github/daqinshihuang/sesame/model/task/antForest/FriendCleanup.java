@@ -106,6 +106,9 @@ public final class FriendCleanup {
                 Log.record("好友清理⚡手动执行，忽略今日/本周已扫描标记");
             } else if (dryChangedDaily || dryChangedWeek) {
                 Log.record("好友清理⚡预演开关已变化，本次重新扫描");
+            } else if (weekEnable && !weekDue && !TimeUtil.isWeekend()) {
+                // 周条件默认只在周末评估（周中判定会误伤）。明说出来，否则用户会以为"周偷取规则失效"
+                Log.record("好友清理⏭周偷取条件仅在周末或手动执行时评估，今天先只跑日规则");
             }
             boolean dailyCompleted = dailyDue;
             if (!dryRun) {
@@ -142,7 +145,7 @@ public final class FriendCleanup {
             for (FriendWatch watch : FriendWatch.getList(selfId)) {
                 watchMap.put(watch.id, watch);
             }
-            boolean weekDataReliable = FriendWatch.hasWeekData(selfId);
+            boolean watchDataReliable = FriendWatch.hasWeekData(selfId);
 
             List<String> scanRules = new ArrayList<>();
             if (dailyDue && shieldEnable) scanRules.add("保护罩");
@@ -157,6 +160,13 @@ public final class FriendCleanup {
             List<Candidate> candidates = new ArrayList<>();
             int shieldQueried = 0;
             int shieldFailed = 0;
+            // 各规则命中数：扫描结束后汇总输出，避免"只有保护罩出人"时看不出另外三条为什么是 0
+            int hitShield = 0;
+            int hitTotal = 0;
+            int hitAvg = 0;
+            int hitWeek = 0;
+            int avgNoData = 0;
+            int weekNoData = 0;
             for (UserEntity friend : friends) {
                 if (!selfId.equals(UserIdMap.getCurrentUid())) {
                     Log.record("好友清理⏹账号已切换，停止扫描且不写入完成标记");
@@ -190,6 +200,7 @@ public final class FriendCleanup {
                         shieldFailed++;
                     } else if (remain > shieldThresholdMs) {
                         candidate.shieldRemainMs = remain;
+                        hitShield++;
                         candidate.reasons.add("保护罩剩余" + formatHours(remain) + "h>"
                                 + shieldHours + "h");
                     }
@@ -203,26 +214,37 @@ public final class FriendCleanup {
                 if (dailyDue && totalEnable && totalEnergyReliable && watch != null
                         && watch.getTotalEnergy() >= 0 && watch.getTotalEnergy() < totalEnergy) {
                     candidate.totalEnergy = watch.getTotalEnergy();
+                    hitTotal++;
                     candidate.reasons.add("总能量" + watch.getTotalEnergy() + "g<" + totalEnergy + "g");
                 }
 
-                // 日均收取：总收 / (今天 - 开始统计日)，统计未满 7 天不检查
-                if (dailyDue && avgEnable && watch != null && watch.getStartTimeMillis() > 0) {
-                    int days = (int) trackedDays(watch.getStartTimeMillis());
-                    if (days >= 7) {
+                // 日均收取：总收 / 已跟踪天数。只要开始统计时间已知就用现有天数算（最少按 1 天），
+                // 原先要求满 7 天才检查，导致新装/刚迁移的用户一周内这条规则完全不产出候选。
+                if (dailyDue && avgEnable) {
+                    long startMs = watch == null ? 0L : watch.getStartTimeMillis();
+                    if (startMs > 0) {
+                        int days = (int) Math.max(1L, trackedDays(startMs));
                         int avg = watch.getAllGet() / days;
                         if (avg < avgEnergy) {
+                            hitAvg++;
                             candidate.reasons.add("日均收取" + avg + "g<" + avgEnergy
                                     + "g(总收" + watch.getAllGet() + "g/" + days + "天)");
                         }
+                    } else {
+                        avgNoData++;
                     }
                 }
 
-                if (weekDue && weekEnable && weekDataReliable && watch != null
-                        && trackedDays(watch.getStartTimeMillis()) >= 7
+                // 周偷取：数据来源可信（本周有收取记录或已跟踪满 1 天）即可参与判定
+                if (weekDue && weekEnable && watchDataReliable && watch != null
+                        && trackedDays(watch.getStartTimeMillis()) >= 1
                         && watch.getWeekGet() < weekEnergy) {
                     candidate.weekGet = watch.getWeekGet();
+                    hitWeek++;
                     candidate.reasons.add("周偷取" + watch.getWeekGet() + "g<" + weekEnergy + "g");
+                } else if (weekDue && weekEnable) {
+                    // 未命中：本周无收取记录、或该条目跟踪不足 1 天
+                    weekNoData++;
                 }
 
                 if (!candidate.reasons.isEmpty()) {
@@ -230,8 +252,22 @@ public final class FriendCleanup {
                 }
             }
 
-            if (weekDue && weekEnable && !weekDataReliable) {
-                Log.record("好友清理⏭本周统计尚未覆盖完整7天，跳过周条件（避免把缺失数据误判为0）");
+            if (dailyDue && (shieldEnable || avgEnable || totalEnable)) {
+                List<String> dailyHits = new ArrayList<>();
+                if (shieldEnable) dailyHits.add("保护罩" + hitShield + "人");
+                if (avgEnable) dailyHits.add("日均收取" + hitAvg + "人"
+                        + (avgNoData > 0 ? "(无统计时间" + avgNoData + "人跳过)" : ""));
+                if (totalEnable) dailyHits.add("总能量" + hitTotal + "人"
+                        + (!totalEnergyReliable ? "(能量榜不可用，本轮跳过)" : ""));
+                Log.record("好友清理📊规则命中：" + String.join(" / ", dailyHits)
+                        + "；候选合计" + candidates.size() + "人");
+            }
+            if (weekDue && weekEnable) {
+                Log.record("好友清理📊规则命中：周偷取" + hitWeek + "人"
+                        + (weekNoData > 0 ? "(本周无收取记录或跟踪不足1天" + weekNoData + "人跳过)" : ""));
+            }
+            if (weekDue && weekEnable && !watchDataReliable) {
+                Log.record("好友清理⏭本周还没有可用的收取记录，跳过周条件（避免把缺失数据误判为0）");
             }
             if (shieldFailed > 0) {
                 Log.record("好友清理⚠️保护罩查询失败" + shieldFailed + "人，已跳过这些好友");

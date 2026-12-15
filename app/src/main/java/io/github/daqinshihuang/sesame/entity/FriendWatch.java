@@ -92,13 +92,16 @@ public class FriendWatch extends IdAndName {
     }
 
     /**
-     * 解析指定账号的统计文件; 仅按账号分目录读取, 不做旧全局文件迁移
+     * 解析指定账号的统计文件; 按账号分目录读取。
+     * 账号文件缺失时先尝试从旧版全局统计迁移一次（见 {@link #migrateLegacyGlobal}），
+     * 否则升级后历史累计会变成孤儿文件、日收/周收从零开始，清理规则一周内全部静默。
      * 文件损坏时自动用同目录的 friendWatch.json.bak 恢复, 避免被当成空统计覆盖清零
      */
     private static JSONObject readJo(String userId) {
         String body = FileUtil.readFromFile(FileUtil.getFriendWatchFile(userId));
         if (StringUtil.isEmpty(body)) {
-            return new JSONObject();
+            JSONObject migrated = migrateLegacyGlobal(userId);
+            return migrated != null ? migrated : new JSONObject();
         }
         try {
             return migrateLegacyWeekKeys(userId, new JSONObject(body));
@@ -108,6 +111,74 @@ public class FriendWatch extends IdAndName {
             return restored != null
                     ? migrateLegacyWeekKeys(userId, restored, getBakFile(userId).lastModified())
                     : new JSONObject();
+        }
+    }
+
+    /**
+     * 旧版本把好友统计写在全局 {@code friendWatch.json}（未按账号隔离）。改成按账号分目录后，
+     * 老用户的历史累计成了没人读的孤儿文件，条目重新建立 → 跟踪天数从升级当天算起，
+     * 日均/周偷取规则在满 7 天前全部静默（表现就是「只能筛出有保护罩的好友」）。
+     * <p>只在「本账号统计文件不存在」时迁移一次：补 {@code weekKey}（取旧文件所属周）与
+     * {@code startTimeMillis}（由 startTime 字符串还原），成功后把旧文件改名 .migrated，
+     * 避免多账号重复认领同一份数据。
+     *
+     * @return 迁移后的统计对象；无需迁移或迁移失败返回 null
+     */
+    private static JSONObject migrateLegacyGlobal(String userId) {
+        if (StringUtil.isEmpty(userId)) {
+            return null;
+        }
+        try {
+            if (FileUtil.getFriendWatchFile(userId).exists()) {
+                return null;
+            }
+            File legacy = FileUtil.getFriendWatchFile();
+            if (!legacy.exists()) {
+                return null;
+            }
+            String body = FileUtil.readFromFile(legacy);
+            if (StringUtil.isEmpty(body)) {
+                return null;
+            }
+            JSONObject jo = new JSONObject(body);
+            String fileWeek = getWeekKey(legacy.lastModified());
+            int migrated = 0;
+            Iterator<String> ids = jo.keys();
+            while (ids.hasNext()) {
+                String id = ids.next();
+                if (id.startsWith("__")) {
+                    continue;
+                }
+                JSONObject friend = jo.optJSONObject(id);
+                if (friend == null) {
+                    continue;
+                }
+                if (StringUtil.isEmpty(friend.optString("weekKey", ""))) {
+                    friend.put("weekKey", fileWeek);
+                }
+                if (friend.optLong("startTimeMillis", 0L) <= 0) {
+                    long start = parseStartMillis(friend.optString("startTime", ""));
+                    if (start > 0) {
+                        friend.put("startTimeMillis", start);
+                    }
+                }
+                jo.put(id, friend);
+                migrated++;
+            }
+            if (migrated <= 0) {
+                return null;
+            }
+            if (!writeJo(userId, jo)) {
+                return null;
+            }
+            // 改名失败不影响正确性：下次进到这里 target 已存在会直接短路
+            File done = new File(legacy.getParentFile(), legacy.getName() + ".migrated");
+            legacy.renameTo(done);
+            Log.i(TAG, "已迁移旧版好友统计到账号目录: " + userId + "，条目" + migrated + "个");
+            return jo;
+        } catch (Throwable t) {
+            Log.err(TAG, "migrateLegacyGlobal err:", t);
+            return null;
         }
     }
 
@@ -537,7 +608,7 @@ public class FriendWatch extends IdAndName {
         }
     }
 
-    /** 本周是否有可用于清理判断的统计；新装或统计不足 7 天时仍视为不可用。 */
+    /** 本周是否有可用于清理判断的统计；条目跟踪不足 1 天（或时间未知）时视为不可用。 */
     public static boolean hasWeekData() {
         return hasWeekData(UserIdMap.getCurrentUid());
     }
@@ -567,13 +638,14 @@ public class FriendWatch extends IdAndName {
                     return true;
                 }
                 // 全周没有任何正数收取也是有效结果，不能误判成“本周无数据”而跳过清理。
-                // 只有已持续统计满 7 天的当前周零记录才可参与低活跃判断；新装/缺数据仍跳过。
+                // 只要该条目已跟踪满 1 天（数据来源可信），本周零记录就按真实的 0 参与判定；
+                // 只有 startTime 完全未知（新装/迁移前无时间戳）时才视为数据不可用。
                 long startTimeMillis = friend.optLong("startTimeMillis", 0L);
                 if (startTimeMillis <= 0) {
                     startTimeMillis = parseStartMillis(friend.optString("startTime", ""));
                 }
                 if (startTimeMillis > 0
-                        && System.currentTimeMillis() - startTimeMillis >= 7 * 86400_000L) {
+                        && System.currentTimeMillis() - startTimeMillis >= 86400_000L) {
                     return true;
                 }
             }

@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,10 +129,16 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
             ?.filter { it.name.isNotBlank() }
             ?.let { list ->
                 val byValue = when (sortKey) {
+                    FriendSort.DAY -> if (ascending) compareBy<FriendWatch> { it.dayGet }
+                    else compareByDescending { it.dayGet }
                     FriendSort.WEEK -> if (ascending) compareBy<FriendWatch> { it.weekGet }
                     else compareByDescending { it.weekGet }
                     FriendSort.ALL -> if (ascending) compareBy<FriendWatch> { it.allGet }
                     else compareByDescending { it.allGet }
+                    // 总能量 -1 表示榜单里还没取到，排序时统一压到最后（升序更明显）
+                    FriendSort.ENERGY -> if (ascending)
+                        compareBy<FriendWatch> { if (it.totalEnergy < 0) Int.MAX_VALUE else it.totalEnergy }
+                    else compareByDescending { if (it.totalEnergy < 0) Int.MIN_VALUE else it.totalEnergy }
                 }
                 // 数值相同时按名字排，避免每次重组顺序抖动
                 list.sortedWith(byValue.thenBy { it.name })
@@ -186,6 +194,7 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -193,6 +202,15 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
             ) {
                 // requestScrollToItem 只是登记，下一次测量时才生效，因此能和排序状态在同一帧落地：
                 // 若放到 LaunchedEffect 里滚，会先按新顺序在旧滚动位置画一帧再跳回顶部，那一帧错位就是看到的闪
+                SortChip("日收", sortKey == FriendSort.DAY, ascending) {
+                    listState.requestScrollToItem(0)
+                    if (sortKey == FriendSort.DAY) {
+                        ascending = !ascending
+                    } else {
+                        sortKey = FriendSort.DAY
+                        ascending = false
+                    }
+                }
                 SortChip("周收", sortKey == FriendSort.WEEK, ascending) {
                     listState.requestScrollToItem(0)
                     if (sortKey == FriendSort.WEEK) {
@@ -208,6 +226,15 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                         ascending = !ascending
                     } else {
                         sortKey = FriendSort.ALL
+                        ascending = false
+                    }
+                }
+                SortChip("总能量", sortKey == FriendSort.ENERGY, ascending) {
+                    listState.requestScrollToItem(0)
+                    if (sortKey == FriendSort.ENERGY) {
+                        ascending = !ascending
+                    } else {
+                        sortKey = FriendSort.ENERGY
                         ascending = false
                     }
                 }
@@ -250,7 +277,7 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
 
 /** 好友统计的排序字段。 */
 private enum class FriendSort {
-    WEEK, ALL
+    DAY, WEEK, ALL, ENERGY
 }
 
 /** 排序芯片：箭头只在选中时出现，避免未选中的 chip 看起来已排好序 */
@@ -313,7 +340,8 @@ private fun FriendRow(fw: FriendWatch, onClick: () -> Unit) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "周收: ${fw.weekGet} g   总收: ${fw.allGet} g",
+                    text = "日收: ${fw.dayGet} g   周收: ${fw.weekGet} g   总收: ${fw.allGet} g"
+                            + if (fw.totalEnergy >= 0) "   总能量: ${fw.totalEnergy} g" else "",
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
