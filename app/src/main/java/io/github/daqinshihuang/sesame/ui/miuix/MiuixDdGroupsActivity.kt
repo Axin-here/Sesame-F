@@ -54,9 +54,17 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
 
     companion object {
         const val EXTRA_USER_ID = "ddUserId"
+
+        /** 只看某个群（钉钉配置页各选项卡点群进来时传入） */
+        const val EXTRA_CID = "ddGroupCid"
+
+        /** 从哪个选项卡进来：blind/emotion/taEmotion/beEmotion/verify/watering/remind */
+        const val EXTRA_SECTION = "ddGroupSection"
     }
 
     private var userId: String? = null
+    private var onlyCid: String? = null
+    private var section: String? = null
     private var config: DdConfigV2? = null
 
     /** 钉钉进程写回成员/榜单缓存后自增，驱动页面重新读取缓存。 */
@@ -67,6 +75,8 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         userId = intent.getStringExtra(EXTRA_USER_ID)
+        onlyCid = intent.getStringExtra(EXTRA_CID)
+        section = intent.getStringExtra(EXTRA_SECTION)
         config = runCatching { DdConfigV2.load(userId) }.getOrNull()
             ?: runCatching { DdConfigV2() }.getOrNull()
         cacheReceiver = object : BroadcastReceiver() {
@@ -84,7 +94,7 @@ class MiuixDdGroupsActivity : MiuixBaseActivity() {
                 this, cacheReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_EXPORTED
             )
         }
-        setAppContent { DdGroupsContent(this, config, userId, cacheReload.intValue) }
+        setAppContent { DdGroupsContent(this, config, userId, cacheReload.intValue, onlyCid, section) }
     }
 
     override fun onDestroy() {
@@ -117,7 +127,9 @@ private fun DdGroupsContent(
     activity: MiuixDdGroupsActivity,
     config: DdConfigV2?,
     userId: String?,
-    cacheReloadTick: Int
+    cacheReloadTick: Int,
+    onlyCid: String? = null,
+    section: String? = null
 ) {
     var version by remember { mutableIntStateOf(0) }
     val cached = remember(version, cacheReloadTick) {
@@ -157,8 +169,14 @@ private fun DdGroupsContent(
             val cids = LinkedHashSet<String>()
             config.groupsValue().forEach { if (it.cid.isNotEmpty()) cids.add(it.cid) }
             cids.addAll(cached.keys)
+            // 从钉钉配置页某个选项卡点某个群进来时，只显示该群
+            if (!onlyCid.isNullOrEmpty()) {
+                cids.retainAll(setOf(onlyCid))
+            }
 
             // 跨进程操作：群缓存刷新、手动执行与批量退群都通过钉钉进程的广播处理
+            // 从选项卡直接进某个群时隐藏这些全局操作，避免误触
+            if (section == null) {
             SmallTitle(text = "操作")
             CardColumn {
                 ArrowPreference(
@@ -235,6 +253,7 @@ private fun DdGroupsContent(
                         )
                     }
                 }
+            }
             }
             Spacer(Modifier.height(16.dp))
 

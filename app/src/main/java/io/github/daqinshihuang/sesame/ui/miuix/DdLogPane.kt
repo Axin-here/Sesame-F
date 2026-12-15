@@ -1,6 +1,5 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
-import android.os.Bundle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +18,6 @@ import io.github.daqinshihuang.sesame.dingtalk.DdCapture
 import io.github.daqinshihuang.sesame.dingtalk.DdRecord
 import io.github.daqinshihuang.sesame.dingtalk.DdRuntime
 import io.github.daqinshihuang.sesame.dingtalk.DdWater
-import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -27,55 +25,27 @@ import java.io.File
 import java.io.RandomAccessFile
 import kotlinx.coroutines.delay
 
-/**
- * 钉钉侧日志页：贴浇(记录) / 要情 / 运行 / 抓包。
- * 钉钉日志与支付宝日志是两个目录、两类内容，因此独立放在钉钉配置里，不混进日志页分类。
- */
-class MiuixDdLogActivity : MiuixBaseActivity() {
+/** 钉钉日志分类：与 GR 钉钉设置页的选项卡命名一致 */
+internal const val DD_LOG_RECORD = "record"
+internal const val DD_LOG_WATER = "water"
+internal const val DD_LOG_RUNTIME = "runtime"
+internal const val DD_LOG_CAPTURE = "capture"
 
-    companion object {
-        const val EXTRA_KIND = "ddLogKind"
+/** 只读文件末尾这么多字节，避免整份日志读进内存 */
+private const val DD_LOG_TAIL_BYTES = 256 * 1024
 
-        const val KIND_RECORD = "record"
-        const val KIND_WATER = "water"
-        const val KIND_RUNTIME = "runtime"
-        const val KIND_CAPTURE = "capture"
-
-        /** 只读文件末尾这么多字节，避免整份日志读进内存 */
-        const val TAIL_BYTES = 256 * 1024
-    }
-
-    private var kind: String = KIND_RECORD
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        kind = intent.getStringExtra(EXTRA_KIND) ?: KIND_RECORD
-        setAppContent {
-            Scaffold(
-                topBar = {
-                    LogTopBar(title = ddLogTitle(kind), onBack = { finish() })
-                },
-                containerColor = MiuixTheme.colorScheme.surface
-            ) { padding ->
-                DdLogContent(kind, Modifier.padding(padding))
-            }
-        }
-    }
-}
-
-/** 分类标题：与 GR 钉钉设置页的选项卡命名保持一致 */
 internal fun ddLogTitle(kind: String): String = when (kind) {
-    MiuixDdLogActivity.KIND_WATER -> "要情(浇水/贴贴)"
-    MiuixDdLogActivity.KIND_RUNTIME -> "运行"
-    MiuixDdLogActivity.KIND_CAPTURE -> "抓包"
+    DD_LOG_WATER -> "要情(浇水/贴贴)"
+    DD_LOG_RUNTIME -> "运行"
+    DD_LOG_CAPTURE -> "抓包"
     else -> "记录(贴浇/观察/失败)"
 }
 
 /** 分类对应的当日日志文件 */
 private fun ddLogFile(kind: String): File = when (kind) {
-    MiuixDdLogActivity.KIND_WATER -> DdWater.getLogFile()
-    MiuixDdLogActivity.KIND_RUNTIME -> DdRuntime.getLogFile()
-    MiuixDdLogActivity.KIND_CAPTURE -> DdCapture.getLogFile()
+    DD_LOG_WATER -> DdWater.getLogFile()
+    DD_LOG_RUNTIME -> DdRuntime.getLogFile()
+    DD_LOG_CAPTURE -> DdCapture.getLogFile()
     else -> DdRecord.getLogFile()
 }
 
@@ -85,7 +55,7 @@ private fun readLogTail(file: File): String {
         if (!file.isFile) return ""
         RandomAccessFile(file, "r").use { raf ->
             val length = raf.length()
-            val start = (length - MiuixDdLogActivity.TAIL_BYTES).coerceAtLeast(0L)
+            val start = (length - DD_LOG_TAIL_BYTES).coerceAtLeast(0L)
             raf.seek(start)
             val bytes = ByteArray((length - start).toInt())
             raf.readFully(bytes)
@@ -97,8 +67,12 @@ private fun readLogTail(file: File): String {
     }
 }
 
+/**
+ * 钉钉日志面板：供钉钉配置页的「要情 / 记录 / 运行 / 抓包」选项卡直接内嵌。
+ * 钉钉日志与支付宝日志目录、内容都不同，因此不放进日志页分类。
+ */
 @Composable
-private fun DdLogContent(kind: String, modifier: Modifier = Modifier) {
+internal fun DdLogPane(kind: String, modifier: Modifier = Modifier) {
     val file = remember(kind) { ddLogFile(kind) }
     var text by remember(kind) { mutableStateOf("") }
     val scrollState = rememberScrollState()
