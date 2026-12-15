@@ -3058,10 +3058,8 @@ public class ApplicationHook {
                 ConfigV2.load(UserIdMap.getCurrentUid());
                 ModelGroup requestedGroup = StringUtil.isEmpty(groupCode) ? null : ModelGroup.getByCode(groupCode);
                 if (ModelGroup.BASE == requestedGroup || ModelGroup.FRIEND == requestedGroup) {
-                    FriendCleanupModel cleanup = Model.getModel(FriendCleanupModel.class);
-                    if (cleanup != null && cleanup.isEnable()) {
-                        cleanup.onManualExecute();
-                    }
+                    // 静态置位：分组启动会重建模型实例，实例字段上的标志位会丢
+                    FriendCleanupModel.requestForceRun();
                     FriendAddRunner.clearIntervalGate();
                 }
                 if (StringUtil.isEmpty(groupCode)) {

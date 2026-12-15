@@ -57,8 +57,13 @@ public class FriendCleanupModel extends ModelTask {
     private IntegerModelField retryIntervalMin;
     private IntegerModelField retryCount;
 
-    /** 手动点「执行」时置位：忽略今日/本周已扫描标记，立即重新扫描 */
-    private volatile boolean forceNextRun;
+    /**
+     * 手动点「执行」时置位：忽略今日/本周已扫描标记，立即重新扫描。
+     * <p>必须是 static：执行分组前会 stopAllTask() 重建模型实例，
+     * 实例字段会被丢掉，于是手动执行仍然走「今日已扫描」直接跳过（用户反馈的
+     * 「点立即执行也不跑」就是这条），标志位要跨实例存活。
+     */
+    private static volatile boolean forceNextRun;
 
     @Override
     public String getName() {
@@ -92,6 +97,15 @@ public class FriendCleanupModel extends ModelTask {
     }
 
     public void onManualExecute() {
+        requestForceRun();
+    }
+
+    /**
+     * 请求下一轮忽略「今日/本周已扫描」标记。
+     * <p>静态入口：手动执行发生在分组启动之前，那时模型实例可能还没重建/不可用，
+     * 通过实例调用会丢掉标志位。
+     */
+    public static void requestForceRun() {
         forceNextRun = true;
     }
 
