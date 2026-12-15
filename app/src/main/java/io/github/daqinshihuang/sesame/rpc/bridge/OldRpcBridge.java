@@ -80,11 +80,19 @@ public class OldRpcBridge implements RpcBridge {
         if (RunGeneration.isStale()) {
             throw new TaskCancelledException();
         }
+        String method = rpcEntity.getRequestMethod();
+        // 服务端限流/验证冷却期内直接结束本轮，不再发请求
+        ServerGuard.requireAvailable(method);
+        // 该接口已命中限流/繁忙/活动内专用：冷却期内跳过，不发请求
+        String replay = ServerGuard.blockedResponse(method, rpcEntity.getRequestData());
+        if (replay != null) {
+            rpcEntity.setResponseObject(ServerGuard.parseBody(replay), replay);
+            return rpcEntity;
+        }
         if (ApplicationHook.isOffline()) {
             return null;
         }
         int id = rpcEntity.hashCode();
-        String method = rpcEntity.getRequestMethod();
         String args = rpcEntity.getRequestData();
         try {
             int count = 0;
@@ -174,13 +182,11 @@ public class OldRpcBridge implements RpcBridge {
                     String resultStr = (String) getResponseMethod.invoke(resp);
                     JSONObject resultObject = new JSONObject(resultStr);
                     rpcEntity.setResponseObject(resultObject, resultStr);
-                    if (resultObject.optString("memo", "").contains("系统繁忙")) {
-                        ApplicationHook.setOffline(true);
-                        NotificationUtil.updateStatusText("系统繁忙，可能需要滑动验证");
-                        Log.record("系统繁忙，可能需要滑动验证");
-                        return null;
-                    }
-                    if (!resultObject.optBoolean("success")
+                    // 限流/验证/繁忙/不支持 rpc：按类别降频，不再走内部重试与逐条错误日志
+                    ServerGuard.onResponse(method, args, resultObject);
+                    // 「系统繁忙」由 ServerGuard 按接口冷却，不能当成离线：否则整轮任务停摆
+                    if (!ServerGuard.isNoise(resultStr)
+                            && !resultObject.optBoolean("success")
                             && !resultObject.optBoolean("isSuccess")) {
                         rpcEntity.setError();
                         MessageUtil.logRpcResponseWithoutSuccess("old rpc response", id, method, args,

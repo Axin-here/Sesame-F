@@ -7,6 +7,11 @@ package io.github.daqinshihuang.sesame.util;
 public class TaskCancelledException extends RuntimeException {
 
     public TaskCancelledException() {
-        super("任务代际已作废");
+        this("任务代际已作废");
+    }
+
+    /** reason 会原样写进日志，用于区分「代际作废」与「服务端限停」。 */
+    public TaskCancelledException(String reason) {
+        super(reason == null || reason.isEmpty() ? "任务代际已作废" : reason);
     }
 }

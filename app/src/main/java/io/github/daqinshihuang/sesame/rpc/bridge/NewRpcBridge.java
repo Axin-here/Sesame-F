@@ -11,6 +11,7 @@ import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
 import io.github.daqinshihuang.sesame.util.RunGeneration;
+import io.github.daqinshihuang.sesame.util.ServerGuard;
 import io.github.daqinshihuang.sesame.util.TaskCancelledException;
 
 import java.lang.reflect.InvocationHandler;
@@ -103,6 +104,25 @@ public class NewRpcBridge implements RpcBridge {
         loader = null;
     }
 
+    /**
+     * 代理回调的 Object 方法：宿主的 RPC 拦截链会把回调代理放进 ConcurrentHashMap，
+     * 从而调用 hashCode()（此时 args 为 null）。原实现直接读 args.length 抛 NPE，
+     * 整次 RPC 失败并被重试，是「系统繁忙/不支持 rpc/人气太旺」成串出现的直接原因之一。
+     */
+    private static Object proxyObjectMethod(Object proxy, Method method, Object[] args) {
+        String name = method.getName();
+        if ("hashCode".equals(name)) {
+            return System.identityHashCode(proxy);
+        }
+        if ("equals".equals(name)) {
+            return proxy == (args == null || args.length == 0 ? null : args[0]);
+        }
+        if ("toString".equals(name)) {
+            return "SesameRpcCallback@" + Integer.toHexString(System.identityHashCode(proxy));
+        }
+        return null;
+    }
+
     public String requestString(RpcEntity rpcEntity, int tryCount, int retryInterval) {
         RpcEntity resRpcEntity = requestObject(rpcEntity, tryCount, retryInterval);
         if (resRpcEntity != null) {
@@ -117,6 +137,11 @@ public class NewRpcBridge implements RpcBridge {
      */
     @Override
     public String requestRawEnvelope(String method, String envelopeJson) {
+        ServerGuard.requireAvailable(method);
+        String replay = ServerGuard.blockedResponse(method, envelopeJson);
+        if (replay != null) {
+            return replay;
+        }
         if (ApplicationHook.isOffline()) {
             return null;
         }
@@ -129,6 +154,9 @@ public class NewRpcBridge implements RpcBridge {
                     Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                         @Override
                         public Object invoke(Object proxy, Method innerMethod, Object[] args) {
+                            if (innerMethod.getDeclaringClass() == Object.class) {
+                                return proxyObjectMethod(proxy, innerMethod, args);
+                            }
                             if (args != null && args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
                                 try {
                                     result[0] = (String) XHelpers.callMethod(args[0], "toJSONString");
@@ -152,11 +180,19 @@ public class NewRpcBridge implements RpcBridge {
         if (RunGeneration.isStale()) {
             throw new TaskCancelledException();
         }
+        String method = rpcEntity.getRequestMethod();
+        // 服务端限流/验证冷却期内直接结束本轮，不再发请求
+        ServerGuard.requireAvailable(method);
+        // 该接口已命中限流/繁忙/活动内专用：冷却期内跳过，不发请求
+        String replay = ServerGuard.blockedResponse(method, rpcEntity.getRequestData());
+        if (replay != null) {
+            rpcEntity.setResponseObject(ServerGuard.parseBody(replay), replay);
+            return rpcEntity;
+        }
         if (ApplicationHook.isOffline()) {
             return null;
         }
         int id = rpcEntity.hashCode();
-        String method = rpcEntity.getRequestMethod();
         String data = rpcEntity.getRequestData();
         String relation = rpcEntity.getRequestRelation();
         try {
@@ -169,11 +205,16 @@ public class NewRpcBridge implements RpcBridge {
                             newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + data + (relation == null ? "" : ",\"relationLocal\":" + relation) + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                                 @Override
                                 public Object invoke(Object proxy, Method innerMethod, Object[] args) {
+                                    if (innerMethod.getDeclaringClass() == Object.class) {
+                                        return proxyObjectMethod(proxy, innerMethod, args);
+                                    }
                                     if (args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
                                         try {
                                             Object obj = args[0];
                                             rpcEntity.setResponseObject(obj, (String) XHelpers.callMethod(obj, "toJSONString"));
-                                            if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
+                                            ServerGuard.onResponse(method, data, rpcEntity.getResponseString());
+                                            if (!ServerGuard.isNoise(rpcEntity.getResponseString())
+                                                    && !(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
                                                     && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
                                                 rpcEntity.setError();
                                                 MessageUtil.logRpcResponseWithoutSuccess("new rpc response",
@@ -256,11 +297,17 @@ public class NewRpcBridge implements RpcBridge {
     }
 
     public RpcEntity newAsyncRequest(RpcEntity rpcEntity, int tryCount, int retryInterval) {
+        String method = rpcEntity.getRequestMethod();
+        ServerGuard.requireAvailable(method);
+        String replay = ServerGuard.blockedResponse(method, rpcEntity.getRequestData());
+        if (replay != null) {
+            rpcEntity.setResponseObject(ServerGuard.parseBody(replay), replay);
+            return rpcEntity;
+        }
         if (ApplicationHook.isOffline()) {
             return null;
         }
         int id = rpcEntity.hashCode();
-        String method = rpcEntity.getRequestMethod();
         String args = rpcEntity.getRequestData();
         try {
             int count = 0;
@@ -272,13 +319,18 @@ public class NewRpcBridge implements RpcBridge {
                                 newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + args + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                                     @Override
                                     public Object invoke(Object proxy, Method innerMethod, Object[] innerArgs) {
+                                        if (innerMethod.getDeclaringClass() == Object.class) {
+                                            return proxyObjectMethod(proxy, innerMethod, innerArgs);
+                                        }
                                         if (innerArgs.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
                                             try {
                                                 synchronized (rpcEntity) {
                                                     Object obj = innerArgs[0];
                                                     String result = (String) XHelpers.callMethod(obj, "toJSONString");
                                                     rpcEntity.setResponseObject(obj, result);
-                                                    if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
+                                                    ServerGuard.onResponse(method, args, result);
+                                                    if (!ServerGuard.isNoise(result)
+                                                            && !(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
                                                             && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
                                                         rpcEntity.setError();
                                                         MessageUtil.logRpcResponseWithoutSuccess("new rpc response",
