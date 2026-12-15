@@ -485,11 +485,23 @@ public class FriendWatch extends IdAndName {
         if (StringUtil.isEmpty(userId)) {
             userId = resolveAvailableUserId();
         }
-        if (StringUtil.isEmpty(userId)) {
-            return list;
-        }
         try {
+            // 认不出账号时 readJo 走 default 目录，旧版全局统计由 migrateLegacyGlobal 认领，
+            // 不会出现「文件明明有、页面全空」。
             JSONObject joFriendWatch = readJo(userId);
+            /*
+             * 当前账号还没有统计文件时的兜底：统计只由「跑过收能量的账号」写出，
+             * 如果 UI 进程认出的账号刚切过来、还没跑过森林，这里会读到空对象，
+             * 页面就成了全空——而同一台设备上其它账号其实有数据。
+             * 这种情况退回到最近写入过统计的账号，保证页面至少有内容可看。
+             */
+            if (joFriendWatch.length() == 0 && !FileUtil.getFriendWatchFile(userId).exists()) {
+                String fallbackUid = resolveAvailableUserId();
+                if (!StringUtil.isEmpty(fallbackUid) && !fallbackUid.equals(userId)) {
+                    userId = fallbackUid;
+                    joFriendWatch = readJo(userId);
+                }
+            }
             //加载该账号好友表用于昵称回填(不影响其他账号, load为按userId读文件)
             UserIdMap.load(userId);
             Iterator<String> ids = joFriendWatch.keys();
@@ -511,6 +523,11 @@ public class FriendWatch extends IdAndName {
                     name = UserIdMap.getMaskName(id);
                     if (StringUtil.isEmpty(name)) {
                         name = UserIdMap.getShowName(id);
+                    }
+                    // 名字查不到时用 ID 顶上：留空会被页面按「无名条目」整行过滤掉，
+                    // 表现就是文件里有几百条、列表却是空的
+                    if (StringUtil.isEmpty(name)) {
+                        name = id;
                     }
                     try {
                         friend.put("name", name);
@@ -702,17 +719,26 @@ public class FriendWatch extends IdAndName {
             java.io.File[] accountDirs = configDir.listFiles(java.io.File::isDirectory);
             if (accountDirs != null) {
                 java.io.File newest = null;
+                java.io.File newestConfig = null;
                 for (java.io.File accountDir : accountDirs) {
                     java.io.File file = new java.io.File(accountDir, "friendWatch.json");
-                    if (!file.isFile() || file.length() <= 2) {
+                    if (file.isFile() && file.length() > 2) {
+                        if (newest == null || file.lastModified() > newest.lastModified()) {
+                            newest = file;
+                        }
                         continue;
                     }
-                    if (newest == null || file.lastModified() > newest.lastModified()) {
-                        newest = file;
+                    // 这一步只是「认账号」：旧版统计还躺在全局文件里时，账号目录只有配置没有统计，
+                    // 之前会直接返回空 uid，旧数据永远没人读，页面表现就是一直空白。
+                    java.io.File config = new java.io.File(accountDir, "config_v2.json");
+                    if (config.isFile() && (newestConfig == null
+                            || config.lastModified() > newestConfig.lastModified())) {
+                        newestConfig = config;
                     }
                 }
-                if (newest != null && newest.getParentFile() != null) {
-                    return newest.getParentFile().getName();
+                java.io.File picked = newest != null ? newest : newestConfig;
+                if (picked != null && picked.getParentFile() != null) {
+                    return picked.getParentFile().getName();
                 }
             }
         } catch (Throwable ignored) {
