@@ -87,6 +87,7 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestEnergyLog;
+import io.github.daqinshihuang.sesame.model.task.antForest.FriendCleanup;
 import lombok.Getter;
 
 public class ApplicationHook {
@@ -169,7 +170,7 @@ public class ApplicationHook {
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "manualTask", "status", "openProfile", "forestQuery", "walkPath",
-            "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList"));
+            "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList", "deleteFriend"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -2861,6 +2862,16 @@ public class ApplicationHook {
                 return null;
             case "openProfile":
                 openFriendProfile(context, userId);
+                return null;
+            case "deleteFriend":
+                // 好友统计长按「删除好友」：不做规则判定，直接走通讯录同一条删除路径
+                if (StringUtil.isEmpty(userId)) {
+                    return "missing userId";
+                }
+                new Thread(() -> {
+                    boolean ok = FriendCleanup.deleteFriendById(userId);
+                    Log.record((ok ? "删除好友成功#" : "删除好友失败#") + userId);
+                }, "Sesame-DeleteFriend").start();
                 return null;
             case "refreshCooperateList":
                 /*

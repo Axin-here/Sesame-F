@@ -567,6 +567,28 @@ public final class FriendCleanup {
         }
     }
 
+    /**
+     * 手动删除单个好友（好友统计长按菜单用）。
+     * <p>与清理流程共用同一条 handleRelation 删除路径，只是不做规则判定；
+     * 由宿主进程调用，移除本地缓存后统计页就不再显示该条目。
+     */
+    public static synchronized boolean deleteFriendById(String userId) {
+        if (StringUtil.isEmpty(userId)) {
+            return false;
+        }
+        try {
+            Candidate candidate = new Candidate();
+            candidate.selfId = UserIdMap.getCurrentUid();
+            candidate.userId = userId;
+            candidate.name = UserIdMap.getShowName(userId);
+            candidate.displayName = candidate.name;
+            return deleteFriend(candidate);
+        } catch (Throwable t) {
+            Log.err(TAG, "deleteFriendById err: " + userId, t);
+            return false;
+        }
+    }
+
     private static JSONObject loadState(String selfId) throws JSONException {
         JSONObject state = new JSONObject();
         try {

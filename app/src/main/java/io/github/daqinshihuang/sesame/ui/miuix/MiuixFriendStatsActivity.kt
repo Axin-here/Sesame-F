@@ -1,10 +1,17 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,10 +45,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.entity.FriendWatch
+import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.Log
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -101,6 +111,9 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
     var sortKey by remember { mutableStateOf(FriendSort.WEEK) }
     // 默认降序：收得多的人排前面才是常用视角
     var ascending by remember { mutableStateOf(false) }
+    // 长按好友弹出的操作菜单；deleteTarget 非空时叠一层删除确认
+    var menuTarget by remember { mutableStateOf<FriendWatch?>(null) }
+    var deleteTarget by remember { mutableStateOf<FriendWatch?>(null) }
     LaunchedEffect(Unit) {
         friends = withContext(Dispatchers.IO) {
             try {
@@ -115,6 +128,7 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
     }
 
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     val filtered = remember(friends, query) {
         friends?.let { all ->
@@ -267,9 +281,60 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)
                 ) {
                     items(items = shown, key = { it.id }) { fw ->
-                        FriendRow(fw) { activity.openFriendProfile(fw.id) }
+                        FriendRow(
+                            fw = fw,
+                            onClick = { activity.openFriendProfile(fw.id) },
+                            onLongClick = { menuTarget = fw }
+                        )
                     }
                 }
+            }
+
+            // ── 长按菜单 ─────────────────────────────────────────────
+            menuTarget?.let { target ->
+                AlertDialog.Builder(activity)
+                    .setTitle(target.name)
+                    .setItems(arrayOf("进入好友资料", "复制好友ID", "删除好友")) { _, which ->
+                        when (which) {
+                            0 -> activity.openFriendProfile(target.id)
+                            1 -> {
+                                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE)
+                                        as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("friendId", target.id))
+                                Toast.makeText(activity, "已复制好友ID", Toast.LENGTH_SHORT).show()
+                            }
+                            2 -> deleteTarget = target
+                        }
+                        menuTarget = null
+                    }
+                    .setNegativeButton("取消") { _, _ -> menuTarget = null }
+                    .show()
+            }
+
+            // 删除好友要二次确认：走的是支付宝通讯录同一条删除路径，不可撤销
+            deleteTarget?.let { target ->
+                AlertDialog.Builder(activity)
+                    .setTitle("删除好友")
+                    .setMessage("确认删除「${target.name}」？删除后该好友会从支付宝通讯录移除，且不可恢复。")
+                    .setPositiveButton("删除") { _, _ ->
+                        HostBridge.send(activity, "deleteFriend", target.id, null, false)
+                        Toast.makeText(activity, "已提交删除，稍后刷新列表", Toast.LENGTH_SHORT).show()
+                        deleteTarget = null
+                        // 宿主删完会清理本地统计，这里延时重读一次让列表跟上
+                        scope.launch {
+                            kotlinx.coroutines.delay(2500)
+                            friends = withContext(Dispatchers.IO) {
+                                try {
+                                    FriendWatch.getList()
+                                } catch (e: Throwable) {
+                                    Log.printStackTrace(e)
+                                    friends
+                                }
+                            }
+                        }
+                    }
+                    .setNegativeButton("取消") { _, _ -> deleteTarget = null }
+                    .show()
             }
         }
     }
@@ -313,15 +378,16 @@ private fun SortChip(label: String, selected: Boolean, ascending: Boolean, onCli
     }
 }
 
-/** 好友行：点一下打开该好友的支付宝主页，具体流程见 openFriendProfile()。 */
+/** 好友行：点一下打开该好友的支付宝主页，长按弹出操作菜单。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FriendRow(fw: FriendWatch, onClick: () -> Unit) {
+private fun FriendRow(fw: FriendWatch, onClick: () -> Unit, onLongClick: () -> Unit) {
     // 列表行也走统一玻璃卡片；不画投影，避免 LazyColumn 按项裁剪后留下暗色残边
     GlassCardColumn(showShadow = false) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { onClick() }
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
