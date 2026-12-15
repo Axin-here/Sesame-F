@@ -2495,6 +2495,13 @@ public class ApplicationHook {
     private static Boolean setAlarmTask(long triggerAtMillis, PendingIntent operation) {
         try {
             AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                // Android 12+ 未授予「精确闹钟」权限时 setExact 会抛 SecurityException，
+                // 导致定时唤醒静默失效（不是不准时，是根本不触发）。回退到不精确闹钟，
+                // 保证进程被杀后仍能被拉起，时间可能有漂移但不会整轮丢失。
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
+                return true;
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
             } else {
@@ -2678,6 +2685,9 @@ public class ApplicationHook {
     /** 定时唤醒的 Intent：action 独立于业务广播，并带上由令牌派生的 nonce */
     private static Intent alarmIntent() {
         Intent intent = new Intent(ACTION_ALARM_EXECUTE);
+        // 定向到模块包：闹钟由模块进程的静态 AlipayAlarmRecoveryReceiver 接住，
+        // 再转发/拉起支付宝主进程，避免支付宝进程被杀后闹钟广播无人接收。
+        intent.setPackage(MODULE_PACKAGE_NAME);
         String nonce = alarmNonce();
         if (nonce != null) {
             intent.putExtra("nonce", nonce);

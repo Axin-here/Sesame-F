@@ -185,6 +185,16 @@
                 <action android:name="com.alibaba.android.rimet.sesame.dd.recovery" />
             </intent-filter>
         </receiver>
+
+        <!-- 支付宝保活：系统闹钟由模块进程静态接收器接住，再转发/拉起支付宝主进程，避免进程被杀后闹钟落空 -->
+        <receiver
+            android:name=".hook.AlipayAlarmRecoveryReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.eg.android.AlipayGphone.sesame_f.alarm.execute" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
