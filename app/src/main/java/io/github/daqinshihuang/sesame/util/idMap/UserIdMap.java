@@ -219,8 +219,11 @@ public class UserIdMap {
                 }
                 UserIdMap.save(selfId);
                 friendListLoaded = true;
-                // 好友表刚刷新完，把统计文件里「只有 ID 没有昵称」的条目补上名字
-                FriendWatch.backfillNames(selfId);
+                // 好友表刚刷新完，把统计文件里「只有 ID 没有昵称」的条目补上名字。
+                // 必须放子线程：backfillNames 是 synchronized，且要整份读写 friendWatch.json；
+                // 在主线程跑会与后台收能量的 updateEnergySummation 抢 FriendWatch 类锁，
+                // 支付宝主线程被锁住时打开森林等 H5 页面会明显卡顿。
+                new Thread(() -> FriendWatch.backfillNames(selfId), "Sesame-BackfillNames").start();
             } catch (Throwable t) {
                 Log.i("checkUnknownId.run err:");
                 Log.printStackTrace(t);
