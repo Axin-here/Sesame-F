@@ -35,6 +35,7 @@ REMOTES = {
     "remote-gr": "https://github.com/Dragon813/Sesame-GR.git",
     "remote-lovesky": "https://github.com/Loveskyfullmoon/Sesame-Lovesky.git",
     "remote-xccado": "https://github.com/xccado/Xu.git",
+    "remote-voltx": "https://github.com/aakk007/VoltX-Next.git",
 }
 
 # 本地已删除/不再需要的文件：同步时跳过，避免上游把它复活（相对包内路径）。
@@ -84,7 +85,9 @@ def load_snapshot(commit: str) -> dict[str, str]:
         if not common.startswith(prefix) or common.rstrip("/") == prefix.rstrip("/"):
             raise RuntimeError(f"{commit} 无法识别唯一上游包名：{common}")
         source_package = common[len(prefix):].replace("/", ".")
-        if len(source_package.split(".")) < 3:
+        # 常规上游是 3+ 层（io.github.xxx.sesame）；VoltX-Next 用 2 层包名 voltx.next，
+        # 故只要求 >=2 层，仍可拦截「多个包并存导致 commonpath 退到 java 根」的空/单层包名。
+        if len(source_package.split(".")) < 2:
             raise RuntimeError(f"{commit} 源码包层级异常，可能混用了多个包：{source_package}")
         snapshot: dict[str, str] = {}
         for member in members:
