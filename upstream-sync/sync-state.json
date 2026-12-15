@@ -3,7 +3,7 @@
   "description": "各上游历史差异已隔离；从记录的提交开始做后续增量三方合并。",
   "remotes": {
     "remote-gr": {
-      "commit": "fd140dc0418e37e660f221c693c9fef5cff7326d"
+      "commit": "158136535b22b0f8e936eb80e9fe876f00a1ab41"
     },
     "remote-m": {
       "commit": "b29c5f5f136273b501a424fdc8b1b228775a8754"
