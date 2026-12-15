@@ -1078,46 +1078,47 @@ fun LogTimelineRow(entry: LogEntry) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (tone == LogEntryTone.ERROR) Color(0x16FF3B30) else Color.Transparent)
+            .clip(RoundedCornerShape(6.dp))
+            // 正文一律统一颜色，级别只由圆点表达，避免整行飘红破坏阅读一致性
             .drawBehind {
                 // 直接按整条日志的实际高度绘制，避免子 Box 在 Row 内测量不到高度导致竖线消失。
-                val x = 72.dp.toPx()
+                // 与原 72dp 的差值来自时间列与两侧留白同步收窄，保证竖线始终穿过圆点中心。
+                val x = 62.dp.toPx()
                 drawLine(
                     color = Color(0xFFC7C7C7),
                     start = Offset(x, 0f),
                     end = Offset(x, size.height),
-                    strokeWidth = 2.dp.toPx()
+                    strokeWidth = 1.dp.toPx()
                 )
             }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // 时间贴左，圆点两侧各留 4dp，正文获得更大的可用宽度
-        Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) {
+        // 时间贴左，圆点两侧各留 1dp，正文获得更大的可用宽度
+        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterStart) {
             Text(
                 text = entry.time ?: "",
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 maxLines = 1,
                 softWrap = false,
                 color = MiuixTheme.colorScheme.onSurface
             )
         }
-        Spacer(Modifier.width(4.dp))
-        Box(Modifier.width(8.dp).height(18.dp), contentAlignment = Alignment.Center) {
+        Spacer(Modifier.width(1.dp))
+        Box(Modifier.width(6.dp).height(12.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
-                    .size(8.dp)
+                    .size(2.dp)
                     .background(dotColor, CircleShape)
             )
         }
-        Spacer(Modifier.width(4.dp))
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+        Spacer(Modifier.width(1.dp))
+        Column(Modifier.weight(1f).padding(end = 6.dp)) {
             Text(
                 text = entry.body,
                 modifier = Modifier.fillMaxWidth(),
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
                 color = MiuixTheme.colorScheme.onBackground
             )
         }
