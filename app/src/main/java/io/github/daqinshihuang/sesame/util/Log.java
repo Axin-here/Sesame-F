@@ -356,8 +356,15 @@ public class Log {
     /** 手机号脱敏：1[3-9] 开头、前后非数字的 11 位号码 → 138****1234（保留前3后4） */
     private static final Pattern PHONE_MASK_PATTERN = Pattern.compile("(?<!\\d)(1[3-9]\\d)(\\d{4})(\\d{4})(?!\\d)");
 
-    /** 邮箱脱敏：仅保留首字符与域名 → a***@example.com */
+    /**
+     * 邮箱脱敏：仅保留首字符与域名 → a***@example.com。
+     * <p>仅对不超过 {@link #MAX_MASK_LENGTH} 的日志生效；超长日志（完整 RPC 响应）已提前跳过，
+     * 此正则只在短串上运行，贪婪回溯开销被限制在毫秒级，不会卡死打日志线程。
+     */
     private static final Pattern EMAIL_MASK_PATTERN = Pattern.compile("([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})");
+
+    /** 超过该长度的日志跳过正则脱敏：完整 RPC 响应等超长串本身不含可脱敏语义，只徒增开销与回溯风险。 */
+    private static final int MAX_MASK_LENGTH = 2048;
 
     /**
      * 日志出口统一脱敏：手机号保留前3后4、邮箱仅保留首字符与域名。
@@ -365,7 +372,7 @@ public class Log {
      * <p>前后边界 (?<!\\d) / (?!\\d) 限定 11 位整串，避免误伤订单号、时间戳、版本号与普通长数字。
      */
     private static String maskSensitive(String msg) {
-        if (msg == null || msg.isEmpty()) {
+        if (msg == null || msg.isEmpty() || msg.length() > MAX_MASK_LENGTH) {
             return msg;
         }
         if (msg.indexOf('@') >= 0) {
