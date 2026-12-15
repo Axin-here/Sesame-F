@@ -4014,6 +4014,9 @@ public class AntFarm extends ModelTask {
             // 当日雇佣次数已被服务端用尽：当天不再重试，避免每轮都发一次必失败的请求
             if (memo.contains("次数超过限制")) {
                 Status.flagToday(FLAG_HIRE_NPC_DONE + npc.name());
+                // 次数上限属正常业务态，用「跳过」而不是「失败」，免得运行日志里一天多条红记录
+                Log.record("雇佣NPC🐤[" + npc.nickName + "]跳过#当日雇佣次数已达上限");
+                return false;
             }
             Log.record("雇佣NPC🐤[" + npc.nickName + "]雇佣失败#" + memo);
         } catch (Throwable t) {

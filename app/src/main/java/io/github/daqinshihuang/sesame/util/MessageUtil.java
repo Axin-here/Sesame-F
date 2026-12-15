@@ -155,6 +155,12 @@ public class MessageUtil {
             if (text.contains("有能量球收取失败") && !jo.optBoolean("retriable", false)) {
                 return true;
             }
+            // 服务端状态机的常态返回：次数已上限、活动无机会、卡片生效中、状态无需转换，
+            // 都是「这轮做不了」而不是程序故障，反复按失败记录只会把日志刷红
+            if (text.contains("次数超过上限") || text.contains("没有可砸蛋机会")
+                    || text.contains("加饭卡生效中") || text.contains("无状态转换处理")) {
+                return true;
+            }
         }
         return false;
     }
@@ -189,11 +195,31 @@ public class MessageUtil {
             Log.debug(prefix + " risk | id: " + id + " | method: " + method + " | args: " + request + " | data: " + response);
             return;
         }
+        if (isAdResponse(method, jo)) {
+            // 广告位 SDK（xlightPlugin 等）没有广告库存时必然回 sspErrorMsg=广告请求错误：
+            // 属正常业务态，只留抓包日志。原先按未知失败 Log.error 整包打印，
+            // 运行日志一天能刷出几十条红色记录
+            Log.debug(prefix + " ad | id: " + id + " | method: " + method
+                    + " | data: " + StringUtil.truncate(response, 200));
+            return;
+        }
         if (isExpectedBusinessResult(jo)) {
             Log.debug(prefix + " expected | id: " + id + " | method: " + method + " | args: " + request + " | data: " + response);
             return;
         }
-        Log.error(prefix + " | id: " + id + " | method: " + method + " args: " + request + " | data: " + response);
+        Log.error(prefix + " | id: " + id + " | method: " + method
+                + " args: " + StringUtil.truncate(request, 300) + " | data: " + StringUtil.truncate(response, 300));
+    }
+
+    /**
+     * 支付宝广告位 SDK 的响应：无库存/无广告时固定返回 {@code sspErrorMsg}，
+     * 属正常业务态而非故障（第三方 SDK，不在本项目可控范围）。
+     */
+    private static boolean isAdResponse(String method, JSONObject jo) {
+        if (method != null && method.startsWith("com.alipay.adexchange")) {
+            return true;
+        }
+        return jo != null && jo.has("sspErrorMsg");
     }
 
     /** 无明确失败文案时的兜底记录：风控/预期业务结果不再整段打印 JSON */

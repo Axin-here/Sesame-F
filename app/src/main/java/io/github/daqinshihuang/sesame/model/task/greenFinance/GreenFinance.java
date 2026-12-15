@@ -175,7 +175,15 @@ public class GreenFinance extends ModelTask {
             String s = GreenFinanceRpcCall.signInQuery(sceneId);
             JSONObject jo = new JSONObject(s);
             if (!jo.optBoolean("success")) {
-                Log.i(TAG + ".signIn.signInQuery", jo.optString("resultDesc"));
+                String desc = jo.optString("resultDesc", "");
+                // 「[20000701]规则检查失败」是场景级终态（当日不开放/账户不满足条件），
+                // 继续每轮查询没有意义；文案也避开「失败」，免得运行日志整片飘红
+                if (desc.contains("规则检查")) {
+                    Status.flagToday(signFlag);
+                    Log.i(TAG + ".signIn.signInQuery", "签到跳过#规则校验未通过（今日不再尝试）");
+                    return;
+                }
+                Log.i(TAG + ".signIn.signInQuery", desc);
                 return;
             }
             JSONObject result = jo.optJSONObject("result");

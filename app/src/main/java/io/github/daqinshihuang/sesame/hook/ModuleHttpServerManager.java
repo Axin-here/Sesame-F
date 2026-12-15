@@ -68,7 +68,8 @@ public class ModuleHttpServerManager {
             // 端口被其它应用/残留实例占用：异常日志不刷栈，运行日志只提示一次
             if (!bindFailedLogged) {
                 bindFailedLogged = true;
-                Log.record("HTTP 服务启动失败：端口 " + port + " 已被占用，本地调试功能不可用（可检查其它应用是否占用该端口）");
+                // 用「未启动」而不是「失败」：本地调试服务属可选功能，端口被占用时功能不可用但不影响主流程
+                Log.record("HTTP 服务未启动#端口 " + port + " 已被占用，本地调试功能不可用（可检查其它应用是否占用该端口）");
             }
         } catch (Exception e) {
             Log.printStackTrace("HTTP 服务启动失败", e);
