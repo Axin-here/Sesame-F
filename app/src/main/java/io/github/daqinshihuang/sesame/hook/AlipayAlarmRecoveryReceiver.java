@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.hook;
 
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 
@@ -45,6 +46,15 @@ public final class AlipayAlarmRecoveryReceiver extends BroadcastReceiver {
                     "com.alipay.android.app.pay.certpay"));
             KeepAliveHelper.wake(context, ALIPAY_PACKAGE, targets,
                     message -> android.util.Log.i(TAG, message));
+            // 3) 拉起后尝试启动支付宝电源保活服务：触发模块 Service.onCreate 初始化链路，
+            //    让任务在进程被拉起后尽快补跑（非导出或后台受限则静默降级为上面的广播拉起）
+            try {
+                Intent svc = new Intent();
+                svc.setComponent(new ComponentName(ALIPAY_PACKAGE,
+                        "com.alipay.dexaop.power.RuntimePowerService"));
+                context.startService(svc);
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable t) {
             // 静态接收器 onReceive 不能抛异常，否则系统会把模块进程标记为崩溃
             android.util.Log.w(TAG, "recover error", t);
