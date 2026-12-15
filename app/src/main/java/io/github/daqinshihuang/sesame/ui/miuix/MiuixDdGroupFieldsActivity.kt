@@ -114,19 +114,17 @@ class MiuixDdGroupFieldsActivity : MiuixBaseActivity() {
 internal data class DdSection(
     val code: String,
     val label: String,
-    val summary: String,
     val codes: List<String>
 )
 
 /**
- * 钉钉配置分组，与支付宝配置的分组目录同构。
+ * 钉钉配置分组，与支付宝配置的分组目录同构：目录只列组名，不堆说明文字。
  * 钉钉特有字段按语义归组：授权续绑随基础，专列/免打扰随浇水。
  */
 internal fun ddSections(): List<DdSection> = listOf(
     DdSection(
         "basic",
         "基础",
-        "总开关、执行间隔、定时执行、授权凭证续绑",
         listOf(
             DdConfigV2.F_ENABLED, DdConfigV2.F_INTERVAL,
             DdConfigV2.F_EXEC_AT_TIMES, DdConfigV2.F_AUTH_REBIND
@@ -135,7 +133,6 @@ internal fun ddSections(): List<DdSection> = listOf(
     DdSection(
         "emotion",
         "互贴",
-        "每日贴贴上限、扫描条数",
         listOf(
             DdConfigV2.F_PER_USER_LIMIT, DdConfigV2.F_DAILY_MSG_LIMIT,
             DdConfigV2.F_DAILY_USER_LIMIT, DdConfigV2.F_MAX_SCAN, DdConfigV2.F_EMOTION_ANY_DAY
@@ -144,18 +141,16 @@ internal fun ddSections(): List<DdSection> = listOf(
     DdSection(
         "watering",
         "浇水",
-        "公益林开关、专列浇水、群消息免打扰",
         listOf(
             DdConfigV2.F_WATERING_ENABLED, DdConfigV2.F_SPECIAL_MAX_DEPTH,
             DdConfigV2.F_SPECIAL_MAX_JOIN, DdConfigV2.F_WATER_MUTE_GROUP,
             DdConfigV2.F_WATER_CONTINUE_OVER200
         )
     ),
-    DdSection("remind", "提醒", "群成员消息与应贴提醒", DdConfigV2.REMIND_FIELD_CODES.toList()),
+    DdSection("remind", "提醒", DdConfigV2.REMIND_FIELD_CODES.toList()),
     DdSection(
         "runtime",
         "运行",
-        "群间隔、重试、日志保留、抓包与保活",
         listOf(
             DdConfigV2.F_MIN_INTERVAL, DdConfigV2.F_MAX_INTERVAL, DdConfigV2.F_RETRY,
             DdConfigV2.F_MESSAGE_KEEP_DAYS, DdConfigV2.F_LOG_KEEP_DAYS,

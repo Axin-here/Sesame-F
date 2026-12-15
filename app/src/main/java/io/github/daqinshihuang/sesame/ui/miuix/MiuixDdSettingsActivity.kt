@@ -286,12 +286,11 @@ private fun DdSettingsContent(
                 }
                 Spacer(Modifier.height(12.dp))
             } else {
-                SmallTitle(text = "配置分组")
+                // 与支付宝配置页一致：一张卡片列全部入口，不放分组小标题与说明文字
                 CardColumn {
                     ddSections().forEach { section ->
                         ArrowPreference(
                             title = section.label,
-                            summary = section.summary,
                             onClick = {
                                 activity.persistSilent()
                                 activity.startActivity(
@@ -303,15 +302,9 @@ private fun DdSettingsContent(
                             }
                         )
                     }
-                }
-                Spacer(Modifier.height(16.dp))
-
-                // 群管理：按群设置启用、盲贴、应贴能量、浇水与批量退群
-                SmallTitle(text = "群管理")
-                CardColumn {
+                    // 群管理：按群设置启用、盲贴、应贴能量、浇水与批量退群
                     ArrowPreference(
                         title = "钉钉群",
-                        summary = "按群设置启用、盲贴、应贴能量、浇水与批量退群",
                         onClick = {
                             // 群页会重新 DdConfigV2.load(userId) 覆盖单例，先把本页改动落盘
                             activity.persistSilent()
@@ -322,21 +315,15 @@ private fun DdSettingsContent(
                             )
                         }
                     )
-                }
-                Spacer(Modifier.height(16.dp))
-
-                // 钉钉日志：与支付宝日志目录/内容完全不同，因此放在钉钉配置里
-                SmallTitle(text = "日志")
-                CardColumn {
+                    // 钉钉日志：与支付宝日志目录/内容完全不同，因此放在钉钉配置里
                     listOf(
-                        MiuixDdLogActivity.KIND_RECORD to "贴贴/浇水/失败流水",
-                        MiuixDdLogActivity.KIND_WATER to "浇水结果与授权续绑记录",
-                        MiuixDdLogActivity.KIND_RUNTIME to "LWP 请求与执行过程",
-                        MiuixDdLogActivity.KIND_CAPTURE to "钉钉侧抓包记录"
-                    ).forEach { (kind, summary) ->
+                        MiuixDdLogActivity.KIND_RECORD to "记录",
+                        MiuixDdLogActivity.KIND_WATER to "要情",
+                        MiuixDdLogActivity.KIND_RUNTIME to "钉钉运行",
+                        MiuixDdLogActivity.KIND_CAPTURE to "钉钉抓包"
+                    ).forEach { (kind, label) ->
                         ArrowPreference(
-                            title = ddLogTitle(kind),
-                            summary = summary,
+                            title = label,
                             onClick = {
                                 activity.startActivity(
                                     Intent(activity, MiuixDdLogActivity::class.java).apply {
