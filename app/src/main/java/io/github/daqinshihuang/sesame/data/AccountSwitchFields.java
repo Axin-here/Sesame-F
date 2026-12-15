@@ -46,7 +46,7 @@ public final class AccountSwitchFields {
     @Getter
     private static final AccountSwitchListModelField accountSwitchAccounts =
             new AccountSwitchListModelField("accountSwitchAccounts", "账号切换顺序列表", new ArrayList<>())
-                    .setDescription("点击进入可上下移动调整切号顺序");
+                    .setDescription("点击进入后可长按拖动排序、左滑删除账号");
 
     @Getter
     private static final AccountSwitchFinalAccountModelField accountSwitchFinalAccountUid =

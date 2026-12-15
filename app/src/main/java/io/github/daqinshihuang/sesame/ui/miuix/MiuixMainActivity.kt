@@ -1210,11 +1210,12 @@ fun openLog(activity: MiuixMainActivity, logType: LogType) {
  * <p>行里的 ArrowPreference 自带 clickable，只消费点按、不消费移动，所以父级仍能拿到拖动事件。
  */
 @Composable
-private fun SwipeRevealRow(
+internal fun SwipeRevealRow(
     rowKey: String,
     revealedKey: String?,
     onRevealChange: (String?) -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val actionWidth = 88.dp
@@ -1228,7 +1229,7 @@ private fun SwipeRevealRow(
     }
 
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clipToBounds()
     ) {
