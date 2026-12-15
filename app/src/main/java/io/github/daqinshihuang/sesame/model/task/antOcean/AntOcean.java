@@ -81,6 +81,7 @@ public class AntOcean extends ModelTask {
     private BooleanModelField replica;
     private BooleanModelField antfishEnable;  // 开启摸鱼功能
     private BooleanModelField antfishAppraise;  // 摸鱼点赞得能量
+    private BooleanModelField antfishCollectAppraise;   // 收取小鱼被点赞的能量
     private BooleanModelField antfishAutoTask;  // 自动完成任务获得次数
 
 
@@ -97,6 +98,7 @@ public class AntOcean extends ModelTask {
         modelFields.addField(replica = new BooleanModelField("replica", "潘多拉海域", false));
         modelFields.addField(antfishEnable = new BooleanModelField("antfishEnable", "海洋摸鱼 | 开启摸鱼", false));
         modelFields.addField(antfishAppraise = new BooleanModelField("antfishAppraise", "海洋摸鱼|点赞30次", false).setDependsOn("antfishEnable"));
+        modelFields.addField(antfishCollectAppraise = new BooleanModelField("antfishCollectAppraise", "海洋摸鱼|点赞收取", false).setDependsOn("antfishEnable"));
         modelFields.addField(antfishAutoTask = new BooleanModelField("antfishAutoTask", "海洋摸鱼 | 摸鱼任务", false).setDependsOn("antfishEnable"));
         modelFields.addField(AutoAntOceanFishBlackList = new BooleanModelField("AutoAntOceanFishBlackList", "海洋摸鱼 | 自动黑名单", true).setDependsOn("antfishAutoTask"));
         modelFields.addField(AntOceanFishBlackList = new SelectModelField("AntOceanFishBlackList", "摸鱼任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOceanFishBlackList::getList).setDependsOn("AutoAntOceanFishBlackList"));
@@ -1364,6 +1366,10 @@ public class AntOcean extends ModelTask {
             JSONObject jo = new JSONObject(result);
 
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                // 被点赞的能量（鱼被赞气泡，每个 1g）：每个气泡都有有效期，先收再处理其它逻辑
+                if (antfishCollectAppraise != null && antfishCollectAppraise.getValue()) {
+                    collectFishAppraiseEnergy(jo, UserIdMap.getCurrentUid());
+                }
                 // 获取当前赛季信息
                 String seasonTitle = "";
                 String seasonId = "";
@@ -1604,6 +1610,81 @@ public class AntOcean extends ModelTask {
             }
         } catch (Throwable t) {
             Log.err(TAG, "antfishAppraiseFish err:", t);
+        }
+    }
+
+    /**
+     * 收取心动小鱼被点赞的能量：只处理 bizType=yubeizan 的气泡，每个 1g。
+     * <p>点赞是别人给自己的鱼点的，气泡挂在主页 bubbleList 上，有有效期，
+     * 到点不收就过期，所以放在主页查询后立即执行。
+     */
+    private void collectFishAppraiseEnergy(JSONObject homeJo, String userId) {
+        try {
+            JSONArray bubbleList = homeJo.optJSONArray("bubbleList");
+            StringBuilder bubbleIds = new StringBuilder();
+            for (int i = 0; bubbleList != null && i < bubbleList.length(); i++) {
+                JSONObject bubble = bubbleList.optJSONObject(i);
+                if (bubble == null || !"yubeizan".equals(bubble.optString("bizType"))) {
+                    continue;
+                }
+                if (bubbleIds.length() > 0) {
+                    bubbleIds.append(",");
+                }
+                bubbleIds.append(bubble.optLong("id"));
+            }
+            if (bubbleIds.length() == 0) {
+                // 没有可收气泡也要清掉红点，否则主页一直挂着「被点赞」提示
+                clearFishAppraiseNotice(homeJo);
+                return;
+            }
+            if (StringUtil.isEmpty(userId)) {
+                userId = UserIdMap.getCurrentUid();
+            }
+            JSONObject jo = new JSONObject(
+                    AntOceanRpcCall.collectFishAppraiseEnergy(bubbleIds.toString(), userId));
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            int collected = 0;
+            int likeCount = 0;
+            JSONArray bubbles = jo.optJSONArray("bubbles");
+            for (int i = 0; bubbles != null && i < bubbles.length(); i++) {
+                JSONObject bubble = bubbles.optJSONObject(i);
+                if (bubble == null) {
+                    continue;
+                }
+                int collectedEnergy = bubble.optInt("collectedEnergy", 0);
+                if (collectedEnergy > 0) {
+                    likeCount++;
+                    collected += collectedEnergy;
+                }
+            }
+            if (collected > 0) {
+                Log.forest("海洋摸鱼🐟心动小鱼被点赞（" + likeCount + "次，+" + collected + "g能量）");
+                Statistics.addData(Statistics.DataType.COLLECTED, collected);
+                Statistics.save();
+            }
+            clearFishAppraiseNotice(homeJo);
+        } catch (Throwable t) {
+            Log.err(TAG, "collectFishAppraiseEnergy err:", t);
+        }
+    }
+
+    /** 清理心动小鱼被点赞红点：只在服务端确实有未读点赞时才调用 */
+    private void clearFishAppraiseNotice(JSONObject homeJo) {
+        try {
+            JSONObject appraiseInfo = homeJo.optJSONObject("appraiseInfo");
+            int newAppraiseCount = appraiseInfo == null ? 0
+                    : appraiseInfo.optInt("receiveNewAppraiseCount", 0);
+            if (newAppraiseCount <= 0) {
+                return;
+            }
+            JSONObject jo = new JSONObject(AntOceanRpcCall.antfishClearAppraiseNotice());
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.i(TAG + "清理被点赞红点失败");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "clearFishAppraiseNotice err:", t);
         }
     }
 
