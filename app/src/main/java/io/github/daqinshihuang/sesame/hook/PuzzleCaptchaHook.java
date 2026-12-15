@@ -31,6 +31,7 @@ import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.ServerGuard;
 
 /**
  * 拼图验证处理：
@@ -1720,6 +1721,10 @@ public final class PuzzleCaptchaHook {
         if (success && sSuccessReported.put(dialog, Boolean.TRUE) != null) {
             Log.i(TAG, "该弹窗已提示过验证成功，忽略重复回执");
             return;
+        }
+        if (success) {
+            // 自动/手动过验证成功后立刻解除验证冷却，任务不用再等到冷却到期
+            ServerGuard.onVerifySolved();
         }
         showResultToast(success);
     }

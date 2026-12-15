@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
+import io.github.daqinshihuang.sesame.util.ServerGuard;
 
 /**
  * 自动处理「对准图片」的拼图滑块验证码（H5 WebView 渲染）。
@@ -634,6 +635,7 @@ public final class PuzzleCaptchaSolver {
                         }
                         handling = false;
                         ATTEMPTS.remove(web); // 验证成功：尝试次数归零
+                        ServerGuard.onVerifySolved();
                         Log.record("拼图验证✅成功（拖动后验证窗口已关闭）");
                         if (sent) {
                             commitHistory(pending); // 只记录真正完整发出的位移，避免误记成功位置
