@@ -23,6 +23,7 @@ import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
 import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
+import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
@@ -197,7 +198,7 @@ final class AntForestEnergy {
             if (!MessageUtil.checkResultCode(TAG + "获取PK排行榜失败:", pkObject)) {
                 Log.error("获取PK排行榜失败: " + pkObject.optString("resultDesc"));
             } else {
-                if (!pkObject.getString("rankMemberStatus").equals("JOIN")) {
+                if (!"JOIN".equals(pkObject.optString("rankMemberStatus"))) {
                     Log.record("未加入PK排行榜");
                     return;
                 }
@@ -387,8 +388,11 @@ final class AntForestEnergy {
             //默认收炸弹能量
             boolean isBombCollectenergy = true;
             if (getType.equals("PK")) {
-                JSONObject userBaseInfo = userHomeObject.getJSONObject("userBaseInfo");
-                userName = userBaseInfo.optString("displayName") + "(PK森友)";
+                // PK 森友大多不是好友，userBaseInfo 可能不下发；缺字段直接抛异常会把该森友整条跳过
+                JSONObject userBaseInfo = userHomeObject.optJSONObject("userBaseInfo");
+                String displayName = userBaseInfo == null ? "" : userBaseInfo.optString("displayName");
+                userName = (StringUtil.isEmpty(displayName) ? UserIdMap.getMaskName(userId) : displayName)
+                        + "(PK森友)";
                 isCollectEnergy = true;
             } else {
                 userName = UserIdMap.getMaskName(userId);
@@ -400,7 +404,14 @@ final class AntForestEnergy {
                 updateUsingPropsEndTime(userHomeObject);
             } else {
                 if (isCollectEnergy) {
-                    JSONArray jaProps = userHomeObject.getJSONArray("usingUserPropsNew");
+                    JSONArray jaProps = userHomeObject.optJSONArray("usingUserPropsNew");
+                    if (jaProps == null) {
+                        jaProps = userHomeObject.optJSONArray("usingUserProps");
+                    }
+                    if (jaProps == null) {
+                        // 没有道具字段不代表有保护罩：按无罩处理，继续走收取
+                        jaProps = new JSONArray();
+                    }
                     for (int i = 0; i < jaProps.length(); i++) {
                         JSONObject joProp = jaProps.getJSONObject(i);
                         if (Objects.equals("shield", joProp.getString("propGroup"))) {
@@ -574,7 +585,7 @@ final class AntForestEnergy {
                     if (getType.equals("PK")) {
                         boolean collectEnergy = true;
                         if (!friendObject.optBoolean("canCollectEnergy")) {
-                            long canCollectLaterTime = friendObject.getLong("canCollectLaterTime");
+                            long canCollectLaterTime = friendObject.optLong("canCollectLaterTime", 0);
                             if (canCollectLaterTime <= 0 || (canCollectLaterTime - System.currentTimeMillis() > host.checkIntervalInt)) {
                                 collectEnergy = false;
                             }
@@ -586,7 +597,7 @@ final class AntForestEnergy {
                         if (host.collectEnergy.getValue() && !host.dontCollectMap.contains(userId)) {
                             boolean collectEnergy = true;
                             if (!friendObject.optBoolean("canCollectEnergy")) {
-                                long canCollectLaterTime = friendObject.getLong("canCollectLaterTime");
+                                long canCollectLaterTime = friendObject.optLong("canCollectLaterTime", 0);
                                 if (canCollectLaterTime <= 0 || (canCollectLaterTime - System.currentTimeMillis() > host.checkIntervalInt)) {
                                     collectEnergy = false;
                                 }

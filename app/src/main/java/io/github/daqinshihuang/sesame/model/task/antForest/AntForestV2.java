@@ -415,6 +415,9 @@ public class AntForestV2 extends ModelTask {
                 if (!TaskCommon.isForestRestricted()) {
                     JSONObject friendsObject = new JSONObject(AntForestRpcCall.queryEnergyRanking());
                     if (MessageUtil.checkResultCode(TAG, friendsObject)) {
+                        // 能量榜带每个好友的 energySummation（好友总能量）。好友清理的「总能量」规则只读这里，
+                        // 不写就等于该规则永远没有数据、只可能筛出保护罩——与上游逐轮写入的行为对齐。
+                        FriendWatch.updateEnergySummation(friendsObject);
                         energy.collectFriendsEnergy(friendsObject, "ordinary");
                         int pos = 20;
                         List<String> idList = new ArrayList<>();

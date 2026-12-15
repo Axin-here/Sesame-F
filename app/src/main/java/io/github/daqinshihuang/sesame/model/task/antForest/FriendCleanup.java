@@ -225,10 +225,15 @@ public final class FriendCleanup {
                     if (startMs > 0) {
                         int days = (int) Math.max(1L, trackedDays(startMs));
                         int avg = watch.getAllGet() / days;
-                        if (avg < avgEnergy) {
+                        // 只有「确实偷到过」或「已跟踪满 7 天」才参与日均判定：
+                        // 否则一次都没偷过的好友会按 0g 命中，把整份名单全判成该删。
+                        boolean judgeable = watch.getAllGet() > 0 || days >= 7;
+                        if (judgeable && avg < avgEnergy) {
                             hitAvg++;
                             candidate.reasons.add("日均收取" + avg + "g<" + avgEnergy
                                     + "g(总收" + watch.getAllGet() + "g/" + days + "天)");
+                        } else if (!judgeable) {
+                            avgNoData++;
                         }
                     } else {
                         avgNoData++;

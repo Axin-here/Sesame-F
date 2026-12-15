@@ -363,12 +363,12 @@ public class FriendWatch extends IdAndName {
                     }
                     JSONObject friend = joFriendWatch.optJSONObject(fid);
                     if (friend == null) {
-                        //新条目: 能量各口径从0起步, 名字查好友表回填(查不到兜底ID)
+                        // 新条目: 只记名字与总能量。
+                        // ⚠ 不能写 startTime/startTimeMillis/weekKey：能量榜是全员快照，
+                        // 一旦据此补出「开始统计」和「本周」标记，日均/周偷取会把从没被偷过的
+                        // 好友全部按 0g 判定（上游注释里明确踩过这个坑）。
                         friend = new JSONObject();
                         friend.put("name", resolveName(fid));
-                        friend.put("startTime", TimeUtil.getDateStr());
-                        friend.put("startTimeMillis", System.currentTimeMillis());
-                        friend.put("weekKey", getWeekKey());
                         friend.put("dayGet", 0);
                         friend.put("weekGet", 0);
                         friend.put("monthGet", 0);
