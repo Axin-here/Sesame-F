@@ -2,21 +2,16 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,12 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.data.ModelField
 import io.github.daqinshihuang.sesame.dingtalk.DdAccount
@@ -61,8 +53,8 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 钉钉配置页：采用与 GR 钉钉设置一致的顶部选项卡（基础/提醒/浇水/盲贴/互贴/核贴/贴情/应贴/要情/记录/运行/抓包），
- * 全部内容仍用 miuix 组件渲染，不使用原生控件。
+ * 钉钉配置页：与支付宝配置页一致——竖排分组列表（基础/提醒/浇水/盲贴/互贴/核贴/贴情/应贴/要情/记录/运行/抓包），
+ * 点分组进入子页，返回键回到分组列表；全部内容用 miuix 组件渲染，不使用原生控件。
  * userId 为空表示「默认」配置，非空表示某个钉钉账号的独立配置。
  */
 class MiuixDdSettingsActivity : MiuixBaseActivity() {
@@ -176,7 +168,10 @@ private fun DdSettingsContent(
 ) {
     val context = LocalContext.current
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(DdTab.BASIC) }
+    // null 表示分组列表页；点进某个分组后才是该分组的子页
+    var tab by remember { mutableStateOf<DdTab?>(null) }
+    // 子页里系统返回键/手势先回到分组列表，不直接退出
+    BackHandler(enabled = tab != null) { tab = null }
 
     // 导出：把当前账号的 config_v2.json 复制到用户选择的文件
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
@@ -218,8 +213,14 @@ private fun DdSettingsContent(
     Scaffold(
         topBar = {
             LogTopBar(
-                title = if (userId.isNullOrEmpty()) "钉钉配置 · 默认" else "钉钉配置 · $userId",
-                onBack = { activity.saveAndFinish() },
+                title = when {
+                    tab != null -> "钉钉配置 · ${tab!!.label}"
+                    userId.isNullOrEmpty() -> "钉钉配置 · 默认"
+                    else -> "钉钉配置 · $userId"
+                },
+                onBack = {
+                    if (tab != null) tab = null else activity.saveAndFinish()
+                },
                 onImport = { importLauncher.launch("*/*") },
                 onExport = { exportLauncher.launch(ddExportFileName(userId)) },
                 onClear = { showDeleteDialog = true }
@@ -232,7 +233,25 @@ private fun DdSettingsContent(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            DdTabStrip(selected = tab, onSelect = { tab = it })
+            if (tab == null) {
+                // 与支付宝配置页一致：竖排分组列表，每行一个分组
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                ) {
+                    CardColumn {
+                        DdTab.entries.forEach { item ->
+                            ArrowPreference(
+                                title = item.label,
+                                onClick = { tab = item }
+                            )
+                        }
+                    }
+                }
+                return@Column
+            }
             if (config == null) {
                 Column(
                     Modifier
@@ -249,12 +268,13 @@ private fun DdSettingsContent(
                     )
                 }
             } else {
-                when (tab) {
+                val currentTab = tab ?: return@Column
+                when (currentTab) {
                     DdTab.BASIC, DdTab.REMIND, DdTab.WATERING -> DdFieldsPane(
                         activity = activity,
                         config = config,
-                        codes = ddTabFields(tab),
-                        footer = when (tab) {
+                        codes = ddTabFields(currentTab),
+                        footer = when (currentTab) {
                             DdTab.BASIC -> DdFooter.BASIC
                             DdTab.REMIND -> DdFooter.REMIND
                             else -> DdFooter.WATERING
@@ -262,7 +282,7 @@ private fun DdSettingsContent(
                     )
 
                     DdTab.BLIND, DdTab.EMOTION, DdTab.TA_EMOTION, DdTab.BE_EMOTION ->
-                        DdGroupListPane(activity, config, userId, tab)
+                        DdGroupListPane(activity, config, userId, currentTab)
 
                     DdTab.VERIFY -> DdVerifyPane(activity, config)
 
@@ -286,41 +306,6 @@ private fun DdSettingsContent(
                 },
                 onDismiss = { showDeleteDialog = false }
             )
-        }
-    }
-}
-
-/** 顶部选项卡条：横向滚动，选中项高亮，样式沿用 miuix 配色 */
-@Composable
-private fun DdTabStrip(selected: DdTab, onSelect: (DdTab) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        DdTab.entries.forEach { item ->
-            val isSelected = item == selected
-            Box(
-                Modifier
-                    .padding(horizontal = 4.dp)
-                    .background(
-                        color = if (isSelected) MiuixTheme.colorScheme.primary
-                        else MiuixTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(50)
-                    )
-                    .clickable { onSelect(item) }
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
-            ) {
-                Text(
-                    text = item.label,
-                    fontSize = 14.sp,
-                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                    color = if (isSelected) MiuixTheme.colorScheme.onPrimary
-                    else MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-            }
         }
     }
 }
