@@ -95,6 +95,11 @@ fun AboutScreen(activity: MiuixAboutActivity) {
             Spacer(Modifier.height(24.dp))
             CardColumn {
                 ArrowPreference(
+                    title = "使用说明",
+                    summary = "快速开始、界面与记录、功能描述、配置说明、更新日志与项目参与",
+                    onClick = { activity.startActivity(Intent(activity, MiuixUserGuideActivity::class.java)) }
+                )
+                ArrowPreference(
                     title = "QQ 交流群",
                     summary = "$QQ_GROUP_NUMBER · 点击跳转 QQ 加群",
                     onClick = { joinQQGroup(activity) }
