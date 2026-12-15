@@ -143,6 +143,11 @@
             android:resizeableActivity="true" />
 
         <activity
+            android:name=".ui.miuix.MiuixDdLogActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
             android:name=".ui.miuix.MiuixDdGroupsActivity"
             android:exported="false"
             android:resizeableActivity="true" />

@@ -324,6 +324,30 @@ private fun DdSettingsContent(
                     )
                 }
                 Spacer(Modifier.height(16.dp))
+
+                // 钉钉日志：与支付宝日志目录/内容完全不同，因此放在钉钉配置里
+                SmallTitle(text = "日志")
+                CardColumn {
+                    listOf(
+                        MiuixDdLogActivity.KIND_RECORD to "贴贴/浇水/失败流水",
+                        MiuixDdLogActivity.KIND_WATER to "浇水结果与授权续绑记录",
+                        MiuixDdLogActivity.KIND_RUNTIME to "LWP 请求与执行过程",
+                        MiuixDdLogActivity.KIND_CAPTURE to "钉钉侧抓包记录"
+                    ).forEach { (kind, summary) ->
+                        ArrowPreference(
+                            title = ddLogTitle(kind),
+                            summary = summary,
+                            onClick = {
+                                activity.startActivity(
+                                    Intent(activity, MiuixDdLogActivity::class.java).apply {
+                                        putExtra(MiuixDdLogActivity.EXTRA_KIND, kind)
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
             }
 
             if (showDeleteDialog) {

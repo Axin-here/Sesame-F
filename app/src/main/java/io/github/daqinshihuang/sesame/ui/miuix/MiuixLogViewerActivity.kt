@@ -114,9 +114,7 @@ enum class LogType(val displayName: String) {
     OTHER("其他记录"),
     INFO("信息记录"),
     TIETIE("贴浇记录"),
-    DD_WATER("钉钉要情记录"),
-    DD_RUNTIME("钉钉运行记录"),
-    DD_CAPTURE("钉钉抓包记录"),
+    DD_RUNTIME("钉钉记录"),
     DEBUG("抓包记录"),
     ERROR("异常日志"),
     RUNTIME("运行日志"),
@@ -139,9 +137,7 @@ enum class LogType(val displayName: String) {
             OTHER -> "other"
             INFO -> "info"
             TIETIE -> "ddrecord"
-            DD_WATER -> "ddwater"
             DD_RUNTIME -> "ddruntime"
-            DD_CAPTURE -> "ddcapture"
             DEBUG -> "debug"
             ERROR -> "error"
             RUNTIME -> "runtime"
@@ -159,9 +155,7 @@ enum class LogType(val displayName: String) {
     val files: List<File>
         get() = when (this) {
             TIETIE -> ddLogFiles("record")
-            DD_WATER -> ddLogFiles("water")
             DD_RUNTIME -> ddLogFiles("runtime")
-            DD_CAPTURE -> ddLogFiles("debug")
             else -> FileUtil.getLogFiles(prefix)
         }
 
@@ -186,9 +180,6 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     FRIEND("好友", listOf(LogType.MODULE_FRIEND)),
     INFO("信息", listOf(LogType.INFO)),
     TIETIE("贴浇", listOf(LogType.TIETIE)),
-    DD_WATER("要情", listOf(LogType.DD_WATER)),
-    DD_RUNTIME("钉钉", listOf(LogType.DD_RUNTIME)),
-    DD_CAPTURE("钉钉抓包", listOf(LogType.DD_CAPTURE)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
     RUNTIME("运行", listOf(LogType.RUNTIME));
@@ -203,9 +194,6 @@ enum class LogTab(val label: String, val types: List<LogType>) {
             OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
             INFO -> AppConfig.INSTANCE.enableInfoLog ?: true
             TIETIE -> AppConfig.INSTANCE.enableViewTieTieLog ?: true
-            DD_WATER -> AppConfig.INSTANCE.enableViewDdWaterLog ?: true
-            DD_RUNTIME -> AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true
-            DD_CAPTURE -> AppConfig.INSTANCE.enableViewDdCaptureLog ?: false
             DEBUG -> (AppConfig.INSTANCE.enableDebugLog ?: false) ||
                     (AppConfig.INSTANCE.gameAutoCapture ?: true)
             ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true

@@ -981,39 +981,6 @@ fun LogRecordSettings(
             AppConfig.save()
             onReloadConfig()
         }
-        var ddWater by remember { mutableStateOf(AppConfig.INSTANCE.enableViewDdWaterLog ?: true) }
-        LogSwitchRow(
-            "钉钉要情", ddWater,
-            onClick = { onOpenLog(LogType.DD_WATER) },
-            summary = "钉钉浇水/授权续绑等结果流水，仅控制展示"
-        ) {
-            ddWater = it
-            AppConfig.INSTANCE.enableViewDdWaterLog = it
-            AppConfig.save()
-            onReloadConfig()
-        }
-        var ddRuntime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewDdRuntimeLog ?: true) }
-        LogSwitchRow(
-            "钉钉运行", ddRuntime,
-            onClick = { onOpenLog(LogType.DD_RUNTIME) },
-            summary = "钉钉侧 LWP 请求、hook 与执行过程，仅控制展示"
-        ) {
-            ddRuntime = it
-            AppConfig.INSTANCE.enableViewDdRuntimeLog = it
-            AppConfig.save()
-            onReloadConfig()
-        }
-        var ddCapture by remember { mutableStateOf(AppConfig.INSTANCE.enableViewDdCaptureLog ?: false) }
-        LogSwitchRow(
-            "钉钉抓包", ddCapture,
-            onClick = { onOpenLog(LogType.DD_CAPTURE) },
-            summary = "钉钉侧抓包记录，需在钉钉配置「运行」里开启抓包"
-        ) {
-            ddCapture = it
-            AppConfig.INSTANCE.enableViewDdCaptureLog = it
-            AppConfig.save()
-            onReloadConfig()
-        }
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
             "抓包记录", debug,

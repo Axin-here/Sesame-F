@@ -44,10 +44,6 @@ public class AppConfig {
     /** 钉钉贴贴/浇水流水与运行记录的查看开关；只控制展示，不影响钉钉侧记录。 */
     private Boolean enableViewTieTieLog = true;
     private Boolean enableViewDdRuntimeLog = true;
-    /** 钉钉要情（浇水/授权续绑等 water 日志）查看开关 */
-    private Boolean enableViewDdWaterLog = true;
-    /** 钉钉侧抓包（DdCapture 的 debug 日志）查看开关，默认关闭 */
-    private Boolean enableViewDdCaptureLog = false;
     /**
      * 抓包记录。
      * <p>同时充当 /debugHandler（PC 调用任意 RPC）的门禁：两者都是调试专用、默认关闭，
@@ -228,12 +224,6 @@ public class AppConfig {
 
     public Boolean getEnableViewDdRuntimeLog() { return enableViewDdRuntimeLog; }
     public void setEnableViewDdRuntimeLog(Boolean value) { enableViewDdRuntimeLog = value; }
-
-    public Boolean getEnableViewDdWaterLog() { return enableViewDdWaterLog; }
-    public void setEnableViewDdWaterLog(Boolean value) { enableViewDdWaterLog = value; }
-
-    public Boolean getEnableViewDdCaptureLog() { return enableViewDdCaptureLog; }
-    public void setEnableViewDdCaptureLog(Boolean value) { enableViewDdCaptureLog = value; }
 
     public Boolean getEnableDebugLog() { return enableDebugLog; }
     public void setEnableDebugLog(Boolean value) { enableDebugLog = value; }
