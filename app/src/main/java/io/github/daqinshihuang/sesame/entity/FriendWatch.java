@@ -362,21 +362,25 @@ public class FriendWatch extends IdAndName {
                         continue;
                     }
                     JSONObject friend = joFriendWatch.optJSONObject(fid);
+                    String rankName = rankName(item);
                     if (friend == null) {
                         // 新条目: 只记名字与总能量。
                         // ⚠ 不能写 startTime/startTimeMillis/weekKey：能量榜是全员快照，
                         // 一旦据此补出「开始统计」和「本周」标记，日均/周偷取会把从没被偷过的
                         // 好友全部按 0g 判定（上游注释里明确踩过这个坑）。
                         friend = new JSONObject();
-                        friend.put("name", resolveName(fid));
+                        friend.put("name", StringUtil.isEmpty(rankName) ? resolveName(fid) : rankName);
                         friend.put("dayGet", 0);
                         friend.put("weekGet", 0);
                         friend.put("monthGet", 0);
                         friend.put("allGet", 0);
                         joFriendWatch.put(fid, friend);
                     } else if (StringUtil.isEmpty(friend.optString("name"))) {
-                        //历史无名条目顺带补名
-                        friend.put("name", resolveName(fid));
+                        //历史无名条目顺带补名：优先用能量榜自带的昵称，其次查好友表
+                        String filled = StringUtil.isEmpty(rankName) ? resolveName(fid) : rankName;
+                        if (!StringUtil.isEmpty(filled)) {
+                            friend.put("name", filled);
+                        }
                     }
                     friend.put("totalEnergy", energy);
                     changed = true;
@@ -391,6 +395,69 @@ public class FriendWatch extends IdAndName {
             Log.err(TAG, "updateEnergySummation err:", t);
         }
         return count;
+    }
+
+    /**
+     * 能量榜里的昵称字段：不同版本字段名不同，取到哪个算哪个。
+     * <p>好友表还没同步时 {@link #resolveName} 查不到人，只能靠榜单自带的昵称兜底。
+     */
+    private static String rankName(JSONObject item) {
+        if (item == null) {
+            return "";
+        }
+        for (String key : new String[]{"displayName", "name", "userName", "nickName", "maskedName"}) {
+            String v = item.optString(key, "");
+            if (!StringUtil.isEmpty(v)) {
+                return v;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 给统计文件里的「无名单条」补名。
+     * <p>榜单先于好友表写入时名字是空的，页面只能显示一串数字 ID；
+     * 好友表同步完成后调用本方法，把能查到的名字补回去并落盘。
+     */
+    public static synchronized int backfillNames(String accountUid) {
+        if (StringUtil.isEmpty(accountUid)) {
+            return 0;
+        }
+        try {
+            JSONObject joFriendWatch = readJo(accountUid);
+            if (joFriendWatch.length() == 0) {
+                return 0;
+            }
+            int fixed = 0;
+            Iterator<String> ids = joFriendWatch.keys();
+            while (ids.hasNext()) {
+                String id = ids.next();
+                if (id.startsWith("__")) {
+                    continue;
+                }
+                JSONObject friend = joFriendWatch.optJSONObject(id);
+                if (friend == null) {
+                    continue;
+                }
+                String name = friend.optString("name", "");
+                // 空名、或名字退化成 ID 本身，都算没有名字
+                if (!StringUtil.isEmpty(name) && !name.equals(id)) {
+                    continue;
+                }
+                String resolved = resolveName(id);
+                if (!StringUtil.isEmpty(resolved) && !resolved.equals(id)) {
+                    friend.put("name", resolved);
+                    fixed++;
+                }
+            }
+            if (fixed > 0 && !writeJo(accountUid, joFriendWatch)) {
+                Log.error(TAG, "backfillNames: 统计文件写盘失败");
+            }
+            return fixed;
+        } catch (Throwable t) {
+            Log.err(TAG, "backfillNames err:", t);
+        }
+        return 0;
     }
 
     private static String resolveName(String id) {

@@ -10,6 +10,7 @@ import io.github.daqinshihuang.sesame.entity.UserEntity;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
+import io.github.daqinshihuang.sesame.entity.FriendWatch;
 import io.github.daqinshihuang.sesame.util.Log;
 
 import java.lang.reflect.Field;
@@ -218,6 +219,8 @@ public class UserIdMap {
                 }
                 UserIdMap.save(selfId);
                 friendListLoaded = true;
+                // 好友表刚刷新完，把统计文件里「只有 ID 没有昵称」的条目补上名字
+                FriendWatch.backfillNames(selfId);
             } catch (Throwable t) {
                 Log.i("checkUnknownId.run err:");
                 Log.printStackTrace(t);

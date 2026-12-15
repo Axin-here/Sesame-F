@@ -295,30 +295,42 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
             }
 
             // ── 长按菜单 ─────────────────────────────────────────────
+            // AlertDialog 不是 Compose 组件：直接写在组合里 show()，每次重组都会再建一个；
+            // 点外部/返回键只是关掉窗口、状态还是非空，于是点排序、切排序等任意重组都会让它重新弹出。
+            // 用 remember 绑定当前目标只建一次，并在关闭（含点外部、返回键）时清状态。
             menuTarget?.let { target ->
-                AlertDialog.Builder(activity)
-                    .setTitle(target.name)
-                    .setItems(arrayOf("进入好友森林", "进入好友资料", "复制好友ID", "删除好友")) { _, which ->
-                        when (which) {
-                            0 -> openFriendForest(activity, target.id)
-                            1 -> activity.openFriendProfile(target.id)
-                            2 -> {
-                                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE)
-                                        as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("friendId", target.id))
-                                Toast.makeText(activity, "已复制好友ID", Toast.LENGTH_SHORT).show()
+                val dialog = remember(target) {
+                    AlertDialog.Builder(activity)
+                        .setTitle(target.name)
+                        .setItems(arrayOf("进入好友森林", "进入好友资料", "复制好友ID", "删除好友")) { _, which ->
+                            when (which) {
+                                0 -> openFriendForest(activity, target.id)
+                                1 -> activity.openFriendProfile(target.id)
+                                2 -> {
+                                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE)
+                                            as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("friendId", target.id))
+                                    Toast.makeText(activity, "已复制好友ID", Toast.LENGTH_SHORT).show()
+                                }
+                                3 -> deleteTarget = target
                             }
-                            3 -> deleteTarget = target
+                            menuTarget = null
                         }
-                        menuTarget = null
+                        .setNegativeButton("取消") { _, _ -> menuTarget = null }
+                        .create()
+                }
+                LaunchedEffect(dialog) {
+                    dialog.setOnDismissListener { menuTarget = null }
+                    if (!dialog.isShowing) {
+                        dialog.show()
                     }
-                    .setNegativeButton("取消") { _, _ -> menuTarget = null }
-                    .show()
+                }
             }
 
             // 删除好友要二次确认：走的是支付宝通讯录同一条删除路径，不可撤销
             deleteTarget?.let { target ->
-                AlertDialog.Builder(activity)
+                val dialog = remember(target) {
+                    AlertDialog.Builder(activity)
                     .setTitle("删除好友")
                     .setMessage("确认删除「${target.name}」？删除后该好友会从支付宝通讯录移除，且不可恢复。")
                     .setPositiveButton("删除") { _, _ ->
@@ -339,7 +351,14 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                         }
                     }
                     .setNegativeButton("取消") { _, _ -> deleteTarget = null }
-                    .show()
+                    .create()
+                }
+                LaunchedEffect(dialog) {
+                    dialog.setOnDismissListener { deleteTarget = null }
+                    if (!dialog.isShowing) {
+                        dialog.show()
+                    }
+                }
             }
         }
     }
