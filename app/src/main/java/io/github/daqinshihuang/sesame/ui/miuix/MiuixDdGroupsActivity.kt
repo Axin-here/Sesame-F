@@ -39,6 +39,8 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -151,7 +153,12 @@ private fun DdGroupsContent(
                 return@Column
             }
 
-            // 跨进程操作：群缓存刷新与手动执行都通过钉钉进程的广播处理
+            // 合并「配置里的群」与「钉钉进程缓存里的群」，保证新群也能直接勾选
+            val cids = LinkedHashSet<String>()
+            config.groupsValue().forEach { if (it.cid.isNotEmpty()) cids.add(it.cid) }
+            cids.addAll(cached.keys)
+
+            // 跨进程操作：群缓存刷新、手动执行与批量退群都通过钉钉进程的广播处理
             SmallTitle(text = "操作")
             CardColumn {
                 ArrowPreference(
@@ -178,13 +185,58 @@ private fun DdGroupsContent(
                         ToastUtil.show(activity, "已发送执行指令")
                     }
                 )
+                // 批量退群：勾选后交给钉钉进程逐群退出，群主或无权限的群会被跳过
+                var quitExpanded by remember { mutableStateOf(false) }
+                var quitSelected by remember { mutableStateOf(setOf<String>()) }
+                ArrowPreference(
+                    title = "批量退群",
+                    summary = if (cids.isEmpty()) "暂无群列表" else
+                        if (quitExpanded) "已选 ${quitSelected.size} 个群 · 收起" else "勾选群后一键退出（群主会被跳过）",
+                    onClick = { if (cids.isNotEmpty()) quitExpanded = !quitExpanded }
+                )
+                if (quitExpanded && cids.isNotEmpty()) {
+                    cids.forEach { cid ->
+                        val name = cached[cid]?.takeIf { it.isNotBlank() }
+                            ?: config.findGroup(cid)?.name?.takeIf { it.isNotBlank() } ?: cid
+                        CheckboxPreference(
+                            title = name,
+                            checked = quitSelected.contains(cid),
+                            onCheckedChange = { checked ->
+                                quitSelected = if (checked) quitSelected + cid else quitSelected - cid
+                            }
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            text = if (quitSelected.isEmpty()) "请先勾选要退出的群" else "退出选中的 ${quitSelected.size} 个群",
+                            style = MiuixTheme.textStyles.body2,
+                            color = if (quitSelected.isEmpty()) MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            else MiuixTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable(enabled = quitSelected.isNotEmpty()) {
+                                    runCatching {
+                                        activity.sendBroadcast(
+                                            Intent(DdHostEntry.ACTION_QUIT_GROUPS)
+                                                .setPackage(DdHostEntry.PACKAGE_NAME)
+                                                .putStringArrayListExtra(
+                                                    DdHostEntry.EXTRA_CIDS,
+                                                    ArrayList(quitSelected)
+                                                )
+                                        )
+                                    }
+                                    ToastUtil.show(activity, "已提交 ${quitSelected.size} 个群的退群任务")
+                                    quitSelected = emptySet()
+                                    quitExpanded = false
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
-
-            // 合并「配置里的群」与「钉钉进程缓存里的群」，保证新群也能直接勾选
-            val cids = LinkedHashSet<String>()
-            config.groupsValue().forEach { if (it.cid.isNotEmpty()) cids.add(it.cid) }
-            cids.addAll(cached.keys)
 
             if (cids.isEmpty()) {
                 SmallTitle(text = "暂无群")
@@ -263,6 +315,50 @@ private fun DdGroupsContent(
                             activity.persist()
                         }
                     )
+                    // 总浇水上限：该群跨天累计到该克数后不再浇水
+                    var totalLimit by remember(cid, version) {
+                        mutableFloatStateOf(config.cooperateWaterTotalLimitOf(cid).coerceIn(0, 500000).toFloat())
+                    }
+                    SliderModePreference(
+                        title = "总浇水上限",
+                        summary = "该群累计浇到该克数后不再自动浇水（0 为不限）",
+                        value = totalLimit,
+                        valueRange = 0f..100000f,
+                        valueText = if (totalLimit <= 0f) "不限" else "${totalLimit.roundToInt()} g",
+                        onValueChange = { totalLimit = it },
+                        onValueChangeFinished = {
+                            config.setCooperateWaterTotalLimit(cid, totalLimit.roundToInt())
+                            activity.persist()
+                        }
+                    )
+                    // 专列浇水：以该群为起点，沿置顶链接进下一车，累计到目标克数为止
+                    var specialWater by remember(cid, version) {                        mutableFloatStateOf(config.specialWaterOf(cid).coerceIn(0, 20000).toFloat())
+                    }
+                    SliderModePreference(
+                        title = "专列浇水目标",
+                        summary = "设为该群为专列起点，沿置顶链接累计浇水到目标克数（0 为不启用）",
+                        value = specialWater,
+                        valueRange = 0f..20000f,
+                        valueText = if (specialWater <= 0f) "不启用" else "${specialWater.roundToInt()} g",
+                        onValueChange = { specialWater = it },
+                        onValueChangeFinished = {
+                            config.setSpecialWater(cid, specialWater.roundToInt())
+                            activity.persist()
+                        }
+                    )
+                    // 浇水未浇够提醒：仅对勾选的群发送提醒
+                    var waterRemind by remember(cid, version) {
+                        mutableStateOf(config.isWaterRemindGroup(cid))
+                    }
+                    BooleanSwitch(
+                        "浇水未浇够提醒",
+                        waterRemind,
+                        summary = "当天没浇够时按「提醒」里的时间范围与文案提醒成员"
+                    ) {
+                        waterRemind = it
+                        config.setWaterRemindGroup(cid, it)
+                        activity.persist()
+                    }
                     // 盲贴细节：时间段与正则（GR 的盲贴按正则匹配群消息）
                     TextEditRow(
                         title = "盲贴时间段",
@@ -360,6 +456,13 @@ private fun DdGroupsContent(
                                 var plannedWater by remember(cid, uid) {
                                     mutableFloatStateOf((planned?.plannedWater ?: 0).coerceIn(0, 1000).toFloat())
                                 }
+                                // 应贴分析目标：仅用于「应贴」对比与提醒明细，不参与贴贴执行
+                                var expectGive by remember(cid, uid) {
+                                    mutableFloatStateOf((planned?.expectGive ?: 0).coerceIn(0, 999).toFloat())
+                                }
+                                var expectReceive by remember(cid, uid) {
+                                    mutableFloatStateOf((planned?.expectReceive ?: 0).coerceIn(0, 999).toFloat())
+                                }
                                 fun memberTarget(): DdConfig.Target {
                                     val container = target()
                                     return container.targets.firstOrNull { it.uid == uid }
@@ -401,8 +504,83 @@ private fun DdGroupsContent(
                                         activity.persist()
                                     }
                                 )
+                                SliderModePreference(
+                                    title = "应贴别人总数",
+                                    summary = "该成员每天应贴给群里的总能量（仅用于应贴对比与提醒）",
+                                    value = expectGive,
+                                    valueRange = 0f..999f,
+                                    valueText = "${expectGive.roundToInt()} g",
+                                    onValueChange = { expectGive = it },
+                                    onValueChangeFinished = {
+                                        memberTarget().expectGive = expectGive.roundToInt()
+                                        activity.persist()
+                                    }
+                                )
+                                SliderModePreference(
+                                    title = "别人应贴TA总数",
+                                    summary = "别人每天应贴给该成员的总能量（仅用于应贴对比与提醒）",
+                                    value = expectReceive,
+                                    valueRange = 0f..999f,
+                                    valueText = "${expectReceive.roundToInt()} g",
+                                    onValueChange = { expectReceive = it },
+                                    onValueChangeFinished = {
+                                        memberTarget().expectReceive = expectReceive.roundToInt()
+                                        activity.persist()
+                                    }
+                                )
                             }
                         }
+                    }
+                    // 应贴提醒：按群设置提醒方式与时间范围，也可以立即向该群发一次
+                    var beRemindExpanded by remember(cid) { mutableStateOf(false) }
+                    val beRemindMode = group?.beRemindMode ?: "none"
+                    val beRemindRange = group?.beRemindRange ?: "18:00-23:00"
+                    ArrowPreference(
+                        title = "应贴提醒",
+                        summary = when (beRemindMode) {
+                            "detail" -> "明细提醒 · $beRemindRange"
+                            "simple" -> "简单提醒 · $beRemindRange"
+                            else -> "不提醒"
+                        },
+                        onClick = { beRemindExpanded = !beRemindExpanded }
+                    )
+                    if (beRemindExpanded) {
+                        listOf("none" to "不提醒", "simple" to "简单提醒", "detail" to "明细提醒")
+                            .forEach { (mode, label) ->
+                                RadioButtonPreference(
+                                    title = label,
+                                    selected = beRemindMode == mode,
+                                    onClick = {
+                                        target().beRemindMode = mode
+                                        activity.persist()
+                                        version++
+                                    }
+                                )
+                            }
+                        TextEditRow(
+                            title = "提醒时间范围",
+                            value = beRemindRange,
+                            summary = beRemindRange,
+                            onCommit = {
+                                target().beRemindRange = it
+                                activity.persist()
+                                version++
+                            }
+                        )
+                        ArrowPreference(
+                            title = "立即发送应贴提醒",
+                            summary = "向该群发一次提醒（需钉钉正在运行）",
+                            onClick = {
+                                runCatching {
+                                    activity.sendBroadcast(
+                                        Intent(DdHostEntry.ACTION_BE_REMIND_NOW)
+                                            .setPackage(DdHostEntry.PACKAGE_NAME)
+                                            .putExtra(DdHostEntry.EXTRA_CID, cid)
+                                    )
+                                }
+                                ToastUtil.show(activity, "已提交立即提醒")
+                            }
+                        )
                     }
                     // 贴情：当日该群成员的贴出/收到能量（来自 DdEmotionJournal 的互贴事件）
                     var showEmotion by remember(cid) { mutableStateOf(false) }

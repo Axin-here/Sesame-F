@@ -2,7 +2,11 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,30 +14,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
-import io.github.daqinshihuang.sesame.dingtalk.DdAccountSwitchConfig
+import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
 import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry
+import io.github.daqinshihuang.sesame.util.FileUtil
+import io.github.daqinshihuang.sesame.util.JsonUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import kotlin.math.roundToInt
 
 /**
- * 钉钉（贴贴）配置页：结构与支付宝账号配置一致，入口来自配置页「钉钉」卡片。
- * userId 为空表示「默认」配置，非空表示某个钉钉账号的独立配置。
+ * 钉钉（贴贴）配置页：与支付宝配置页同构——顶栏导入/导出/删除 + 搜索框 + 分组目录，
+ * 点分组进入三级字段页。userId 为空表示「默认」配置，非空表示某个钉钉账号的独立配置。
  */
 class MiuixDdSettingsActivity : MiuixBaseActivity() {
 
@@ -76,6 +87,10 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
         save(showToast = false)
     }
 
+    /** 配置文件位置：默认配置与账号独立配置分开 */
+    fun configFile(): File =
+        if (userId.isNullOrEmpty()) DdConfigV2.getDefaultFile() else DdConfigV2.getUserConfigFile(userId!!)
+
     fun save(showToast: Boolean = true): Boolean {
         val target = config ?: return false
         val ok = runCatching { target.save(userId) }.getOrDefault(false)
@@ -97,33 +112,12 @@ class MiuixDdSettingsActivity : MiuixBaseActivity() {
     }
 }
 
-/** 一个分组：标题 + 该组字段编码（顺序即展示顺序） */
-private data class DdFieldGroup(val label: String, val codes: List<String>)
-
-/** 与 GR 钉钉设置页的左侧分组保持一致：基础/互贴/浇水/提醒/运行/保活 */
-private fun ddGroups(): List<DdFieldGroup> = listOf(
-    DdFieldGroup(
-        "基础",
-        listOf(DdConfigV2.F_ENABLED, DdConfigV2.F_INTERVAL, DdConfigV2.F_EXEC_AT_TIMES)
-    ),
-    DdFieldGroup(
-        "互贴",
-        listOf(
-            DdConfigV2.F_PER_USER_LIMIT, DdConfigV2.F_DAILY_MSG_LIMIT,
-            DdConfigV2.F_DAILY_USER_LIMIT, DdConfigV2.F_MAX_SCAN, DdConfigV2.F_EMOTION_ANY_DAY
-        )
-    ),
-    DdFieldGroup("浇水", listOf(DdConfigV2.F_WATERING_ENABLED)),
-    DdFieldGroup("提醒", DdConfigV2.REMIND_FIELD_CODES.toList()),
-    DdFieldGroup(
-        "运行",
-        listOf(
-            DdConfigV2.F_MIN_INTERVAL, DdConfigV2.F_MAX_INTERVAL, DdConfigV2.F_RETRY,
-            DdConfigV2.F_MESSAGE_KEEP_DAYS, DdConfigV2.F_LOG_KEEP_DAYS,
-            DdConfigV2.F_CAPTURE, DdConfigV2.F_RUNTIME_LOG
-        )
-    )
-)
+/** 导出文件名：钉钉-账号vMMdd.json */
+private fun ddExportFileName(userId: String?): String {
+    val date = SimpleDateFormat("MMdd", Locale.ROOT).format(Date())
+    val account = if (userId.isNullOrEmpty()) "默认" else userId
+    return "钉钉配置-$account-$date.json"
+}
 
 @Composable
 private fun DdSettingsContent(
@@ -131,16 +125,60 @@ private fun DdSettingsContent(
     config: DdConfigV2?,
     userId: String?
 ) {
-    var refreshKey by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    // 导出：把当前账号的 config_v2.json 复制到用户选择的文件
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val file = activity.configFile()
+        try {
+            context.contentResolver.openOutputStream(uri)?.use { os ->
+                file.inputStream().use { it.copyTo(os) }
+            }
+            ToastUtil.show(context, "导出成功！")
+        } catch (e: Exception) {
+            ToastUtil.show(context, "导出失败！")
+        }
+    }
+    // 导入：校验 JSON 结构后再覆盖，成功后重建页面让新配置生效
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
+            if (text.isNullOrBlank()) throw IllegalArgumentException("empty config")
+            val node = JsonUtil.toNode(text) as? com.fasterxml.jackson.databind.JsonNode
+            // 钉钉配置的顶层结构里必须含 fields，挡掉误选的支付宝配置或其它 JSON
+            if (node?.has("fields") != true) throw IllegalArgumentException("not a dd config json")
+            if (!FileUtil.write2File(text, activity.configFile())) {
+                throw IllegalStateException("write config failed")
+            }
+            runCatching {
+                activity.sendBroadcast(
+                    Intent(DdHostEntry.ACTION_RELOAD).setPackage(DdHostEntry.PACKAGE_NAME)
+                )
+            }
+            ToastUtil.show(context, "导入成功！")
+            activity.recreate()
+        } catch (e: Exception) {
+            ToastUtil.show(context, "导入失败！")
+        }
+    }
+
     Scaffold(
         topBar = {
             LogTopBar(
                 title = if (userId.isNullOrEmpty()) "钉钉配置 · 默认" else "钉钉配置 · $userId",
-                onBack = { activity.saveAndFinish() }
+                onBack = { activity.saveAndFinish() },
+                onImport = { importLauncher.launch("*/*") },
+                onExport = { exportLauncher.launch(ddExportFileName(userId)) },
+                onClear = { showDeleteDialog = true }
             )
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
+        var searchQuery by remember { mutableStateOf("") }
+        val query = searchQuery.trim()
         Column(
             Modifier
                 .fillMaxSize()
@@ -148,15 +186,35 @@ private fun DdSettingsContent(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            if (config == null) {
-                SmallTitle(text = "无法读取钉钉配置")
-                Text(
-                    text = "请先在模块首页授予「所有文件访问权限」，否则无法读写钉钉配置目录。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.weight(1f),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "搜索",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(start = 12.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            Text(
+                                "×",
+                                fontSize = 16.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
+                            )
+                        }
+                    }
                 )
-                return@Column
             }
 
             // 权限提示：保存失败时告知用户需要授权
@@ -174,179 +232,113 @@ private fun DdSettingsContent(
                 Spacer(Modifier.height(8.dp))
             }
 
-            ddGroups().forEach { group ->
-                SmallTitle(text = group.label)
-                CardColumn {
-                    group.codes.forEach { code ->
-                        config.get(code)?.let { field ->
-                            if (code == DdConfigV2.F_ENABLED) {
-                                var enabled by remember { mutableStateOf(config.enabledValue()) }
-                                BooleanSwitch(
-                                    title = "启用钉钉",
-                                    checked = enabled,
-                                    summary = "拨动后立即保存；开启后立即执行一轮"
-                                ) { checked ->
-                                    val previous = config.enabledValue()
-                                    field.setObjectValue(checked)
-                                    if (activity.save(showToast = false)) {
-                                        enabled = checked
-                                        ToastUtil.show(activity, if (checked) "钉钉已启用" else "钉钉已关闭")
-                                        if (checked) {
-                                            runCatching {
-                                                activity.sendBroadcast(
-                                                    Intent(DdHostEntry.ACTION_RUN).setPackage(DdHostEntry.PACKAGE_NAME)
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        // 写盘失败时同时回退字段与开关，避免界面显示已开、重进却仍关闭
-                                        field.setObjectValue(previous)
-                                        ToastUtil.show(activity, "保存失败，请检查「所有文件访问权限」")
-                                    }
-                                }
-                            } else {
-                                FieldItem(
-                                    field = field,
-                                    onFieldChanged = { refreshKey++ },
-                                    refreshKey = refreshKey
-                                )
-                            }
+            if (config == null) {
+                SmallTitle(text = "无法读取钉钉配置")
+                Text(
+                    text = "请先在模块首页授予「所有文件访问权限」，否则无法读写钉钉配置目录。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                )
+                return@Column
+            }
+
+            if (query.isNotEmpty()) {
+                // 搜索结果：直接跳到命中的分组页并带上搜索词
+                val hits = remember(query) {
+                    val list = ArrayList<Pair<DdSection, String>>()
+                    ddSections().forEach { section ->
+                        section.codes.forEach fieldLoop@{ code ->
+                            val field = config.get(code) ?: return@fieldLoop
+                            val matched = field.name?.contains(query, ignoreCase = true) == true
+                                || code.contains(query, ignoreCase = true)
+                                || field.description?.contains(query, ignoreCase = true) == true
+                            if (matched) list.add(section to code)
                         }
                     }
+                    list
+                }
+                if (hits.isEmpty()) {
+                    SmallTitle(text = "无匹配字段")
+                } else {
+                    CardColumn {
+                        hits.forEach { (section, code) ->
+                            val field = config.get(code)
+                            ArrowPreference(
+                                title = field?.name ?: code,
+                                summary = section.label,
+                                onClick = {
+                                    activity.persistSilent()
+                                    activity.startActivity(
+                                        Intent(activity, MiuixDdGroupFieldsActivity::class.java).apply {
+                                            putExtra(MiuixDdGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                            putExtra(MiuixDdGroupFieldsActivity.EXTRA_SECTION, section.code)
+                                            putExtra(
+                                                MiuixDdGroupFieldsActivity.EXTRA_SEARCH_QUERY,
+                                                field?.name ?: code
+                                            )
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            } else {
+                SmallTitle(text = "配置分组")
+                CardColumn {
+                    ddSections().forEach { section ->
+                        ArrowPreference(
+                            title = section.label,
+                            summary = section.summary,
+                            onClick = {
+                                activity.persistSilent()
+                                activity.startActivity(
+                                    Intent(activity, MiuixDdGroupFieldsActivity::class.java).apply {
+                                        putExtra(MiuixDdGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                        putExtra(MiuixDdGroupFieldsActivity.EXTRA_SECTION, section.code)
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+
+                // 群管理：按群设置启用、盲贴、应贴能量、浇水与批量退群
+                SmallTitle(text = "群管理")
+                CardColumn {
+                    ArrowPreference(
+                        title = "钉钉群",
+                        summary = "按群设置启用、盲贴、应贴能量、浇水与批量退群",
+                        onClick = {
+                            // 群页会重新 DdConfigV2.load(userId) 覆盖单例，先把本页改动落盘
+                            activity.persistSilent()
+                            activity.startActivity(
+                                Intent(activity, MiuixDdGroupsActivity::class.java).apply {
+                                    putExtra(MiuixDdGroupsActivity.EXTRA_USER_ID, userId)
+                                }
+                            )
+                        }
+                    )
                 }
                 Spacer(Modifier.height(16.dp))
             }
 
-            // 群管理：按群设置启用、盲贴、合种每日浇水（数据来自 DdGroupCache 跨进程缓存）
-            SmallTitle(text = "群管理")
-            CardColumn {
-                ArrowPreference(
-                    title = "钉钉群",
-                    summary = "按群设置启用、盲贴能量与每日浇水",
-                    onClick = {
-                        // 群页会重新 DdConfigV2.load(userId) 覆盖单例，先把本页改动落盘
-                        activity.persistSilent()
-                        activity.startActivity(
-                            Intent(activity, MiuixDdGroupsActivity::class.java).apply {
-                                putExtra(MiuixDdGroupsActivity.EXTRA_USER_ID, userId)
-                            }
-                        )
-                    }
+            if (showDeleteDialog) {
+                ConfirmDialog(
+                    title = "警告",
+                    text = "确认删除该钉钉配置？删除后将从默认配置重新开始。",
+                    onConfirm = {
+                        showDeleteDialog = false
+                        val deleted = FileUtil.deleteFile(activity.configFile())
+                        ToastUtil.show(context, if (deleted) "配置删除成功" else "删除失败，请检查存储权限")
+                        activity.finish()
+                    },
+                    onDismiss = { showDeleteDialog = false }
                 )
             }
-            Spacer(Modifier.height(16.dp))
-
-            // 账号绑定：钉钉账号 ↔ 支付宝账号，用于贴贴到账对账与切号联动
-            SmallTitle(text = "账号绑定")
-            CardColumn {
-                var bindExpanded by remember { mutableStateOf(false) }
-                val boundUid = config.boundAccountUid()
-                ArrowPreference(
-                    title = "绑定支付宝账号",
-                    summary = if (boundUid > 0L) "已绑定 UID $boundUid" else "未绑定",
-                    onClick = { bindExpanded = !bindExpanded }
-                )
-                if (bindExpanded) {
-                    val accounts = remember { runCatching { AccountSwitchConfig.read().accountSwitchAccounts }.getOrDefault(emptyList()) }
-                    if (accounts.isEmpty()) {
-                        ArrowPreference(title = "暂无支付宝账号", summary = "先在支付宝侧登录并让模块同步账号列表")
-                    } else {
-                        accounts.forEach { account ->
-                            val uid = account.uid?.toLongOrNull() ?: 0L
-                            ArrowPreference(
-                                title = account.displayName ?: "UID $uid",
-                                summary = if (uid == boundUid && uid > 0L) "当前绑定" else "UID $uid",
-                                onClick = {
-                                    config.bindAccount(uid, "", "")
-                                    activity.persist()
-                                    bindExpanded = false
-                                }
-                            )
-                        }
-                        ArrowPreference(
-                            title = "解除绑定",
-                            onClick = {
-                                config.bindAccount(0L, "", "")
-                                activity.persist()
-                                bindExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-
-            // 保活：Alipay 侧存在钉钉公共配置文件（DdCommon* 字段），钉钉侧存在账号切换配置
-            SmallTitle(text = "保活")
-            CardColumn {
-                listOf(DdConfigV2.F_KEEP_ALIVE_ALIPAY, DdConfigV2.F_KEEP_ALIVE_INTERVAL).forEach { code ->
-                    config.get(code)?.let { field ->
-                        FieldItem(
-                            field = field,
-                            onFieldChanged = { refreshKey++ },
-                            refreshKey = refreshKey
-                        )
-                    }
-                }
-                var keepAlive by remember { mutableStateOf(AccountSwitchConfig.isKeepAliveRimetEnabled()) }
-                BooleanSwitch("保活钉钉", keepAlive, summary = "钉钉未运行时尝试拉起") {
-                    AccountSwitchConfig.setKeepAliveRimetEnabled(it)
-                    keepAlive = it
-                }
-                var keepAliveInterval by remember {
-                    mutableFloatStateOf(AccountSwitchConfig.getKeepAliveIntervalMinutes().toFloat())
-                }
-                SliderModePreference(
-                    title = "支付宝侧保活检测间隔",
-                    summary = "支付宝按此间隔检查并尝试拉起钉钉",
-                    value = keepAliveInterval,
-                    valueRange = 1f..(24 * 60).toFloat(),
-                    valueText = "${keepAliveInterval.roundToInt()} 分钟",
-                    onValueChange = { keepAliveInterval = it },
-                    onValueChangeFinished = {
-                        val minutes = keepAliveInterval.roundToInt()
-                        keepAliveInterval = minutes.toFloat()
-                        if (!AccountSwitchConfig.setKeepAliveIntervalMinutes(minutes)) {
-                            ToastUtil.show(activity, "保活间隔保存失败")
-                        }
-                    }
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-
-            // 钉钉切号：总开关 + 参与切号账号的勾选（switchEnabled 持久化在 DdAccountSwitchConfig）
-            SmallTitle(text = "钉钉切号")
-            CardColumn {
-                var switchEnabled by remember { mutableStateOf(DdAccountSwitchConfig.read().isAccountSwitchEnabled) }
-                BooleanSwitch("自动切号", switchEnabled, summary = "开启后按勾选顺序轮换钉钉账号") {
-                    val snapshot = DdAccountSwitchConfig.read()
-                    snapshot.isAccountSwitchEnabled = it
-                    DdAccountSwitchConfig.saveSnapshot(snapshot)
-                    switchEnabled = it
-                }
-                val switchAccounts = remember { DdAccountSwitchConfig.getAccountSwitchAccounts() }
-                if (switchAccounts.isEmpty()) {
-                    Text(
-                        text = "暂无钉钉账号，钉钉进程同步切号页后自动显示",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.fillMaxWidth().padding(16.dp)
-                    )
-                } else {
-                    switchAccounts.forEach { account ->
-                        var checked by remember(account.uid) { mutableStateOf(account.isSwitchEnabled) }
-                        BooleanSwitch(account.displayLabel(), checked, summary = "勾选后参与自动切号") {
-                            val snapshot = DdAccountSwitchConfig.read()
-                            snapshot.accountSwitchAccounts.forEach { a ->
-                                if (a.uid == account.uid) a.setSwitchEnabled(it)
-                            }
-                            DdAccountSwitchConfig.saveSnapshot(snapshot)
-                            checked = it
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
