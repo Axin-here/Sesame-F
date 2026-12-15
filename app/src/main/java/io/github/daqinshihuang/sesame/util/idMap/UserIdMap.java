@@ -213,11 +213,26 @@ public class UserIdMap {
 
                 if (selfEntity != null) {
                     UserIdMap.add(selfEntity);
-                    UserIdMap.saveSelf(selfEntity);
                 } else {
                     Log.record("未能获取自身账号信息，配置页副标题将回退为用户ID");
                 }
-                UserIdMap.save(selfId);
+                // 把好友表 / 自身信息的序列化+写盘移出主线程：好友多时这是重活
+                // （整表 JSON 序列化 + 文件写），在主线程跑会掉帧。先拍快照再后台写，
+                // 避免与并发 add 竞态；内存表已就绪，friendListLoaded 立即置 true。
+                final Map<String, UserEntity> snapshot = new HashMap<>(userMap);
+                final UserEntity selfSnapshot = selfEntity;
+                final String selfUid = selfId;
+                new Thread(() -> {
+                    try {
+                        if (selfSnapshot != null) {
+                            saveSelf(selfSnapshot);
+                        }
+                        FileUtil.write2File(JsonUtil.toJsonString(snapshot),
+                                FileUtil.getFriendIdMapFile(selfUid));
+                    } catch (Throwable t) {
+                        Log.printStackTrace(t);
+                    }
+                }, "Sesame-SaveFriends").start();
                 friendListLoaded = true;
                 // 好友表刚刷新完，把统计文件里「只有 ID 没有昵称」的条目补上名字。
                 // 必须放子线程：backfillNames 是 synchronized，且要整份读写 friendWatch.json；
