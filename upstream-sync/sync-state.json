@@ -19,6 +19,9 @@
     },
     "remote-xccado": {
       "commit": "27b879e217c71da8b216e809419a07457d52fcce"
+    },
+    "remote-voltx": {
+      "commit": "c2e8b76ee21039995a868c9d599eb508139a055e"
     }
   }
 }
