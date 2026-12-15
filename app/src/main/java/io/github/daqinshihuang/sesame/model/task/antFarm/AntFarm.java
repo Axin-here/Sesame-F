@@ -4670,6 +4670,11 @@ public class AntFarm extends ModelTask {
                 String taskId = task.optString("taskId", "");
                 String bizKey = task.optString("bizKey", taskId);
                 try {
+                    // 服务端明确「不支持 rpc 调用，不可重试」的单子当天不再重试：
+                    // 否则每轮都会对它再试 2 次并各等 3 秒，日志里一天能刷出上百条
+                    if (Status.hasFlagToday("farm::familyTaskTerminal::" + bizKey)) {
+                        continue;
+                    }
                     if ("TODO".equals(status) && !StringUtil.isEmpty(bizKey)) {
                         // 多档任务（如 TREAT 请客 3 次、FAMILY_TREAD_MALL 2 次）需要按 rightsTimesLimit 循环完成
                         int rightsTimes = task.optInt("rightsTimes");
@@ -4696,6 +4701,11 @@ public class AntFarm extends ModelTask {
                                         break;
                                     }
                                     Log.record("家庭任务🏠完成失败[" + title + "] memo=" + jo.optString("memo"));
+                                    if (isFamilyTaskTerminal(jo)) {
+                                        // 终态：再试一次也不会变，记当日标记并跳出重试
+                                        Status.flagToday("farm::familyTaskTerminal::" + bizKey);
+                                        break;
+                                    }
                                 } else {
                                     Log.record("家庭任务🏠完成超时[" + title + "] attempt=" + (attempt + 1));
                                 }
@@ -4733,6 +4743,21 @@ public class AntFarm extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "familyTaskComplete err:", t);
         }
+    }
+
+    /**
+     * 家庭任务的终态失败：服务端回「不支持 rpc 调用，不可重试」(resultCode 3D26)，
+     * 当天重复尝试只会在日志里刷失败，直接把该任务记为当日跳过。
+     */
+    private static boolean isFamilyTaskTerminal(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        String memo = jo.optString("memo", "");
+        if (memo.contains("不支持 rpc 调用") || memo.contains("不可重试")) {
+            return true;
+        }
+        return "3D26".equals(jo.optString("resultCode", ""));
     }
 
     /**

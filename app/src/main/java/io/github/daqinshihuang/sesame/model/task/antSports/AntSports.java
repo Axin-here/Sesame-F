@@ -2065,45 +2065,60 @@ public class AntSports extends ModelTask {
 
     private void queryClubHome() {
         try {
-            // 收运动能量
-            JSONObject joBubble = new JSONObject(AntSportsRpcCall.queryClubHome());
-            if (!MessageUtil.checkResultCode(TAG, joBubble)) {
-                return;
-            }
-            // 抢好友信息记录：能量/卡币/健康分/步数/我家好友
-            clubInfo(joBubble);
-            JSONObject mainRoom = joBubble.optJSONObject("mainRoom");
-            if (mainRoom != null && mainRoom.has("bubbleList")) {
-                JSONArray bubbleList = mainRoom.getJSONArray("bubbleList");
-                for (int k = 0; k < bubbleList.length(); k++) {
-                    String bubbleId = bubbleList.getJSONObject(k).getString("bubbleId");
-                    collectBubble(bubbleId, "[买卖]");
-                    TimeUtil.sleep(200);
-                }
-            }
-
+            // 整段流程共用同一份俱乐部首页响应：原先「收能量/买好友/训练/蹲点」各自重拉一次，
+            // 同一轮要发 3 次 queryClubHome，既拖慢耗时也加重风控
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryClubHome());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            JSONArray roomList = jo.getJSONArray("roomList");
+            // 抢好友信息记录：能量/卡币/健康分/步数/我家好友
+            clubInfo(jo);
+            JSONObject mainRoom = jo.optJSONObject("mainRoom");
+            JSONArray mainBubbles = mainRoom == null ? null : mainRoom.optJSONArray("bubbleList");
+            if (mainBubbles != null) {
+                for (int k = 0; k < mainBubbles.length(); k++) {
+                    JSONObject bubble = mainBubbles.optJSONObject(k);
+                    if (bubble == null) {
+                        continue;
+                    }
+                    collectBubble(bubble.optString("bubbleId", ""), "[买卖]");
+                    TimeUtil.sleep(200);
+                }
+            }
+
+            // 服务端在俱乐部未开通/接口改版时不再下发 roomList：缺失即跳过本段，
+            // 原先 getJSONArray 直接抛 JSONException，被外层 catch 吞掉后整段功能静默失效
+            JSONArray roomList = jo.optJSONArray("roomList");
+            if (roomList == null) {
+                if (clubTradeMemberType.getValue() != TradeMemberType.NONE) {
+                    Log.i(TAG, "queryClubHome 未返回 roomList，跳过抢好友训练流程");
+                }
+                return;
+            }
             for (int i = 0; i < roomList.length(); i++) {
                 // 检查可以购买好友的房号i
-                JSONObject room = roomList.getJSONObject(i);
-                String roomId = room.getString("roomId");
+                JSONObject room = roomList.optJSONObject(i);
+                if (room == null) {
+                    continue;
+                }
+                String roomId = room.optString("roomId", "");
 
                 // 收取训练好友能量
-                if (room.has("bubbleList")) {
-                    JSONArray roombubbleList = room.getJSONArray("bubbleList");
-                    for (int l = 0; l < roombubbleList.length(); l++) {
-                        String bubbleId = roombubbleList.getJSONObject(l).getString("bubbleId");
+                JSONArray roomBubbles = room.optJSONArray("bubbleList");
+                if (roomBubbles != null) {
+                    for (int l = 0; l < roomBubbles.length(); l++) {
+                        JSONObject bubble = roomBubbles.optJSONObject(l);
+                        if (bubble == null) {
+                            continue;
+                        }
                         // 收取第i号房间需要收取训练好友的第l个能量球
-                        collectBubble(bubbleId, "[训练]");
+                        collectBubble(bubble.optString("bubbleId", ""), "[训练]");
                         TimeUtil.sleep(200);
                     }
                 }
 
-                if (room.getJSONArray("memberList").length() != 0) {
+                JSONArray members = room.optJSONArray("memberList");
+                if (members != null && members.length() != 0) {
                     continue;
                 }
 
@@ -2116,41 +2131,41 @@ public class AntSports extends ModelTask {
             TimeUtil.sleep(200);
 
             // 训练好友
-            JSONObject joTrain = new JSONObject(AntSportsRpcCall.queryClubHome());
-            if (!MessageUtil.checkResultCode(TAG, joTrain)) {
-                return;
-            }
-            JSONArray roomListTrain = joTrain.getJSONArray("roomList");
-            for (int j = 0; j < roomListTrain.length(); j++) {
-                JSONObject roomTrain = roomListTrain.getJSONObject(j);
-                if (roomTrain.getJSONArray("memberList").length() != 0) {
-                    JSONObject member = roomTrain.getJSONArray("memberList").getJSONObject(0);
-                    trainMember(member);
-                    TimeUtil.sleep(1000);
+            for (int j = 0; j < roomList.length(); j++) {
+                JSONObject roomTrain = roomList.optJSONObject(j);
+                JSONArray members = roomTrain == null ? null : roomTrain.optJSONArray("memberList");
+                if (members == null || members.length() == 0) {
+                    continue;
                 }
+                JSONObject member = members.optJSONObject(0);
+                if (member == null) {
+                    continue;
+                }
+                trainMember(member);
+                TimeUtil.sleep(1000);
             }
 
             //蹲点训练好友
-            JSONObject autoTrain = new JSONObject(AntSportsRpcCall.queryClubHome());
-            if (!MessageUtil.checkResultCode(TAG, autoTrain)) {
-                return;
-            }
-            roomListTrain = autoTrain.getJSONArray("roomList");
-            for (int j = 0; j < roomListTrain.length(); j++) {
-                JSONObject roomTrain = roomListTrain.getJSONObject(j);
-                String roomId = roomTrain.getString("roomId");
-                if (roomTrain.getJSONArray("memberList").length() != 0) {
-                    JSONObject member = roomTrain.getJSONArray("memberList").getJSONObject(0);
-                    JSONObject trainInfo = member.getJSONObject("trainInfo");
-                    if (trainInfo.has("gmtEnd")) {
-                        Long gmtEnd = trainInfo.getLong("gmtEnd");
-                        long updateTime = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
-                        addChildTask(new ChildModelTask(roomId, "", () -> {
-                            autoTrainMember(roomId, gmtEnd);
-                        }, updateTime));
-                    }
-                    TimeUtil.sleep(200);
+            for (int j = 0; j < roomList.length(); j++) {
+                JSONObject roomTrain = roomList.optJSONObject(j);
+                if (roomTrain == null) {
+                    continue;
                 }
+                String roomId = roomTrain.optString("roomId", "");
+                JSONArray members = roomTrain.optJSONArray("memberList");
+                if (members == null || members.length() == 0) {
+                    continue;
+                }
+                JSONObject member = members.optJSONObject(0);
+                JSONObject trainInfo = member == null ? null : member.optJSONObject("trainInfo");
+                if (trainInfo != null && trainInfo.has("gmtEnd")) {
+                    Long gmtEnd = trainInfo.optLong("gmtEnd");
+                    long updateTime = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+                    addChildTask(new ChildModelTask(roomId, "", () -> {
+                        autoTrainMember(roomId, gmtEnd);
+                    }, updateTime));
+                }
+                TimeUtil.sleep(200);
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryClubHome err:", t);
@@ -2246,6 +2261,25 @@ public class AntSports extends ModelTask {
             }
             JSONObject assetsInfo = jo1.getJSONObject("assetsInfo");
             energyBalance = assetsInfo.getInt("energyBalance");
+            // 当前账号训练房间里的好友集合：整轮只取一次，
+            // 原实现给每个候选好友都重拉一次 queryClubHome，候选多时会把接口打到限流
+            Set<String> occupiedBossIds = new HashSet<>();
+            JSONArray clubRooms = jo1.optJSONArray("roomList");
+            if (clubRooms != null) {
+                for (int r = 0; r < clubRooms.length(); r++) {
+                    JSONObject roomItem = clubRooms.optJSONObject(r);
+                    JSONArray roomMembers = roomItem == null ? null : roomItem.optJSONArray("memberList");
+                    if (roomMembers == null) {
+                        continue;
+                    }
+                    for (int m = 0; m < roomMembers.length(); m++) {
+                        JSONObject occupied = roomMembers.optJSONObject(m);
+                        if (occupied != null) {
+                            occupiedBossIds.add(occupied.optString("originBossId", ""));
+                        }
+                    }
+                }
+            }
             TimeUtil.sleep(200);
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryMemberPriceRankingEnergy(energyBalance));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -2279,21 +2313,7 @@ public class AntSports extends ModelTask {
                 }
 
                 // 标识为可购买的好友，如果在当前账户的训练房间中则标识为false
-                boolean canbuyMember = true;
-                JSONObject joTrain = new JSONObject(AntSportsRpcCall.queryClubHome());
-                if (!MessageUtil.checkResultCode(TAG, joTrain)) {
-                    return;
-                }
-                JSONArray roomListTrain = joTrain.getJSONArray("roomList");
-                for (int j = 0; j < roomListTrain.length(); j++) {
-                    JSONObject roomTrain = roomListTrain.getJSONObject(j);
-                    if (roomTrain.getJSONArray("memberList").length() != 0) {
-                        JSONObject member = roomTrain.getJSONArray("memberList").getJSONObject(0);
-                        if (originBossId.equals(member.getString("originBossId"))) {
-                            canbuyMember = false;
-                        }
-                    }
-                }
+                boolean canbuyMember = !occupiedBossIds.contains(originBossId);
                 // 不管是否购买好友成功，都返回继续检测下一个房间
                 if (canbuyMember) {
                     buyMember(roomId, queryClubMember(jo));

@@ -21,6 +21,7 @@ import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.task.antForest.Privilege;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
+import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
@@ -64,6 +65,10 @@ public class YouthPrivilege extends ModelTask {
     private static final String FLAG_CHECK_IN = "YouthPrivilege::checkIn";
     private static final String FLAG_TASKS = "YouthPrivilege::tasks";
     private static final String FLAG_MULTI_DRAWS = "YouthPrivilege::multiDrawsCalled";
+    /** 非目标用户：账号级终态，当天不再重试签到 */
+    private static final String FLAG_CHECK_IN_NOT_TARGET = "YouthPrivilege::checkInNotTarget";
+    /** 青春体验金服务端返回 needRetry=false：当天不再重试领取 */
+    private static final String FLAG_TRIAL_PRIZE_TERMINAL = "YouthPrivilege::trialPrizeTerminal";
 
 
     @Override
@@ -149,6 +154,10 @@ public class YouthPrivilege extends ModelTask {
             Log.i("青春特权🧧今日签到已确认，跳过");
             return;
         }
+        // 「非目标用户」是账号级终态：当天再试也是同一结果，不再每轮重复请求
+        if (Status.hasFlagToday(FLAG_CHECK_IN_NOT_TARGET)) {
+            return;
+        }
         JSONObject model = queryCheckInModel();
         if (model == null) {
             return;
@@ -166,6 +175,11 @@ public class YouthPrivilege extends ModelTask {
         }
         JSONObject result = rpc(PREFIX_YOUTH, "checkIn", json("source", CH_INFO));
         if (!isYouthSuccess(result)) {
+            if (isNotTargetUser(result)) {
+                Status.flagToday(FLAG_CHECK_IN_NOT_TARGET);
+                Log.record("青春特权🧧签到跳过#非目标用户（今日不再尝试）");
+                return;
+            }
             Log.i(TAG, "青春特权签到执行失败:" + result);
             return;
         }
@@ -372,6 +386,10 @@ public class YouthPrivilege extends ModelTask {
 
     private void claimTrialPrize() {
         try {
+            // 服务端曾明确 needRetry=false：当天不再重试，避免每轮都打同一条失败请求
+            if (Status.hasFlagToday(FLAG_TRIAL_PRIZE_TERMINAL)) {
+                return;
+            }
             String playEntrance = "YEB_YONG_TYJ_PROMO";
             SimpleDateFormat dayFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA);
             String today = dayFormat.format(new Date());
@@ -396,6 +414,12 @@ public class YouthPrivilege extends ModelTask {
                     .put("playEntrance", playEntrance)
                     .put("playActionCode", "CAMP_TRIGGER"));
             if (!trigger.optBoolean("success")) {
+                if (!trigger.optBoolean("needRetry", true)) {
+                    Status.flagToday(FLAG_TRIAL_PRIZE_TERMINAL);
+                    Log.record("青春特权🎁青春体验金跳过#服务端标记不可重试（今日不再尝试）"
+                            + StringUtil.truncate(trigger.optString("resultCode", ""), 40));
+                    return;
+                }
                 Log.i(TAG, "青春体验金领取失败，保留后续查询:" + trigger);
                 return;
             }
@@ -552,5 +576,10 @@ public class YouthPrivilege extends ModelTask {
         return response != null
                 && response.optBoolean("success")
                 && SUCCESS.equals(response.optString("resultCode"));
+    }
+
+    /** 账号不在活动范围（resultCode=NOT_TARGET_USER）：属于账号级终态，当天重试无意义 */
+    private static boolean isNotTargetUser(JSONObject response) {
+        return response != null && "NOT_TARGET_USER".equals(response.optString("resultCode", ""));
     }
 }

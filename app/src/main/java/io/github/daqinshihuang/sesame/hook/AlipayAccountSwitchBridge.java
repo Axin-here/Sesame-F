@@ -31,8 +31,18 @@ public final class AlipayAccountSwitchBridge {
     /** 目标账号登录凭证失效，支付宝要求重新输入账号密码 */
     private static final int STATUS_NEED_RELOGIN = 1014;
 
+    /** ResultStatus=1020：目标账号已被冻结，需先解冻，重试无意义 */
+    private static final int STATUS_FROZEN = 1020;
+
     /** 上一次切号是否被支付宝要求重新输入账号密码（ResultStatus=1014） */
     private static volatile boolean manualLoginRequired;
+
+    /** 上一次切号是否因目标账号被冻结被拒（ResultStatus=1020）：重试无意义，需用户先解冻 */
+    private static volatile boolean accountFrozen;
+
+    public static boolean isAccountFrozen() {
+        return accountFrozen;
+    }
 
     public static boolean isManualLoginRequired() {
         return manualLoginRequired;
@@ -180,6 +190,7 @@ public final class AlipayAccountSwitchBridge {
      */
     public static boolean switchTo(String uid, String loginId) throws Throwable {
         manualLoginRequired = false;
+        accountFrozen = false;
         if (!isValidUid(uid) || StringUtil.isEmpty(loginId)) {
             Log.record("自动切号🔄️ 缺少账号登录标识，无法切换: " + maskUid(uid));
             return false;
@@ -219,6 +230,11 @@ public final class AlipayAccountSwitchBridge {
                 manualLoginRequired = true;
                 Log.record("自动切号🔄️ 目标账号需要先手动登录一次"
                         + "（支付宝返回 1014：请输入账号密码重新登录）: " + maskLoginId(loginId));
+            } else if (status == STATUS_FROZEN) {
+                // 1020 账号已冻结：这是账号级终态，继续重试只会每分钟撞一次同样的拒绝
+                accountFrozen = true;
+                Log.record("自动切号🔄️ 目标账号已被冻结，跳过该账号"
+                        + "（支付宝返回 1020：账号已冻结，请先解冻）: " + maskLoginId(loginId));
             }
             return status == STATUS_SUCCESS;
         }

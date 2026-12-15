@@ -1389,8 +1389,9 @@ public final class AccountSwitchController {
                  */
                 while (!AlipayAccountSwitchBridge.switchTo(target.getUid(), loginId)) {
                     logSwitchRejected();
-                    if (!AlipayAccountSwitchBridge.isManualLoginRequired()) {
-                        // 非 1014 失败：保持原有行为
+                    if (!AlipayAccountSwitchBridge.isManualLoginRequired()
+                            && !AlipayAccountSwitchBridge.isAccountFrozen()) {
+                        // 非 1014/1020 失败：保持原有行为
                         if (!roundEnd) {
                             return;
                         }
@@ -1405,15 +1406,16 @@ public final class AccountSwitchController {
                         enterRoundWait(holdUsable, roundIntervalMinutes);
                         return;
                     }
-                    // 1014：跳过该账号，写 error 日志
+                    // 1014/1020：跳过该账号，写 error 日志
                     Log.error("自动切号🔄️ 账号 " + label(target.getUid())
-                            + " 需要手动登录，本轮跳过");
+                            + (AlipayAccountSwitchBridge.isAccountFrozen()
+                            ? " 已被支付宝冻结，本轮跳过（请先解冻）" : " 需要手动登录，本轮跳过"));
                     roundVisited.add(target.getUid());
                     persistRoundProgress();
                     if (roundEnd) {
                         // 轮次收尾账号（常态保持账号）需要重新登录：
                         // 不切回常态账号，保持当前账号（最后一个跑完的账号）收尾进等待
-                        Log.record("自动切号🔄️ 常态保持账号需重新登录，"
+                        Log.record("自动切号🔄️ 常态保持账号不可用（需重新登录或已冻结），"
                                 + "保持当前账号 " + label(currentUid) + " 进入轮次等待");
                         roundFinishedAt = System.currentTimeMillis();
                         clearRoundVisited();
@@ -1559,12 +1561,14 @@ public final class AccountSwitchController {
              */
             while (!AlipayAccountSwitchBridge.switchTo(targetUid, loginId)) {
                 logSwitchRejected();
-                if (!AlipayAccountSwitchBridge.isManualLoginRequired()) {
+                if (!AlipayAccountSwitchBridge.isManualLoginRequired()
+                        && !AlipayAccountSwitchBridge.isAccountFrozen()) {
                     return;
                 }
-                // 1014：跳过该账号，写 error 日志
+                // 1014/1020：跳过该账号，写 error 日志
                 Log.error("自动切号🔄️ 账号 " + label(targetUid)
-                        + " 需要手动登录，本轮跳过");
+                        + (AlipayAccountSwitchBridge.isAccountFrozen()
+                        ? " 已被支付宝冻结，本轮跳过（请先解冻）" : " 需要手动登录，本轮跳过"));
                 roundVisited.add(targetUid);
                 // 找配置顺序中目标之后的下一个可用账号
                 AccountSwitchConfig.Snapshot freshConfig = AccountSwitchConfig.readFresh();
@@ -2366,9 +2370,11 @@ public final class AccountSwitchController {
     }
 
 
-    /** 切号被拒时的日志：1014 说明目标账号凭证失效，需要用户手动登录一次 */
+    /** 切号被拒时的日志：1014 需手动登录、1020 账号已冻结，都属于「本账号不可用」 */
     private static void logSwitchRejected() {
-        if (AlipayAccountSwitchBridge.isManualLoginRequired()) {
+        if (AlipayAccountSwitchBridge.isAccountFrozen()) {
+            Log.record("自动切号🔄️ 目标账号已被支付宝冻结，跳过该账号（请先解冻后再启用）");
+        } else if (AlipayAccountSwitchBridge.isManualLoginRequired()) {
             Log.record("自动切号🔄️ 支付宝要求重新输入账号密码，本次切换跳过，请手动登录该账号一次");
         } else {
             Log.record("自动切号🔄️ 支付宝未受理切号请求");

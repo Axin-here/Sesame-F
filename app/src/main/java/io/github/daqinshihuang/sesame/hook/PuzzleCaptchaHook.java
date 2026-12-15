@@ -110,6 +110,10 @@ public final class PuzzleCaptchaHook {
 
     private static volatile String sVerifyTips;
     private static volatile boolean sTipsLoaded;
+    /** 最近一次弹窗提示文案：用于在「放弃自动提交」时判断是否属于账号级限制 */
+    private static volatile String sLastCaptchaTips;
+    /** 已提示过的账号级限制文案，避免同一文案反复弹 Toast */
+    private static volatile String sRestrictedTipsReported;
     /** 页面路径的“请手动完成”提示节流，避免被动扫描反复失败时刷屏。 */
     private static volatile long sLastPageManualAt;
     private static final long PAGE_MANUAL_REPORT_INTERVAL_MS = 60_000L;
@@ -289,6 +293,10 @@ public final class PuzzleCaptchaHook {
         Map<?, ?> map = readMapField(dialog);
         View view = readViewField(dialog);
         String tips = map == null ? null : asString(map.get("tips"));
+        if (tips != null && !tips.isEmpty()) {
+            // 记住最近文案：放弃自动提交时据它判断是否属于「访问被拒绝/设备存在风险」的账号级限制
+            sLastCaptchaTips = tips;
+        }
         SliderMode mode = detectSliderMode(view);
         Log.i(TAG, "弹窗show: " + dialog.getClass().getName()
                 + " map=" + (map == null ? "null" : map.keySet())
@@ -1331,6 +1339,27 @@ public final class PuzzleCaptchaHook {
         Toast.show("自动验证不支持此验证类型，请手动完成", true);
     }
 
+    /**
+     * 账号级验证限制兜底提示。
+     * <p>支付宝直接回「访问被拒绝」「您的设备可能存在风险」时，自动验证没有可通过的路径，
+     * 后续任务必然全部失败；原先只留一条内部调试日志，用户完全无感，这里补一条可见提示（按文案去重）。
+     */
+    private static void reportAccountRestrictedIfNeeded() {
+        String tips = sLastCaptchaTips;
+        if (tips == null || tips.isEmpty()) {
+            return;
+        }
+        if (!tips.contains("访问被拒绝") && !tips.contains("设备可能存在风险")) {
+            return;
+        }
+        if (tips.equals(sRestrictedTipsReported)) {
+            return;
+        }
+        sRestrictedTipsReported = tips;
+        Log.record("拼图验证⚠️ 支付宝提示[" + tips + "]，自动验证无法通过，请手动完成验证后重试");
+        Toast.show("账号被要求验证（" + tips + "），请手动完成", true);
+    }
+
     private static void closeTipBar(Object target) {
         invokeIfExists(target, "__onDetachedFromWindow_stub_private");
         MAIN_HANDLER.postDelayed(() -> dismissQuietly(target), 10L);
@@ -1664,6 +1693,7 @@ public final class PuzzleCaptchaHook {
             if (!showing) {
                 Log.i(TAG, "验证弹窗未显示且视图未就绪，放弃自动提交（等待 "
                         + (poll * SLIDER_READY_POLL_INTERVAL_MS) + "ms）");
+                reportAccountRestrictedIfNeeded();
                 return;
             }
             // 超时后仅在视图已有宽高时按现状提交，避免彻底放弃自动验证。
@@ -1671,6 +1701,8 @@ public final class PuzzleCaptchaHook {
             Log.i(TAG, "等待验证视图就绪超时" + (usable ? "，按当前状态提交" : "，放弃自动提交"));
             if (usable && markSubmitted(dialog)) {
                 tryDirectSubmit(dialog, view);
+            } else if (!usable) {
+                reportAccountRestrictedIfNeeded();
             }
             return;
         }

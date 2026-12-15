@@ -101,7 +101,9 @@ public abstract class BaseAntMember extends ModelTask {
      */
     protected boolean runSignPageTaskList(boolean adOnly, Set<String> blacklist) {
         if (Status.hasFlagToday(FLAG_SIGN_PAGE_TASK_FAILED)) {
-            Log.i(TAG, "今日会员任务列表获取失败(风控)，跳过");
+            // 当日已标记过失败：这里是"按标记跳过"，不是又失败了一次，
+            // 原先复用失败文案会让同一轮打印两条相同的"获取失败(风控)"
+            Log.i(TAG, "今日会员任务列表已被标记不可用，跳过");
             return false;
         }
         JSONObject jo = fetchSignPageTaskList(false);
@@ -143,7 +145,8 @@ public abstract class BaseAntMember extends ModelTask {
         }
         // 当日已确认取不到列表(风控/1009)：两条路径一起跳过，不再请求
         if (Status.hasFlagToday(FLAG_SIGN_PAGE_TASK_FAILED)) {
-            Log.i(TAG, "今日任务列表获取失败(风控)，跳过");
+            // 同上：按既有标记跳过，不再重复打"获取失败"，失败原因已在置标记时记录过一次
+            Log.i(TAG, "今日任务列表已被标记不可用，跳过");
             return null;
         }
         // 当日任务已完成(列表为空)：后续轮次跳过，不再请求
