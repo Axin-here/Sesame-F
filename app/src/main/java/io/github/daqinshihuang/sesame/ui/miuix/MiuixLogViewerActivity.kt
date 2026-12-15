@@ -1082,7 +1082,7 @@ fun LogTimelineRow(entry: LogEntry) {
             // 正文一律统一颜色，级别只由圆点表达，避免整行飘红破坏阅读一致性
             .drawBehind {
                 // 直接按整条日志的实际高度绘制，避免子 Box 在 Row 内测量不到高度导致竖线消失。
-                // 与原 72dp 的差值来自时间列与两侧留白同步收窄，保证竖线始终穿过圆点中心。
+                // x = 时间列宽(60dp) + 圆点列宽的一半(2dp)，让竖线正好从圆点圆心穿过。
                 val x = 62.dp.toPx()
                 drawLine(
                     color = Color(0xFFC7C7C7),
@@ -1094,8 +1094,9 @@ fun LogTimelineRow(entry: LogEntry) {
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // 时间贴左，圆点两侧各留 1dp，正文获得更大的可用宽度
-        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterStart) {
+        // 时间右对齐：时间串定长，右对齐不会参差，但能把列宽里的余量甩到左边，
+        // 而不是变成「时间与圆点之间」那段看着很大的空隙
+        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterEnd) {
             Text(
                 text = entry.time ?: "",
                 fontSize = 9.sp,
@@ -1104,15 +1105,13 @@ fun LogTimelineRow(entry: LogEntry) {
                 color = MiuixTheme.colorScheme.onSurface
             )
         }
-        Spacer(Modifier.width(1.dp))
-        Box(Modifier.width(6.dp).height(12.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(4.dp).height(13.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
-                    .size(2.dp)
+                    .size(3.dp)
                     .background(dotColor, CircleShape)
             )
         }
-        Spacer(Modifier.width(1.dp))
         Column(Modifier.weight(1f).padding(end = 6.dp)) {
             Text(
                 text = entry.body,
