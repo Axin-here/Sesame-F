@@ -37,6 +37,11 @@ REMOTES = {
     "remote-xccado": "https://github.com/xccado/Xu.git",
 }
 
+# 本地已删除/不再需要的文件：同步时跳过，避免上游把它复活（相对包内路径）。
+EXCLUDE_FILES = {
+    "util/ReloginState.java",
+}
+
 
 def git(args: list[str], *, check: bool = True, binary: bool = False):
     result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=not binary)
@@ -398,7 +403,7 @@ def plan(remote: str, base_commit: str, head: str, policy: str, overlay: dict[st
 
     for relative in sorted(set(base) | set(upstream)):
         before, after = base.get(relative), upstream.get(relative)
-        if before == after or "ui" in Path(relative).parts:
+        if before == after or "ui" in Path(relative).parts or relative in EXCLUDE_FILES:
             continue
         local = local_text(relative, overlay)
         if after is None:
