@@ -56,7 +56,7 @@ public final class ManualTaskRunner {
                     break;
                 }
                 case "orchardAdRights": {
-                    AntOrchard.runAdRightsManual();
+                    AntOrchard.runOrchardSilentRound();
                     break;
                 }
                 default:

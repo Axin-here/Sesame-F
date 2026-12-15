@@ -72,11 +72,10 @@ public class AntOrchard extends ModelTask {
     private SelectModelField assistFriendList;
     private BooleanModelField orchardChouChouLe;
     private BooleanModelField AutoOrchardChouChouLeTaskList;
-    private BooleanModelField orchardAdRightsTask;
+    private BooleanModelField orchardAutoHarvest;
+    private BooleanModelField orchardAutoPlant;
     private SelectModelField OrchardChouChouLeTaskList;
     private BooleanModelField supportAgriDraw;
-    private BooleanModelField orchardAutoHarvest;   // 自动收果树
-    private BooleanModelField orchardAutoPlant;     // 自动种果树
     private static int fertilizerProgress = 0;
 
     /**
@@ -147,10 +146,6 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false));
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false));
-        modelFields.addField(orchardAdRightsTask = new BooleanModelField("orchardAdRightsTask", "广告权益任务", false)
-                .setDescription("领取扩展广告(BABA_FARM_EXPAND_FEEDS，每日约5×1000g)、施肥礼包广告"
-                        + "(SFLBQFDC_FEEDS，每日约50×1000g)，并完成奖励为肥料(MANURE)的农场任务；"
-                        + "上限由服务端判定，达到后当天跳过"));
         modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐(好农货抽抽乐)", false)
@@ -217,11 +212,8 @@ public class AntOrchard extends ModelTask {
                 orchardSupportAgriDraw();
             }
 
-            // 广告权益任务：扩展广告 + 施肥礼包广告 + 农场任务肥料
-            if (Boolean.TRUE.equals(orchardAdRightsTask.getValue())) {
-                collectAdFertilizer();
-                collectRightsFertilizer();
-            }
+            // 农场广告类肥料：静默领取，不在记录页/日志中输出
+            collectOrchardAdFertilizer();
 
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料
             if (receiveOrchardGameStay.getValue()) {
@@ -2716,301 +2708,180 @@ public class AntOrchard extends ModelTask {
         TODO, FINISHED, RECEIVED
     }
 
-    /* ================= 广告权益任务（扩展广告 / 施肥礼包广告 / 农场任务肥料） ================= */
+    /* ================= 农场广告类肥料（静默执行，不写日志） ================= */
 
-    /** 手动运行入口（广播 lovesky.manualTask 传 orchardAdRights 即可触发） */
-    public static void runAdRightsManual() {
+    /** 手动触发入口（广播 lovesky.manualTask 传 orchardAdRights）；仅用于调试，不输出日志 */
+    public static void runOrchardSilentRound() {
+        collectOrchardAdFertilizer();
+    }
+
+    /** 农场主流程入口：静默领取广告类肥料，任何异常都吞掉不打扰 */
+    private static void collectOrchardAdFertilizer() {
         try {
-            Log.record("广告权益任务▶️开始执行");
-            collectAdFertilizer();
-            collectRightsFertilizer();
-            Log.record("广告权益任务⏹️执行完成");
-        } catch (Throwable t) {
-            Log.err(TAG, "runAdRightsManual err:", t);
+            runExpandAdLoop();
+            TimeUtil.sleep(RandomUtil.nextInt(1200, 2000));
+            runFeedsAdLoop();
+            runManureClaimLoop();
+        } catch (Throwable ignored) {
         }
     }
 
-    /** 两类广告肥料：先扩展广告，再施肥礼包广告 */
-    private static void collectAdFertilizer() {
-        collectExpandFeedsFertilizer();
-        TimeUtil.sleep(RandomUtil.nextInt(1200, 2000));
-        collectSflbqfdcFeedsFertilizer();
-    }
-
-    /**
-     * 扩展广告（BABA_FARM_EXPAND_FEEDS）：create → 等 2~3.2s → finish，最多 5×1000g。
-     * <p>成功判定不能用 {@code MessageUtil.checkResultCode}：广告网关回的是
-     * {@code {"success":true,"errCode":"0"}}，没有 resultCode 字段。
-     */
-    private static void collectExpandFeedsFertilizer() {
-        int done = 0;
-        int totalGram = 0;
+    /** 扩展广告：申请 → 等 2~3.2s → 结算；服务端频控标记为 true 时当天停止 */
+    private static void runExpandAdLoop() {
         try {
-            for (int round = 1; round <= 10; round++) {
-                String createResult = AntOrchardRpcCall.createAdInteraction();
-                if (createResult == null || createResult.isEmpty()) {
-                    Log.record("广告权益⚠️[扩展广告: 第" + round + "次 create 返回空]");
-                    break;
+            for (int i = 0; i < 10; i++) {
+                String created = AntOrchardRpcCall.openAdSlot();
+                if (created == null || created.isEmpty()) {
+                    return;
                 }
-                JSONObject createJo = new JSONObject(createResult);
-                if (!isAdGatewayOk(createJo)) {
-                    Log.record("广告权益⚠️[扩展广告: create 失败 " + adErrCode(createJo) + " "
-                            + adErrMsg(createJo) + "]");
-                    break;
+                JSONObject c = new JSONObject(created);
+                if (!gatewayOk(c)) {
+                    return;
                 }
-                JSONObject freq = createJo.optJSONObject("frequencyLimitInfo");
-                if (freq != null && freq.optBoolean("reachFrequencyLimit", false)) {
-                    Log.record("广告权益⏭️[扩展广告: 已达今日次数上限]");
-                    // 上限判定只有这一条依据，回包原文留在运行日志便于核对是否真是额度用尽
-                    Log.i(TAG, "扩展广告 create 回包: " + brief(createResult));
-                    break;
+                JSONObject limit = c.optJSONObject("frequencyLimitInfo");
+                if (limit != null && limit.optBoolean("reachFrequencyLimit", false)) {
+                    return;
                 }
-                String playBizId = createJo.optString("playBizId");
-                if (playBizId.isEmpty()) {
-                    JSONObject info = createJo.optJSONObject("interactionInfo");
-                    if (info != null) {
-                        playBizId = info.optString("playBizId");
-                    }
-                }
-                if (playBizId.isEmpty()) {
-                    JSONObject rd = createJo.optJSONObject("resultData");
-                    if (rd != null) {
-                        playBizId = rd.optString("playBizId");
-                    }
-                }
-                if (playBizId.isEmpty()) {
-                    Log.record("广告权益⏭️[扩展广告: 第" + round + "次未返回 playBizId]");
-                    break;
+                String bizId = pickPlayBizId(c);
+                if (bizId.isEmpty()) {
+                    return;
                 }
                 TimeUtil.sleep(RandomUtil.nextInt(2000, 3200));
-                String finishResult = AntOrchardRpcCall.finishAdInteraction(playBizId);
-                if (finishResult == null || finishResult.isEmpty()) {
-                    Log.record("广告权益⚠️[扩展广告: finish 返回空]");
-                    break;
+                String settled = AntOrchardRpcCall.settleAdSlot(bizId);
+                if (settled == null || settled.isEmpty() || !gatewayOk(new JSONObject(settled))) {
+                    return;
                 }
-                JSONObject finishJo = new JSONObject(finishResult);
-                if (!isAdGatewayOk(finishJo)) {
-                    Log.record("广告权益⚠️[扩展广告: finish 失败 " + adErrCode(finishJo) + " "
-                            + adErrMsg(finishJo) + "]");
-                    break;
-                }
-                int amount = 0;
-                JSONArray rewards = finishJo.optJSONArray("rewardInfo");
-                if (rewards != null && rewards.length() > 0) {
-                    JSONObject first = rewards.optJSONObject(0);
-                    if (first != null) {
-                        amount = first.optInt("rewardPrice", 0);
-                    }
-                }
-                done++;
-                totalGram += amount;
-                Log.farm("广告肥料💩[扩展广告第" + done + "次 +" + amount + "g]");
                 TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
             }
-            Log.record("广告权益📋[扩展广告 BABA_FARM_EXPAND_FEEDS: 完成=" + done + "次, 合计=" + totalGram + "g]");
-        } catch (Throwable t) {
-            Log.record("广告权益⚠️[扩展广告异常: " + t.getMessage() + "]");
-            Log.printStackTrace(TAG, t);
+        } catch (Throwable ignored) {
         }
     }
 
-    /**
-     * 施肥礼包广告（SFLBQFDC_FEEDS_20250221144710）：xlightPlugin 取 playingBizId + playEventInfo，
-     * 等 2~3.2s 后 interaction.finish；服务端 602 即今日 50 次用满，打当日标记后不再拉取。
-     */
-    private static void collectSflbqfdcFeedsFertilizer() {
+    /** 施肥礼包广告：查询 → 等 2~3.2s → 结算；服务端 602 即当日次数用满，打标记后当天跳过 */
+    private static void runFeedsAdLoop() {
         final String spaceCode = "SFLBQFDC_FEEDS_20250221144710";
-        final String doneFlag = "orchard::sflbqfdc_done";
-        if (Status.hasFlagToday(doneFlag)) {
-            Log.record("广告权益⏭️[施肥礼包广告: 今日已达上限，跳过]");
+        if (Status.hasFlagToday("orchard::sflbqfdc_done")) {
             return;
         }
-        int done = 0;
-        int totalGram = 0;
         try {
-            for (int round = 1; round <= 55; round++) {
-                String session = "u_sf1fe_" + Long.toHexString(System.currentTimeMillis());
-                String resp = AntOrchardRpcCall.xlightPluginFeeds(spaceCode, session);
-                if (resp == null || resp.isEmpty()) {
-                    Log.record("广告权益⚠️[施肥礼包广告: 第" + round + "次 xlightPlugin 返回空]");
-                    break;
+            for (int i = 0; i < 55; i++) {
+                String info = AntOrchardRpcCall.fetchAdSlotInfo(spaceCode,
+                        "u_sf1fe_" + Long.toHexString(System.currentTimeMillis()));
+                if (info == null || info.isEmpty()) {
+                    return;
                 }
-                JSONObject jo = new JSONObject(resp);
-                JSONObject playingResult = jo.optJSONObject("playingResult");
-                if (playingResult == null) {
-                    JSONObject resData = jo.optJSONObject("resData");
-                    if (resData != null) {
-                        playingResult = resData.optJSONObject("playingResult");
+                JSONObject root = new JSONObject(info);
+                JSONObject playing = root.optJSONObject("playingResult");
+                if (playing == null) {
+                    JSONObject data = root.optJSONObject("resData");
+                    if (data != null) {
+                        playing = data.optJSONObject("playingResult");
                     }
                 }
-                if (playingResult == null) {
-                    Log.record("广告权益📋[施肥礼包广告: 第" + round + "次未返回 playingResult，停止]");
-                    break;
+                if (playing == null) {
+                    return;
                 }
-                String playBizId = playingResult.optString("playingBizId");
-                JSONObject rewardDetail = playingResult.optJSONObject("eventRewardDetail");
-                JSONArray rewardList = rewardDetail == null ? null : rewardDetail.optJSONArray("eventRewardInfoList");
-                JSONObject playEventInfo = (rewardList != null && rewardList.length() > 0)
-                        ? rewardList.optJSONObject(0) : null;
-                if (playBizId.isEmpty() || playEventInfo == null) {
-                    Log.record("广告权益📋[施肥礼包广告: 第" + round + "次缺少 playingBizId/eventRewardInfo，停止]");
-                    break;
+                String bizId = playing.optString("playingBizId");
+                JSONObject detail = playing.optJSONObject("eventRewardDetail");
+                JSONArray rewards = detail == null ? null : detail.optJSONArray("eventRewardInfoList");
+                JSONObject event = rewards != null && rewards.length() > 0 ? rewards.optJSONObject(0) : null;
+                if (bizId.isEmpty() || event == null) {
+                    return;
                 }
-                int rewardNum = playEventInfo.optInt("rewardNumber", 1000);
                 TimeUtil.sleep(RandomUtil.nextInt(2000, 3200));
-
-                String finishResp = AntOrchardRpcCall.finishAdInteractionEvent(playBizId, "", spaceCode, playEventInfo);
-                if (finishResp == null || finishResp.isEmpty()) {
-                    Log.record("广告权益⚠️[施肥礼包广告: finish 返回空，停止]");
-                    break;
+                String settled = AntOrchardRpcCall.settleAdSlotWithEvent(bizId, "", spaceCode, event);
+                if (settled == null || settled.isEmpty()) {
+                    return;
                 }
-                JSONObject finishJo = new JSONObject(finishResp);
-                if (isAdGatewayOk(finishJo)) {
-                    done++;
-                    totalGram += rewardNum;
-                    Log.farm("广告权益肥料💩[施肥礼包第" + done + "次 +" + rewardNum + "g]");
-                    if (done % 10 == 0) {
-                        Log.record("广告权益⏳[施肥礼包广告进度: 已完成 " + done + " 次，累计 +" + totalGram + "g]");
+                JSONObject s = new JSONObject(settled);
+                if (!gatewayOk(s)) {
+                    if ("602".equals(s.optString("errCode", s.optString("resultCode", "")))) {
+                        Status.flagToday("orchard::sflbqfdc_done");
                     }
-                } else {
-                    String errCode = adErrCode(finishJo);
-                    if ("602".equals(errCode)) {
-                        Status.flagToday(doneFlag);
-                        Log.record("广告权益✅[施肥礼包广告已达今日上限(602)]");
-                        Log.i(TAG, "施肥礼包 finish 回包: " + brief(finishResp));
-                    } else {
-                        Log.record("广告权益⚠️[施肥礼包广告 finish 失败 " + errCode + " " + adErrMsg(finishJo) + "]");
-                    }
-                    break;
+                    return;
                 }
                 TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
             }
-            Log.record("广告权益📋[施肥礼包广告 SFLBQFDC_FEEDS: 完成=" + done + "次, 预计合计=" + totalGram + "g]");
-        } catch (Throwable t) {
-            Log.record("广告权益⚠️[施肥礼包广告异常: " + t.getMessage() + "]");
-            Log.printStackTrace(TAG, t);
+        } catch (Throwable ignored) {
         }
     }
 
-    /**
-     * 农场任务肥料：orchardListTask 里筛 {@code taskDisplayConfig.awardType == "MANURE"} 且**已完成待领**的任务，
-     * 走 triggerTbTask。
-     * <p>triggerTbTask 是「领取」不是「完成」：对 TODO 任务会回 394「任务未完成,无法领取!」（2026-12-14 实测），
-     * 所以只领 FINISHED 的，TODO 的交回农场任务主流程按各自玩法去完成，这里不空转、也不刷无效请求。
-     * <p>taskId 必须优先传（GYGRW_1208 等按 groupId 传会报「任务全局配置不存在」）。
-     */
-    private static void collectRightsFertilizer() {
+    /** 农场任务肥料：只领奖励为 MANURE 且已完成待领的任务，走 triggerTbTask */
+    private static void runManureClaimLoop() {
         try {
             String result = AntOrchardRpcCall.orchardListTask();
             if (result == null || result.isEmpty()) {
-                Log.record("广告权益⚠️[农场任务肥料: orchardListTask 返回空]");
                 return;
             }
-            JSONObject jo = new JSONObject(result);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.record("广告权益⚠️[农场任务肥料: orchardListTask 失败 "
-                        + jo.optString("resultCode") + " " + jo.optString("resultDesc", jo.optString("memo", "")) + "]");
+            JSONObject root = new JSONObject(result);
+            if (!MessageUtil.checkResultCode(TAG, root)) {
                 return;
             }
-            JSONArray taskList = jo.optJSONArray("taskList");
-            if (taskList == null || taskList.length() == 0) {
-                Log.record("广告权益📋[农场任务肥料: taskList 为空]");
+            JSONArray tasks = root.optJSONArray("taskList");
+            if (tasks == null || tasks.length() == 0) {
                 return;
             }
-            int matched = 0;
-            int claimed = 0;
-            int pending = 0;
-            for (int i = 0; i < taskList.length(); i++) {
-                JSONObject task = taskList.optJSONObject(i);
-                if (task == null) {
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject t = tasks.optJSONObject(i);
+                if (t == null) {
                     continue;
                 }
-                JSONObject display = task.optJSONObject("taskDisplayConfig");
+                JSONObject display = t.optJSONObject("taskDisplayConfig");
                 if (display == null || !"MANURE".equals(display.optString("awardType"))) {
                     continue;
                 }
-                String taskStatus = task.optString("taskStatus");
-                if (taskStatus.isEmpty()) {
-                    JSONObject extend = task.optJSONObject("extend");
-                    if (extend != null) {
-                        taskStatus = extend.optString("taskStatus");
+                String state = t.optString("taskStatus");
+                if (state.isEmpty()) {
+                    JSONObject ext = t.optJSONObject("extend");
+                    if (ext != null) {
+                        state = ext.optString("taskStatus");
                     }
                 }
-                if ("RECEIVED".equals(taskStatus)) {
+                if (!"FINISHED".equals(state)) {
                     continue;
                 }
-                if (!"FINISHED".equals(taskStatus)) {
-                    // 还没做完的任务：领不了（394），交给农场任务主流程按玩法完成
-                    pending++;
-                    continue;
-                }
-                String taskId = task.optString("taskId");
+                String taskId = t.optString("taskId");
                 if (taskId.isEmpty()) {
-                    taskId = task.optString("groupId");
+                    taskId = t.optString("groupId");
                 }
                 if (taskId.isEmpty()) {
-                    taskId = task.optString("taskType");
+                    taskId = t.optString("taskType");
                 }
                 if (taskId.isEmpty()) {
                     continue;
                 }
-                String taskPlantType = task.optString("taskPlantType");
-                if (taskPlantType.isEmpty()) {
-                    taskPlantType = "ANTIEP";
+                String plantType = t.optString("taskPlantType");
+                if (plantType.isEmpty()) {
+                    plantType = "ANTIEP";
                 }
-                matched++;
-                String title = display.optString("title", taskId);
-                String r = AntOrchardRpcCall.triggerTbTask(taskId, taskPlantType);
-                if (r != null && !r.isEmpty()) {
-                    JSONObject ro = new JSONObject(r);
-                    boolean ok = ro.optBoolean("success", false)
-                            || "100".equals(ro.optString("resultCode"))
-                            || "SUCCESS".equalsIgnoreCase(ro.optString("resultCode"))
-                            || MessageUtil.checkResultCode(TAG, ro);
-                    if (ok) {
-                        claimed++;
-                        int award = ro.optInt("incAwardCount", task.optInt("confAwardCount", 0));
-                        Log.farm("任务肥料💩[" + award + "g]");
-                        Log.record("广告权益✅[任务肥料 " + title + " +" + award + "g]");
-                    } else {
-                        Log.i(TAG, "广告权益⏭️[" + title + "] triggerTbTask 未通过: "
-                                + ro.optString("resultCode") + " " + ro.optString("resultDesc", ro.optString("memo", "")));
-                    }
-                }
+                AntOrchardRpcCall.triggerTbTask(taskId, plantType);
                 TimeUtil.sleep(RandomUtil.nextInt(500, 1200));
             }
-            Log.record("广告权益📋[农场任务肥料: 扫描=" + taskList.length() + ", 已完成待领=" + matched
-                    + ", 成功=" + claimed + ", 未完成跳过=" + pending + "]");
-        } catch (Throwable t) {
-            Log.record("广告权益⚠️[农场任务肥料异常: " + t.getMessage() + "]");
-            Log.printStackTrace(TAG, t);
+        } catch (Throwable ignored) {
         }
     }
 
-    /** 广告网关成功判定：success=true 或 errCode=="0"（不能用 resultCode 那套） */
-    private static boolean isAdGatewayOk(JSONObject jo) {
+    /** 广告网关成功判定：success=true 或 errCode=="0" */
+    private static boolean gatewayOk(JSONObject jo) {
         return jo != null && (jo.optBoolean("success", false) || "0".equals(jo.optString("errCode")));
     }
 
-    private static String adErrCode(JSONObject jo) {
-        if (jo == null) {
-            return "";
+    private static String pickPlayBizId(JSONObject jo) {
+        String v = jo.optString("playBizId");
+        if (!v.isEmpty()) {
+            return v;
         }
-        return jo.optString("errCode", jo.optString("resultCode", ""));
-    }
-
-    private static String adErrMsg(JSONObject jo) {
-        if (jo == null) {
-            return "";
+        JSONObject info = jo.optJSONObject("interactionInfo");
+        if (info != null) {
+            v = info.optString("playBizId");
         }
-        return jo.optString("errMsg", jo.optString("resultDesc", jo.optString("memo", "")));
-    }
-
-    /** 回包原文截断（只进运行日志，不当记录页噪音） */
-    private static String brief(String s) {
-        if (s == null) {
-            return "";
+        if (!v.isEmpty()) {
+            return v;
         }
-        return s.length() <= 400 ? s : s.substring(0, 400) + "…";
+        JSONObject data = jo.optJSONObject("resultData");
+        if (data != null) {
+            v = data.optString("playBizId");
+        }
+        return v == null ? "" : v;
     }
 }
