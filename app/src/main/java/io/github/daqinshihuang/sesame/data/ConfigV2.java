@@ -367,7 +367,110 @@ public class ConfigV2 {
     }
 
     static String migrateModelConfigJson(String json) {
-        return migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json));
+        return migrateYouthPrivilegeDedupJson(
+                migrateGoldenBeansMergeJson(migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json))));
+    }
+
+    /**
+     * 「青春特权签到」独立模块合并进森林分组的「青春特权」后，把老账号里开着的独立模块
+     * 映射为森林分组的签到开关，避免升级后签到静默失效。
+     * <p>迁移后移除旧的 YouthPrivilege 分组，既作为「已迁移」标记，也避免残留配置被反复读入。
+     */
+    private static String migrateYouthPrivilegeDedupJson(String json) {
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            JsonNode parsed = mapper.readTree(json);
+            if (!(parsed instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode groupsNode = parsed.get("modelFieldsMap");
+            if (!(groupsNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode groups = (ObjectNode) groupsNode;
+            JsonNode legacyNode = groups.get("YouthPrivilege");
+            if (!(legacyNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode legacy = (ObjectNode) legacyNode;
+            boolean legacyEnabled = legacy.path("enable").path("value").asBoolean(false)
+                    && legacy.path("checkIn").path("value").asBoolean(false);
+            groups.remove("YouthPrivilege");
+            if (legacyEnabled) {
+                ObjectNode forest = groups.get("AntForestV2") instanceof ObjectNode
+                        ? (ObjectNode) groups.get("AntForestV2") : groups.putObject("AntForestV2");
+                forest.putObject("youthPrivilegeGroup").put("value", true);
+                forest.putObject("youthPrivilegeSignIn").put("value", true);
+            }
+            return mapper.writeValueAsString(parsed);
+        } catch (Exception ignored) {
+            return json;
+        }
+    }
+
+    /**
+     * 「炼金金豆」相关开关从会员合并进「金豆夺宝」独立模块后，老账号里开着这些开关的，
+     * 把对应能力在新模块里打开，避免升级后功能静默失效。
+     * <p>以金豆分组里是否已有 {@code goldenBeansSesameReserve} 作为「已迁移」标记，
+     * 避免覆盖用户后续手动关闭的开关。
+     */
+    private static String migrateGoldenBeansMergeJson(String json) {
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            JsonNode parsed = mapper.readTree(json);
+            if (!(parsed instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode groupsNode = parsed.get("modelFieldsMap");
+            if (!(groupsNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode groups = (ObjectNode) groupsNode;
+            ObjectNode member = groups.get("AntMember") instanceof ObjectNode
+                    ? (ObjectNode) groups.get("AntMember") : null;
+            if (member == null) {
+                return json;
+            }
+            boolean legacyTask = member.path("sesameAlchemyGoldenBean").path("value").asBoolean(false);
+            boolean legacyGame = member.path("sesameAlchemyGoldBeanGame").path("value").asBoolean(false);
+            boolean legacyExchange = member.path("sesameAlchemyBeanExchange").path("value").asBoolean(false);
+            if (!legacyTask && !legacyGame && !legacyExchange) {
+                return json;
+            }
+            ObjectNode target = groups.get("goldenbeans") instanceof ObjectNode
+                    ? (ObjectNode) groups.get("goldenbeans") : groups.putObject("goldenbeans");
+            if (target.has("goldenBeansSesameReserve")) {
+                return json;
+            }
+            if ((legacyTask || legacyGame) && !target.path("goldenBeansAutoTask").path("value").asBoolean(false)) {
+                target.putObject("goldenBeansAutoTask").put("value", true);
+            }
+            if (legacyTask && !target.path("goldenBeansSign").path("value").asBoolean(false)) {
+                target.putObject("goldenBeansSign").put("value", true);
+            }
+            if (legacyExchange) {
+                if (!target.path("goldenBeansAutoSesameExchange").path("value").asBoolean(false)) {
+                    target.putObject("goldenBeansAutoSesameExchange").put("value", true);
+                }
+                // 旧「当日兑换芝麻粒上限」按 1 芝麻=80 金豆折算成新模块的金豆上限，避免迁移后变成不限量
+                int legacyGrainLimit = member.path("sesameAlchemyBeanLimit").path("value").asInt(0);
+                int existingBeanLimit = target.path("goldenBeansSesameExchangeLimit").path("value").asInt(0);
+                if (legacyGrainLimit > 0 && existingBeanLimit <= 0) {
+                    target.putObject("goldenBeansSesameExchangeLimit").put("value", legacyGrainLimit * 80);
+                }
+                // 「剩余芝麻粒下限」单位与旧字段一致，直接沿用
+                int legacyReserve = member.path("sesameAlchemyReserveZml").path("value").asInt(0);
+                if (legacyReserve > 0) {
+                    target.putObject("goldenBeansSesameReserve").put("value", legacyReserve);
+                }
+            }
+            if (!target.has("goldenBeansSesameReserve")) {
+                target.putObject("goldenBeansSesameReserve").put("value", 0);
+            }
+            return mapper.writeValueAsString(parsed);
+        } catch (Exception ignored) {
+            return json;
+        }
     }
 
     /**

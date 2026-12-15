@@ -70,6 +70,11 @@ public class goldenbeansRpcCall {
      * <p>渠道不对会导致游戏服接受上报（code=1）但支付宝侧权益不推进。
      */
     public static final String GAME_CHANNEL = "goldenbean";
+    /**
+     * 芝麻炼金入口的任务上报渠道：与农场入口不同，实测只有 {@code "GOLDENBEAN_ZHIMA"} 会被支付宝侧记账。
+     * <p>原先只存在于会员模块的炼金金豆实现中，合并到本模块后两个入口共用一套任务处理。
+     */
+    public static final String ALCHEMY_GAME_CHANNEL = "GOLDENBEAN_ZHIMA";
     private static final String GAME_QUERY_VERSION = "10.8.20.8000";
 
     // ===== 任务与动作类型 =====

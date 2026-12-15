@@ -102,8 +102,9 @@ public final class GoldenBeansExchange {
      * 芝麻粒换豆（芝麻炼金入口）。
      *
      * @param dailyBeanLimit 单日可兑换金豆数上限，0 表示不限
+     * @param reserveManure  兑换后至少保留的芝麻粒数量，0 表示不限（原「会员-炼金金豆」的同名能力，合并到本模块）
      */
-    public static void exchangeSesame(int interval, int dailyBeanLimit) {
+    public static void exchangeSesame(int interval, int dailyBeanLimit, int reserveManure) {
         try {
             JSONObject indexJo = GoldenBeansSupport.parse(goldenbeansRpcCall.homeOf(
                     GoldenBeansEntry.ALCHEMY.bizType, GoldenBeansEntry.ALCHEMY.source));
@@ -124,9 +125,14 @@ public final class GoldenBeansExchange {
             int remainQuota = info.optInt("remainQuota", 0);
             int exchangedToday = Status.getIntFlagToday(FLAG_SESAME_BEAN_AMOUNT);
 
-            // 服务端可兑换金豆：剩余额度 / 当前芝麻粒可换 / 有效芝麻粒可换 三者最小值，再按用户上限收敛
+            // 服务端可兑换金豆：剩余额度 / 当前芝麻粒可换 / 有效芝麻粒可换 三者最小值，再按用户下限与单日上限收敛
             long serverLimit = Math.min((long) remainQuota,
                     Math.min((long) currentManure * beanReward, (long) effectiveExchangeManure * beanReward));
+            // 「保留芝麻粒」下限：兑换后剩余芝麻粒不得低于该值，先按可用芝麻粒收敛
+            if (reserveManure > 0) {
+                long maxByReserve = (long) Math.max(currentManure - reserveManure, 0) * beanReward;
+                serverLimit = Math.min(serverLimit, maxByReserve);
+            }
             long userRemaining = dailyBeanLimit > 0
                     ? Math.max(dailyBeanLimit - exchangedToday, 0) : Long.MAX_VALUE;
             long available = Math.max(Math.min(serverLimit, userRemaining), 0);

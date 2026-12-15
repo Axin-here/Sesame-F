@@ -9,7 +9,6 @@ import io.github.daqinshihuang.sesame.data.ModelFields;
 
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
-import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.StringModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
@@ -109,21 +108,10 @@ public class AntMember extends BaseAntMember {
 
     private BooleanModelField KuaiDiFuLiJia;
 
-    /** 芝麻信用金豆夺宝游戏：走 SesameAlchemy 的金豆链路 */
-    private BooleanModelField sesameAlchemyGoldBeanGame;
-
     /** 芝麻炼金：消耗芝麻粒炼金 */
     private BooleanModelField sesameAlchemy;
     /** 芝麻炼金：签到 */
     private BooleanModelField sesameAlchemySign;
-    /** 炼金金豆：任务签到领奖 */
-    private BooleanModelField sesameAlchemyGoldenBean;
-    /** 炼金金豆：芝麻粒换金豆 */
-    private BooleanModelField sesameAlchemyBeanExchange;
-    /** 炼金金豆：当日兑换芝麻粒上限(0不限制) */
-    private IntegerModelField sesameAlchemyBeanLimit;
-    /** 炼金金豆：剩余芝麻粒下限(0不限制) */
-    private IntegerModelField sesameAlchemyReserveZml;
     /** 芝麻积分：宝箱 */
     private BooleanModelField pointTreasureBox;
 
@@ -169,13 +157,8 @@ public class AntMember extends BaseAntMember {
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
         modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "我的快递 | 福利加", false));
-        modelFields.addField(sesameAlchemyGoldBeanGame = new BooleanModelField("sesameAlchemyGoldBeanGame", "芝麻信用 | 金豆夺宝游戏", false));
         modelFields.addField(sesameAlchemy = new BooleanModelField("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", false));
         modelFields.addField(sesameAlchemySign = new BooleanModelField("sesameAlchemySign", "芝麻炼金 | 签到", false));
-        modelFields.addField(sesameAlchemyGoldenBean = new BooleanModelField("sesameAlchemyGoldenBean", "炼金金豆 | 任务签到领奖", false));
-        modelFields.addField(sesameAlchemyBeanExchange = new BooleanModelField("sesameAlchemyBeanExchange", "炼金金豆 | 芝麻粒换金豆", false));
-        modelFields.addField(sesameAlchemyBeanLimit = new IntegerModelField("sesameAlchemyBeanLimit", "炼金金豆 | 当日兑换芝麻粒上限(0不限制)", 0, 0, null).setDependsOn("sesameAlchemyBeanExchange"));
-        modelFields.addField(sesameAlchemyReserveZml = new IntegerModelField("sesameAlchemyReserveZml", "炼金金豆 | 剩余芝麻粒下限(0不限制)", 0, 0, null).setDependsOn("sesameAlchemyBeanExchange"));
         modelFields.addField(pointTreasureBox = new BooleanModelField("pointTreasureBox", "芝麻积分 | 宝箱", false));
         modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票 | 开启", false));
         modelFields.addField(enableGoldTicketSign = new BooleanModelField("enableGoldTicketSign", "黄金票 | 签到", false).setDependsOn("enableGoldTicketTask"));
@@ -287,27 +270,12 @@ public class AntMember extends BaseAntMember {
                 // 会员场景（xlyy_WJCNJT）宝箱领取：GameCenter 未覆盖这一步，单独补上
                 gameCenterTaskPrize();
             }
-            // 芝麻炼金 + 炼金金豆夺宝（任务黑名单与农场金豆夺宝共用 GoldenBeansTaskList）
-            SesameAlchemy.setZhimaGameEnabled(sesameAlchemyGoldBeanGame.getValue());
-            if (sesameAlchemy.getValue() || sesameAlchemySign.getValue()
-                    || sesameAlchemyGoldenBean.getValue() || sesameAlchemyBeanExchange.getValue()
-                    || pointTreasureBox.getValue()) {
-                Set<String> goldenBeanList = null;
-                ModelFields goldenBeansFields = ConfigV2.INSTANCE.getModelFieldsMap().get("goldenbeans");
-                SelectModelField goldenBeansTaskList = goldenBeansFields == null ? null
-                        : (SelectModelField) goldenBeansFields.get("GoldenBeansTaskList");
-                if (goldenBeansTaskList != null) {
-                    goldenBeanList = goldenBeansTaskList.getValue();
-                }
+            // 芝麻炼金（消耗芝麻粒炼金 + 签到）与芝麻积分宝箱。
+            // 炼金金豆夺宝（签到/任务/小游戏/芝麻粒换豆）已统一到「金豆夺宝」独立模块，这里不再保留重复开关。
+            if (sesameAlchemy.getValue() || sesameAlchemySign.getValue() || pointTreasureBox.getValue()) {
                 SesameAlchemy.run(sesameAlchemy.getValue(), sesameAlchemySign.getValue(),
-                        sesameAlchemyGoldenBean.getValue(), goldenBeanList,
-                        sesameAlchemyBeanExchange.getValue(),
-                        sesameAlchemyBeanLimit.getValue() != null ? sesameAlchemyBeanLimit.getValue() : 0,
-                        sesameAlchemyReserveZml.getValue() != null ? sesameAlchemyReserveZml.getValue() : 0,
+                        false, null, false, 0, 0,
                         pointTreasureBox.getValue());
-            } else if (sesameAlchemyGoldBeanGame.getValue()) {
-                // 仅开启「芝麻信用 | 金豆夺宝游戏」时，单独跑一次炼金金豆链路（含 ZHIMA 小游戏上报与领取）
-                SesameAlchemy.runGoldenBeanOnly();
             }
             // 商家服务：签到 / 开门打卡
             if (merchantSignIn.getValue() || merchantKMDK.getValue()) {

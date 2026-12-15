@@ -118,9 +118,10 @@ public class YouthPrivilege extends ModelTask {
     }
 
     /**
-     * 仅执行青春签到（供独立模型「青春特权签到」复用）。
+     * 仅执行青春签到（保留为对外入口：独立「青春特权签到」模型已合并进森林分组，由
+     * {@link #runFromExtension(boolean, boolean, boolean)} 统一驱动）。
      * 与 runFromExtension 共用同一份 doCheckIn 逻辑与每日标记 FLAG_CHECK_IN，
-     * 确保同一天 / 同一轮只发一次签到请求，避免两套入口重复调用。
+     * 确保同一天 / 同一轮只发一次签到请求。
      */
     public static void runCheckInOnly() {
         new YouthPrivilege().doCheckIn();

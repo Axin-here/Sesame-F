@@ -19,6 +19,7 @@ import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antGame.GameTask;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.daqinshihuang.sesame.model.task.antMember.GameCenterMiniGameReporter;
+import io.github.daqinshihuang.sesame.model.task.antMember.SesameAlchemy;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
@@ -483,6 +484,12 @@ public final class GoldenBeansTasks {
             String appId = appIdOf(targetUrl);
             Log.goldenBeans("金豆[" + entry.alias + "]任务🎮[" + taskName + "]状态=TODO 进度=" + done + "/" + limit
                     + " 游戏=" + (appId.isEmpty() ? "?" : appId));
+            // 炼金入口的小游戏任务（ZHIMA_youxi_*）只有炼金专用渠道会被支付宝记账，
+            // 复用会员模块里已验证的上报实现（原「炼金金豆」入口，现合并到本模块）
+            if (entry == GoldenBeansEntry.ALCHEMY && taskId.startsWith("ZHIMA_youxi_")
+                    && SesameAlchemy.reportZhimaGameTask(taskId, taskName)) {
+                return true;
+            }
             if (handleKnownGameByReport(entry, taskId, taskName)) {
                 return true;
             }
@@ -505,7 +512,16 @@ public final class GoldenBeansTasks {
     }
 
     /**
-     * 已知游戏走 gamesapi2 真实上报（渠道固定 goldenbean）。
+     * 任务上报渠道：农场入口用 {@code goldenbean}，炼金入口用 {@code GOLDENBEAN_ZHIMA}。
+     * <p>渠道不对时游戏服会接受上报、但支付宝侧权益不推进，两个入口不能混用。
+     */
+    private static String reportChannel(GoldenBeansEntry entry) {
+        return entry == GoldenBeansEntry.ALCHEMY
+                ? goldenbeansRpcCall.ALCHEMY_GAME_CHANNEL : goldenbeansRpcCall.GAME_CHANNEL;
+    }
+
+    /**
+     * 已知游戏走 gamesapi2 真实上报（渠道按入口区分）。
      * <p>
      * 农场上车车/金豆乐园由金豆乐园流程统一上报，此处跳过避免重复。
      *
@@ -536,7 +552,7 @@ public final class GoldenBeansTasks {
             }
             Log.goldenBeans("金豆[" + entry.alias + "]任务🎮[" + title + "]走gamesapi2上报#目标[" + eggCount + "]");
             int successes = game.reportSync("金豆任务:" + title, eggCount,
-                    goldenbeansRpcCall.GAME_CHANNEL);
+                    reportChannel(entry));
             if (successes > 0) {
                 Status.flagToday(flag);
                 return true;
@@ -570,7 +586,7 @@ public final class GoldenBeansTasks {
             int needGc = Math.max(1, limit - done);
             Log.goldenBeans("金豆[" + entry.alias + "]任务🎮[" + title + "]走游戏中心厂商表：" + gcSpec.title
                     + " action=" + gcSpec.action + " 次数=" + needGc);
-            GameCenterMiniGameReporter.setChannelOverride(goldenbeansRpcCall.GAME_CHANNEL);
+            GameCenterMiniGameReporter.setChannelOverride(reportChannel(entry));
             int okGc = GameCenterMiniGameReporter.report(gcSpec, needGc);
             GameCenterMiniGameReporter.setChannelOverride(null);
             if (okGc > 0) {
@@ -592,7 +608,7 @@ public final class GoldenBeansTasks {
         int need = Math.max(1, limit - done);
         Log.goldenBeans("金豆[" + entry.alias + "]任务🎮[" + title + "]走厂商上报："
                 + MiniGameVendorReporter.sdkName(appId) + " action=" + action + " 次数=" + need);
-        MiniGameVendorReporter.report(appId, title, goldenbeansRpcCall.GAME_CHANNEL, action, need,
+        MiniGameVendorReporter.report(appId, title, reportChannel(entry), action, need,
                 "GoldenBeansTaskList");
         Status.flagToday(flag);
         return true;

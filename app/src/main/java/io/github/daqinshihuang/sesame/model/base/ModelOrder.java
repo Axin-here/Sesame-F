@@ -37,7 +37,6 @@ import io.github.daqinshihuang.sesame.model.task.protectEcology.ProtectEcology;
 import io.github.daqinshihuang.sesame.model.task.sesameDog.SesameDog;
 import io.github.daqinshihuang.sesame.model.task.sesameSports.SesameSports;
 import io.github.daqinshihuang.sesame.model.task.videoRewards.VideoRewards;
-import io.github.daqinshihuang.sesame.model.task.youthPrivilege.YouthPrivilege;
 import lombok.Getter;
 
 public class ModelOrder {
@@ -71,7 +70,6 @@ public class ModelOrder {
         clazzList.add(FriendManage.class);
         clazzList.add(FriendAddModel.class);
         clazzList.add(VideoRewards.class);
-        clazzList.add(YouthPrivilege.class);
         clazzList.add(DayDaySave.class);
         clazzList.add(DailyCash.class);
         clazzList.add(LocalTheme.class);

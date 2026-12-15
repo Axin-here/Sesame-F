@@ -667,7 +667,7 @@ public class SesameAlchemy {
     private static final java.util.Map<String, String> ZHIMA_GAME_APP_ID = new java.util.HashMap<>();
 
     /** 炼金金豆小游戏上报渠道：实测只有这个值会被支付宝侧记账（lianjin / zmxy_jdrwlb 都不会）。 */
-    private static final String ZHIMA_GAME_CHANNEL = "GOLDENBEAN_ZHIMA";
+    public static final String ZHIMA_GAME_CHANNEL = "GOLDENBEAN_ZHIMA";
 
     static {
         ZHIMA_GAME_APP_ID.put("ZHIMA_youxi_dageluosi", "2021005139650112");        // 玩打个螺丝（haligame）
@@ -722,11 +722,18 @@ public class SesameAlchemy {
     }
 
     /**
-     * 芝麻炼金金豆夺宝里的小游戏任务：taskId 形如 ZHIMA_youxi_xxx，进度由支付宝开放平台记账，
-     * finishTask 伪造无效，只有对应游戏 SDK 把动作报上去才会变 FINISHED。
-     * 这里复用小游戏上报通道，并把 channel 临时覆盖成炼金金豆所用的值。
+     * 供「金豆夺宝」模块调用：炼金入口小游戏任务上报（渠道固定 {@link #ZHIMA_GAME_CHANNEL}）。
+     * <p>taskId 形如 ZHIMA_youxi_xxx，进度由支付宝开放平台记账，finishTask 伪造无效，
+     * 只有对应游戏 SDK 把动作报上去才会变 FINISHED；这里复用小游戏上报通道并覆盖渠道。
+     * 原「会员-炼金金豆」入口合并到金豆夺宝后，由金豆夺宝的任务处理在 ALCHEMY 入口调用本方法。
+     *
+     * @return true=已处理（已上报或今日已打标），false=上报失败，可在下一轮重试
      */
-    private static void reportZhimaGame(String taskId, String title, String gameChannel) {
+    public static boolean reportZhimaGameTask(String taskId, String title) {
+        return reportZhimaGame(taskId, title, ZHIMA_GAME_CHANNEL);
+    }
+
+    private static boolean reportZhimaGame(String taskId, String title, String gameChannel) {
         try {
             // 老配置里这个值可能是 lianjin（早期默认值），但实测只有 GOLDENBEAN_ZHIMA 会被支付宝记账，
             // 换账号时各账号的旧配置也都还留着 lianjin，所以在运行期做一次归一，保证任何账号都能到账。
@@ -734,7 +741,7 @@ public class SesameAlchemy {
                 gameChannel = ZHIMA_GAME_CHANNEL;
             }
             if (Status.hasFlagToday("SesameAlchemy::game_" + taskId)) {
-                return;
+                return true;
             }
             String appId = ZHIMA_GAME_APP_ID.get(taskId);
             if (appId == null) {
@@ -743,11 +750,11 @@ public class SesameAlchemy {
                     Log.goldenBeans("炼金金豆🎮[" + title + "]#暂无已知上报通道，需人工完成一次后才有记录");
                     Status.flagToday(unknownFlag);
                 }
-                return;
+                return true;
             }
             GameCenterMiniGameReporter.Spec spec = GameCenterMiniGameReporter.specOf(appId);
             if (spec == null) {
-                return;
+                return false;
             }
             int done;
             GameCenterMiniGameReporter.setChannelOverride(gameChannel);
@@ -759,13 +766,15 @@ public class SesameAlchemy {
             }
             if (done <= 0) {
                 Log.i("炼金金豆🎮[" + title + "]#厂商上报失败，渠道=" + gameChannel);
-                return; // 不打标记：换个渠道或下次启动再试
+                return false; // 不打标记：换个渠道或下次启动再试
             }
             Log.goldenBeans("炼金金豆🎮[" + title + "]#厂商上报 " + done + "/3，渠道=" + gameChannel);
             Status.flagToday("SesameAlchemy::game_" + taskId);
+            return true;
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
+            return false;
         }
     }
 
