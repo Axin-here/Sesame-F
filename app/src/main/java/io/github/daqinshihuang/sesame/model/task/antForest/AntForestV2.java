@@ -160,7 +160,11 @@ public class AntForestV2 extends ModelTask {
     private BooleanModelField greenRent;
     SelectModelField whoYouWantToGiveTo;
     private BooleanModelField ecoLife;
+    private BooleanModelField youthPrivilegeGroup;
     private BooleanModelField youthPrivilege;
+    private BooleanModelField youthPrivilegeSignIn;
+    private BooleanModelField youthPrivilegeTask;
+    private BooleanModelField youthPrivilegeDraw;
     SelectModelField ecoLifeOptions;
     private BooleanModelField readForest;
 
@@ -284,7 +288,11 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(marketBrowseTask = new BooleanModelField("marketBrowseTask", "绿植浏览", false));
         modelFields.addField(greenRent = new BooleanModelField("greenRent", "绿色租赁", false));
         modelFields.addField(readForest = new BooleanModelField("readForest", "无纸阅读", false));
-        modelFields.addField(youthPrivilege = new BooleanModelField("youthPrivilege", "青春特权 | 森林道具/签到/任务/抽奖", false));
+        modelFields.addField(youthPrivilegeGroup = new BooleanModelField("youthPrivilegeGroup", "青春特权", false));
+        modelFields.addField(youthPrivilege = new BooleanModelField("youthPrivilege", "青春特权 | 森林道具", false).setDependsOn("youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeSignIn = new BooleanModelField("youthPrivilegeSignIn", "青春特权 | 签到青春豆", false).setDependsOn("youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeTask = new BooleanModelField("youthPrivilegeTask", "青春特权 | 青春任务", false).setDependsOn("youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeDraw = new BooleanModelField("youthPrivilegeDraw", "青春特权 | 青春豆十连抽", false).setDependsOn("youthPrivilegeGroup"));
         modelFields.addField(ecoLife = new BooleanModelField("ecoLife", "绿色行动 | 开启", false));
         modelFields.addField(ecoLifeOptions = new SelectModelField("ecoLifeOptions", "绿色行动 | 选项", new LinkedHashSet<>(), CustomOption::getEcoLifeOptions, "光盘行动需要先手动完成一次").setDependsOn("ecoLife"));
         AntForestTeam.addFields(modelFields);
@@ -381,12 +389,17 @@ public class AntForestV2 extends ModelTask {
                     eco.ecoLife();
                 }
 
-                if (youthPrivilege.getValue()) {
-                    // 青春特权道具（大学生双击卡/能量罩/加速器）与「森林任务」共用同一套实现，
-                    // 由 queryTaskList 内部按 vitalityTask::<firstTaskType> 逐任务标记
-                    AntForestTask.queryVitalityYouthTaskList();
-                    // 青春特权其余能力（签到青春豆 / 青春任务 / 青春豆十连抽），与森林道具共用本开关
-                    YouthPrivilege.runFromExtension();
+                if (youthPrivilegeGroup.getValue()) {
+                    if (youthPrivilege.getValue()) {
+                        // 青春特权道具（大学生双击卡/能量罩/加速器）与「森林任务」共用同一套实现，
+                        // 由 queryTaskList 内部按 vitalityTask::<firstTaskType> 逐任务标记
+                        AntForestTask.queryVitalityYouthTaskList();
+                    }
+                    // 青春特权其余能力按子开关分别执行（签到青春豆 / 青春任务 / 青春豆十连抽）
+                    YouthPrivilege.runFromExtension(
+                            Boolean.TRUE.equals(youthPrivilegeSignIn.getValue()),
+                            Boolean.TRUE.equals(youthPrivilegeTask.getValue()),
+                            Boolean.TRUE.equals(youthPrivilegeDraw.getValue()));
                 }
                 //连续兑换使用道具卡片
                 prop.continuousUseCardOptions();

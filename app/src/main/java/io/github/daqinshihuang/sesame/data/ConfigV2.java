@@ -366,11 +366,15 @@ public class ConfigV2 {
         return INSTANCE;
     }
 
+    static String migrateModelConfigJson(String json) {
+        return migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json));
+    }
+
     /**
      * 包裹游历从会员扩展项拆成独立模型后，把老账号里的字段值与启用状态复制到新分组。
      * 新分组已有 parcelJourney 时以新值为准，避免每次加载都被旧配置覆盖。
      */
-    static String migrateModelConfigJson(String json) {
+    private static String migrateParcelJourneyJson(String json) {
         try {
             com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
             JsonNode parsed = mapper.readTree(json);
@@ -399,6 +403,46 @@ public class ConfigV2 {
             if (!target.has("enable")) {
                 target.putObject("enable").put("value", legacyField.path("value").asBoolean(false));
             }
+            return mapper.writeValueAsString(parsed);
+        } catch (Exception ignored) {
+            return json;
+        }
+    }
+
+    /**
+     * 青春特权从单个开关拆成「主开关 + 森林道具/签到青春豆/青春任务/青春豆十连抽」四个子开关后，
+     * 老账号里开启过旧开关（youthPrivilege=true）的，把主开关与三个新增子开关默认置为开启，
+     * 森林道具沿用旧值。以 youthPrivilegeGroup 是否存在作为「已迁移」标记，
+     * 避免重复迁移覆盖用户后续手动关闭的子开关。
+     */
+    private static String migrateYouthPrivilegeSplitJson(String json) {
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            JsonNode parsed = mapper.readTree(json);
+            if (!(parsed instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode groupsNode = parsed.get("modelFieldsMap");
+            if (!(groupsNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode groups = (ObjectNode) groupsNode;
+            ObjectNode forest = groups.get("AntForestV2") instanceof ObjectNode
+                    ? (ObjectNode) groups.get("AntForestV2") : null;
+            if (forest == null) {
+                return json;
+            }
+            if (forest.has("youthPrivilegeGroup")) {
+                return json;
+            }
+            JsonNode legacy = forest.get("youthPrivilege");
+            if (legacy == null || !legacy.path("value").asBoolean(false)) {
+                return json;
+            }
+            forest.putObject("youthPrivilegeGroup").put("value", true);
+            forest.putObject("youthPrivilegeSignIn").put("value", true);
+            forest.putObject("youthPrivilegeTask").put("value", true);
+            forest.putObject("youthPrivilegeDraw").put("value", true);
             return mapper.writeValueAsString(parsed);
         } catch (Exception ignored) {
             return json;

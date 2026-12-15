@@ -98,7 +98,18 @@ public class YouthPrivilege extends ModelTask {
 
     /** 由「扩展任务」调用：不再检查父开关，只看 4 个青春特权子开关 */
     public static void runFromExtension() {
-        new YouthPrivilege().runInternal();
+        runFromExtension(true, true, true);
+    }
+
+    /**
+     * 按三个子开关分别执行：签到青春豆 / 青春任务（含体验金与月度福利）/ 青春豆十连抽。
+     * <p>森林道具由 AntForestV2 的「青春特权 | 森林道具」开关单独调用，不在本类处理。
+     */
+    public static void runFromExtension(boolean checkIn, boolean tasks, boolean draw) {
+        if (!checkIn && !tasks && !draw) {
+            return;
+        }
+        new YouthPrivilege().runInternal(checkIn, tasks, draw);
     }
 
     /**
@@ -110,14 +121,20 @@ public class YouthPrivilege extends ModelTask {
         new YouthPrivilege().doCheckIn();
     }
 
-    private void runInternal() {
+    private void runInternal(boolean checkIn, boolean tasks, boolean draw) {
         try {
             Log.i("青春特权执行开始");
-            doCheckIn();
-            doYouthTasks();
-            claimTrialPrize();
-            doMonthlyPrivilege();
-            doMultiDraws();
+            if (checkIn) {
+                doCheckIn();
+            }
+            if (tasks) {
+                doYouthTasks();
+                claimTrialPrize();
+                doMonthlyPrivilege();
+            }
+            if (draw) {
+                doMultiDraws();
+            }
         } catch (Throwable t) {
             Log.i(TAG, "青春特权执行异常:" + t);
         } finally {
