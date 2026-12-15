@@ -86,6 +86,7 @@ import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.model.task.antForest.AntForestEnergyLog;
 import lombok.Getter;
 
 public class ApplicationHook {
@@ -2870,6 +2871,18 @@ public class ApplicationHook {
                     return "unknown method";
                 }
                 TestRpc.start("antForest", group, null);
+                return null;
+            case "energyDynamic":
+                // 设置页「同步支付宝数据」：拉取能量到账明细写入 energy 日志，供钉钉侧核贴读取
+                new Thread(() -> {
+                    try {
+                        int lines = AntForestEnergyLog.sync(UserIdMap.getCurrentUid());
+                        Log.record("能量动态同步完成#" + lines + "条");
+                    } catch (Throwable th) {
+                        Log.error(TAG, "energyDynamic err:");
+                        Log.printStackTrace(TAG, th);
+                    }
+                }, "Sesame-EnergyDynamic").start();
                 return null;
             case "walkPath":
                 if (group == null || !WALK_PATH_METHODS.contains(group)) {

@@ -37,9 +37,11 @@ import io.github.daqinshihuang.sesame.data.ModelField
 import io.github.daqinshihuang.sesame.dingtalk.DdAccount
 import io.github.daqinshihuang.sesame.dingtalk.DdAccountSwitchConfig
 import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
+import io.github.daqinshihuang.sesame.dingtalk.DdEnergyLogSync
 import io.github.daqinshihuang.sesame.dingtalk.DdGroupCache
 import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry
 import io.github.daqinshihuang.sesame.dingtalk.DdVerifyStats
+import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.JsonUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -49,6 +51,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -508,6 +511,7 @@ private fun DdVerifyPane(activity: MiuixDdSettingsActivity, config: DdConfigV2) 
     }
     var deviation by remember { mutableFloatStateOf(config.verifyDeviationMsValue().toFloat()) }
     var busy by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<List<DdVerifyStats.Group>>(emptyList()) }
 
     Column(
@@ -524,6 +528,29 @@ private fun DdVerifyPane(activity: MiuixDdSettingsActivity, config: DdConfigV2) 
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
         )
+        // 核对动作：读当天钉钉贴贴 + 支付宝能量明细，主线程只负责展示
+        fun startVerify() {
+            if (busy || selfUid <= 0L) {
+                return
+            }
+            busy = true
+            val groups = config.toRuntimeConfig().groups
+            val threshold = deviation.roundToInt()
+            val dingUid = selfUid.toString()
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        DdVerifyStats.today(groups, selfUid, threshold, dingUid, "")
+                    }.getOrDefault(emptyList())
+                }
+                stats = result
+                busy = false
+                if (result.isEmpty()) {
+                    ToastUtil.show(activity, "今天暂无可核对的贴贴记录")
+                }
+            }
+        }
+
         CardColumn {
             SliderModePreference(
                 title = "判定偏离间隔",
@@ -540,27 +567,41 @@ private fun DdVerifyPane(activity: MiuixDdSettingsActivity, config: DdConfigV2) 
             ArrowPreference(
                 title = if (busy) "正在核对…" else "开始核对",
                 summary = if (selfUid <= 0L) "未读取到钉钉账号，无法核对" else "统计今天各群贴贴的到账情况",
+                onClick = { startVerify() }
+            )
+            // 同步支付宝数据：让支付宝进程补拉今天的能量到账明细，再复制到钉钉目录后自动核对
+            ArrowPreference(
+                title = if (syncing) "正在同步支付宝数据…" else "同步支付宝数据",
+                summary = "补拉今天的能量到账明细，同步完成后自动核对",
                 onClick = {
-                    if (busy) return@ArrowPreference
-                    if (selfUid <= 0L) {
-                        ToastUtil.show(activity, "未读取到钉钉账号，请先运行一次钉钉模块")
+                    if (syncing || busy) return@ArrowPreference
+                    syncing = true
+                    val keepDays = config.toRuntimeConfig().logKeepDays
+                    // 配对未完成时 send 只会触发配对，这里直接提示，避免空等
+                    if (!HostBridge.isPaired(activity)) {
+                        HostBridge.send(activity, "energyDynamic", null, null, false)
+                        syncing = false
+                        ToastUtil.show(activity, "正在与支付宝建立连接，请稍后再试")
                         return@ArrowPreference
                     }
-                    busy = true
-                    val groups = config.toRuntimeConfig().groups
-                    val threshold = deviation.roundToInt()
-                    val dingUid = selfUid.toString()
+                    HostBridge.send(activity, "energyDynamic", null, null, false)
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                DdVerifyStats.today(groups, selfUid, threshold, dingUid, "")
-                            }.getOrDefault(emptyList())
+                        var copied = 0
+                        // 支付宝拉明细是异步的：每 2 秒尝试复制一次，最多等 30 秒
+                        for (i in 1..15) {
+                            delay(2000)
+                            copied = withContext(Dispatchers.IO) {
+                                runCatching { DdEnergyLogSync.sync(keepDays) }.getOrDefault(0)
+                            }
+                            if (copied > 0) break
                         }
-                        stats = result
-                        busy = false
-                        if (result.isEmpty()) {
-                            ToastUtil.show(activity, "今天暂无可核对的贴贴记录")
+                        syncing = false
+                        if (copied <= 0) {
+                            ToastUtil.show(activity, "未同步到新记录，请确认支付宝已登录并运行过森林任务")
+                            return@launch
                         }
+                        ToastUtil.show(activity, "已同步 $copied 条能量记录")
+                        startVerify()
                     }
                 }
             )
