@@ -116,18 +116,12 @@ public final class FriendCleanup {
                 state.remove(STATE_PENDING);
             }
 
-            List<UserEntity> friends = new ArrayList<>();
-            for (UserEntity user : UserIdMap.getUserEntityCollection()) {
-                if (user == null || StringUtil.isEmpty(user.getUserId())) {
-                    continue;
-                }
-                if (selfId.equals(user.getUserId())) {
-                    continue;
-                }
-                friends.add(user);
+            List<UserEntity> friends = collectFriends(selfId);
+            if (friends.isEmpty()) {
+                friends = awaitFriendList(selfId);
             }
             if (friends.isEmpty()) {
-                // 好友表可能还没加载完：不写扫描标记，下一轮再试
+                // 等过仍然为空：不写扫描标记，下一轮再试
                 Log.record("好友清理⏭好友列表为空，跳过（不标记为已完成）");
                 return;
             }
@@ -383,6 +377,54 @@ public final class FriendCleanup {
         } catch (Throwable t) {
             Log.err(TAG, "friendCleanup err:", t);
         }
+    }
+
+    /** 取内存中的好友表，排除自己与空 id。 */
+    private static List<UserEntity> collectFriends(String selfId) {
+        List<UserEntity> friends = new ArrayList<>();
+        for (UserEntity user : UserIdMap.getUserEntityCollection()) {
+            if (user == null || StringUtil.isEmpty(user.getUserId())) {
+                continue;
+            }
+            if (selfId.equals(user.getUserId())) {
+                continue;
+            }
+            friends.add(user);
+        }
+        return friends;
+    }
+
+    /**
+     * 好友表由 {@link UserIdMap#initUser(String)} 异步载入（先 unload 清表、再在主线程反射读取），
+     * 任务抢在载入完成前取到的就是空表——用户看到的现象是「第一次空跑、第二次才成功」。
+     * 这里短暂轮询等待载入完成；仍为空时退回已落盘的好友表快照，
+     * 避免反射取好友失败（部分支付宝版本）的用户永远扫不到人。
+     */
+    private static List<UserEntity> awaitFriendList(String selfId) {
+        long deadline = System.currentTimeMillis() + 10_000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (UserIdMap.isFriendListLoaded()) {
+                // 已明确载入完成：再等也不会有人
+                break;
+            }
+            TimeUtil.sleep(400L);
+            List<UserEntity> friends = collectFriends(selfId);
+            if (!friends.isEmpty()) {
+                Log.record("好友清理⏳好友表载入完成：" + friends.size() + "人");
+                return friends;
+            }
+        }
+        List<UserEntity> saved = new ArrayList<>();
+        for (UserEntity user : UserIdMap.peekSavedFriends(selfId)) {
+            if (user == null || StringUtil.isEmpty(user.getUserId()) || selfId.equals(user.getUserId())) {
+                continue;
+            }
+            saved.add(user);
+        }
+        if (!saved.isEmpty()) {
+            Log.record("好友清理⏳内存好友表为空，改用本地已保存的好友表：" + saved.size() + "人");
+        }
+        return saved;
     }
 
     private static boolean refreshTotalEnergy(String selfId) {

@@ -379,6 +379,33 @@ public class UserIdMap {
         }
         friendListLoaded = true;
     }
+
+    /**
+     * 只读读取已落盘的好友表，不触碰内存缓存。
+     * <p>内存表正被 {@link #initUser(String)} 异步重建（已 unload、尚未载入完）时，
+     * 直接 {@link #load(String)} 会与重建线程互相清表，读一份快照更安全。
+     */
+    public static List<UserEntity> peekSavedFriends(String userId) {
+        List<UserEntity> friends = new ArrayList<>();
+        try {
+            String body = FileUtil.readFromFile(FileUtil.getFriendIdMapFile(userId));
+            if (!body.isEmpty()) {
+                Map<String, UserEntity.UserDto> dtoMap = JsonUtil.parseObject(body, new TypeReference<Map<String, UserEntity.UserDto>>() {
+                });
+                if (dtoMap != null) {
+                    for (UserEntity.UserDto dto : dtoMap.values()) {
+                        UserEntity entity = dto == null ? null : dto.toEntity();
+                        if (entity != null && entity.getUserId() != null && !entity.getUserId().isEmpty()) {
+                            friends.add(entity);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
+        return friends;
+    }
     
     public synchronized static void unload() {
         userMap.clear();
