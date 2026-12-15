@@ -149,7 +149,7 @@ public abstract class ModelTask extends Model {
                 Log.moduleSummary(task.getName()
                         + (Log.isUnresolved() ? "⏳仍有待完成或待领取任务"
                         : (Log.stopModuleLogCount() == 0 ? "✅本轮无操作" : "✅本轮完成")));
-                Log.record("执行结束-" + task.getName() + "，耗时" + (System.currentTimeMillis() - startAt) + "ms");
+                Log.record("执行结束-" + task.getName() + "，耗时" + formatCost(System.currentTimeMillis() - startAt));
                 Log.endModule(prevModule);
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);
@@ -160,6 +160,20 @@ public abstract class ModelTask extends Model {
         }
 
     };
+
+    /**
+     * 把毫秒耗时格式化成「分秒」，比裸毫秒直观看得懂：
+     * 不足 1 分钟按 0.1 秒精度显示（如 {@code 3.4秒}），满 1 分钟显示 {@code 2分15秒}。
+     */
+    static String formatCost(long millis) {
+        long tenths = Math.max(0L, millis) / 100L;
+        long seconds = tenths / 10L;
+        long decimal = tenths % 10L;
+        if (seconds < 60L) {
+            return decimal == 0L ? seconds + "秒" : seconds + "." + decimal + "秒";
+        }
+        return (seconds / 60L) + "分" + (seconds % 60L) + "秒";
+    }
 
     public ModelTask() {
     }
