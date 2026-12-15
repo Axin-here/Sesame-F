@@ -3,11 +3,6 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -45,15 +36,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.util.ToastUtil
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 宿主包名：点「+」拉起支付宝去登录新账号 */
+/** 宿主包名：「添加」拉起支付宝去登录新账号 */
 private const val HOST_PACKAGE = "com.eg.android.AlipayGphone"
 
 /** 列表行固定高度：拖动排序按这个高度换算目标位置，行高不一致会算错 */
@@ -63,8 +52,8 @@ private val ROW_HEIGHT = 64.dp
  * 账号切换顺序编辑页：长按拖动排序、左滑删除，保存后写回公共配置文件 config/config_common.json。
  *
  * 账号列表由支付宝侧读取并合并进配置文件（模块启动时自动同步），这里只负责调整顺序。
- * 顶栏「刷新」请宿主进程重新读取支付宝登录账号并合并进配置；
- * 「+」拉起支付宝让用户登录新账号，返回本页时自动刷新一次。
+ * 页首一排「保存 / 添加 / 刷新」：「刷新」请宿主进程重新读取支付宝登录账号并合并进配置；
+ * 「添加」拉起支付宝让用户登录新账号，返回本页时自动刷新一次。
  */
 class MiuixAccountOrderActivity : MiuixBaseActivity() {
 
@@ -131,42 +120,11 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
         }
     }
 
-    // 刷新中的旋转动画：账号同步要等宿主回包，十几秒没有任何反馈会让人以为没点到
-    val spin = rememberInfiniteTransition(label = "refresh")
-    val spinAngle by spin.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
-        label = "refreshAngle"
-    )
-
     Scaffold(
         topBar = {
             LogTopBar(
                 title = "账号切换顺序",
-                onBack = { activity.finish() },
-                actions = {
-                    IconButton(onClick = {
-                        if (!refreshing) {
-                            refreshing = true
-                        }
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "刷新账号列表",
-                            tint = if (refreshing) MiuixTheme.colorScheme.primary
-                            else MiuixTheme.colorScheme.onBackground,
-                            modifier = if (refreshing) Modifier.rotate(spinAngle) else Modifier
-                        )
-                    }
-                    IconButton(onClick = { openHostToAddAccount(activity, context) }) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = "添加账号",
-                            tint = MiuixTheme.colorScheme.onBackground
-                        )
-                    }
-                }
+                onBack = { activity.finish() }
             )
         },
         containerColor = MiuixTheme.colorScheme.surface
@@ -178,11 +136,39 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            // 保存 / 添加 / 刷新：一排三个纯文字按钮，等间距铺满整行
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(
+                    text = "保存",
+                    onClick = {
+                        if (accounts.isEmpty()) {
+                            ToastUtil.show(context, "账号列表为空，无需保存")
+                            return@TextButton
+                        }
+                        val saved = AccountSwitchConfig.setAccountSwitchAccounts(accounts)
+                        if (saved) {
+                            ToastUtil.show(context, "保存成功！")
+                            activity.finish()
+                        } else {
+                            ToastUtil.show(context, "保存失败，请检查存储权限")
+                        }
+                    }
+                )
+                TextButton(
+                    text = "添加",
+                    onClick = { openHostToAddAccount(activity, context) }
+                )
+                TextButton(
+                    text = if (refreshing) "刷新中…" else "刷新",
+                    enabled = !refreshing,
+                    onClick = { refreshing = true }
+                )
+            }
             if (accounts.isEmpty()) {
                 SmallTitle(text = "暂无账号")
                 Text(
                     text = "启动模块后会自动读取支付宝已登录账号；也可先在支付宝登录多个账号再回到本页，"
-                            + "或点右上角刷新按钮、加号按钮。",
+                            + "或点上方「刷新」「添加」。",
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
@@ -275,17 +261,6 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(text = "保存", onClick = {
-                        val saved = AccountSwitchConfig.setAccountSwitchAccounts(accounts)
-                        if (saved) {
-                            ToastUtil.show(context, "保存成功！")
-                            activity.finish()
-                        } else {
-                            ToastUtil.show(context, "保存失败，请检查存储权限")
-                        }
-                    })
-                }
             }
         }
     }
