@@ -363,6 +363,14 @@ public class Log {
      */
     private static final Pattern EMAIL_MASK_PATTERN = Pattern.compile("([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})");
 
+    /**
+     * 凭据字段脱敏：token / openid / 授权码 / 会话等键值对，整值打码（保留键名便于定位）。
+     * <p>只匹配 JSON 风格 {@code "key":"value"} 的字符串值，键名精确匹配、值需 ≥4 字符，
+     * 避免误伤普通长数字；值用 {@code [^"]{4,}} 线性扫描，无回溯风险。
+     */
+    private static final Pattern CREDENTIAL_MASK_PATTERN = Pattern.compile(
+            "(\"(?:token|accessToken|access_token|ssoToken|sessionId|session_id|authCode|auth_code|openid|openId|alispCode|alisp_code|refreshToken|refresh_token|idToken|id_token|jsCode|js_code|secret|password)\"\\s*:\\s*\")([^\"]{4,})(\")");
+
     /** 超过该长度的日志跳过正则脱敏：完整 RPC 响应等超长串本身不含可脱敏语义，只徒增开销与回溯风险。 */
     private static final int MAX_MASK_LENGTH = 2048;
 
@@ -380,6 +388,9 @@ public class Log {
         }
         if (msg.indexOf('1') >= 0) {
             msg = PHONE_MASK_PATTERN.matcher(msg).replaceAll("$1****$3");
+        }
+        if (msg.indexOf('"') >= 0) {
+            msg = CREDENTIAL_MASK_PATTERN.matcher(msg).replaceAll("$1***$3");
         }
         return msg;
     }

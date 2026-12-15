@@ -30,6 +30,7 @@ import io.github.daqinshihuang.sesame.entity.CustomOption;
 import io.github.daqinshihuang.sesame.entity.FarmOrnaments;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
+import io.github.daqinshihuang.sesame.model.base.TaskRateLimiter;
 import io.github.daqinshihuang.sesame.model.extensions.ExtensionsHandle;
 import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.RpcIntervalLimit;
@@ -1287,7 +1288,7 @@ public class AntFarm extends ModelTask {
                 break;
             }
             isDonation = true;
-            TimeUtil.sleep(1000L);
+            TaskRateLimiter.await("AntFarm.donation", 1000L);
         }
         return isDonation;
     }

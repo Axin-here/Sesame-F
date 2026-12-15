@@ -41,6 +41,7 @@ import io.github.daqinshihuang.sesame.hook.AuthCodeHelper;
 import io.github.daqinshihuang.sesame.hook.SimplePageManager;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
+import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 /**
@@ -1386,7 +1387,7 @@ public final class MiniGameVendorReporter {
                 cpchxLoginBody(appId, authCode), jsonHeaders);
         String token = findString(loginResp, "token");
         if (token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cpchx 未取到 token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#cpchx 未取到 token，响应=" + StringUtil.truncate(loginResp, 200));
             return false;
         }
         Map<String, String> reportHeaders = new LinkedHashMap<>(jsonHeaders);
@@ -1496,7 +1497,7 @@ public final class MiniGameVendorReporter {
         String loginResp = post(signedLoginUrl, loginBody, loginHeaders);
         String token = findString(loginResp, "token");
         if (token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 token，响应=" + StringUtil.truncate(loginResp, 200));
             return false;
         }
 
@@ -1628,7 +1629,7 @@ public final class MiniGameVendorReporter {
         String biuResp = post(biuTarget, biu.toString(), jsonHeaders);
         String token = findString(biuResp, "token", "biuToken");
         if (token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay biu-ccb 未取到 token，响应=" + biuResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay biu-ccb 未取到 token，响应=" + StringUtil.truncate(biuResp, 200));
             return false;
         }
 
@@ -2171,7 +2172,7 @@ public final class MiniGameVendorReporter {
         String openId = findString(loginResp, "openid");
         String token = findString(loginResp, "token");
         if (uid.isEmpty() || token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录未取到 uid/token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录未取到 uid/token，响应=" + StringUtil.truncate(loginResp, 200));
             return false;
         }
         // 上报：uid 是数字，openid 是支付宝 UID，time_stamp 单位秒
@@ -2218,7 +2219,7 @@ public final class MiniGameVendorReporter {
         String openId = findString(loginResp, "open_id", "openId");
         String userId = findString(loginResp, "user_id", "userId");
         if (token.isEmpty() || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#flysheeep 登录未取到 token/openid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#flysheeep 登录未取到 token/openid，响应=" + StringUtil.truncate(loginResp, 200));
             return false;
         }
         JSONObject report = new JSONObject();
@@ -2386,7 +2387,7 @@ public final class MiniGameVendorReporter {
         String uid = findString(loginResp, "uid");
         String uname = findString(loginResp, "uname");
         if (!loginResp.contains("\"code\":0") || openId.isEmpty() || accessToken.isEmpty() || uid.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#flourish 登录未取到 openid/token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#flourish 登录未取到 openid/token，响应=" + StringUtil.truncate(loginResp, 200));
             return false;
         }
 
@@ -2606,7 +2607,7 @@ public final class MiniGameVendorReporter {
         String uid = findString(loginResp, "uid");
         String token = findString(loginResp, "token");
         if (!loginResp.contains("\"ok\":1") || uid.isEmpty() || token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#qufang 登录未取到 uid/token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#qufang 登录未取到 uid/token，响应=" + StringUtil.truncate(loginResp, 200));
             return false;
         }
         long reportTs = System.currentTimeMillis();
@@ -3549,7 +3550,7 @@ public final class MiniGameVendorReporter {
         String gameId = roleData == null ? "" : roleData.optString("gameId", uid);
         String roleToken = roleData == null ? "" : roleData.optString("token", "");
         if (roleJson.optInt("code", -1) != 200 || roleToken.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#moxigame role/login 未取到 token，响应=" + roleResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#moxigame role/login 未取到 token，响应=" + StringUtil.truncate(roleResp, 200));
             return false;
         }
         String submitUrl = defaultSubmitUrl;

@@ -43,14 +43,14 @@ public class AntBookRead extends ModelTask {
         if (TaskCommon.IS_ENERGY_TIME || !TaskCommon.IS_AFTER_8AM) {
             return false;
         }
-        long executeTime = RuntimeInfo.getInstance().getLong("consumeGold", 0);
+        long executeTime = RuntimeInfo.getInstance().getLong("antBookRead", 0);
         return System.currentTimeMillis() - executeTime >= 21600000;
     }
 
     @Override
     public void run() {
         try {
-            RuntimeInfo.getInstance().put("consumeGold", System.currentTimeMillis());
+            RuntimeInfo.getInstance().put("antBookRead", System.currentTimeMillis());
             queryTaskCenterPage();
             queryTask();
             queryTreasureBox();

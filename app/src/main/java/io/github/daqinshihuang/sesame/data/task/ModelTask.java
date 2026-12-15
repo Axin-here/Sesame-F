@@ -128,6 +128,7 @@ public abstract class ModelTask extends Model {
             Log.record("执行开始-" + task.getName());
             Log.startModuleLogCount();
             Log.resetUnresolved();
+            long startAt = System.currentTimeMillis();
             try {
                 task.run();
             } catch (TaskCancelledException e) {
@@ -148,7 +149,7 @@ public abstract class ModelTask extends Model {
                 Log.moduleSummary(task.getName()
                         + (Log.isUnresolved() ? "⏳仍有待完成或待领取任务"
                         : (Log.stopModuleLogCount() == 0 ? "✅本轮无操作" : "✅本轮完成")));
-                Log.record("执行结束-" + task.getName());
+                Log.record("执行结束-" + task.getName() + "，耗时" + (System.currentTimeMillis() - startAt) + "ms");
                 Log.endModule(prevModule);
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);

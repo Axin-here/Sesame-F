@@ -14,6 +14,7 @@ import io.github.daqinshihuang.sesame.data.task.TaskAward;
 import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
+import io.github.daqinshihuang.sesame.model.base.TaskRateLimiter;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
@@ -1407,9 +1408,9 @@ public class AntOrchard extends ModelTask {
                 // 查询施肥活动奖励
                 querySpreadManureActivity();
 
-                // 等待间隔时间
+                // 等待间隔时间（最小间隔：空闲已超过则免等待，只快不慢）
                 int interval = executeInterval.getValue() != null ? executeInterval.getValue() : 500;
-                TimeUtil.sleep(interval);
+                TaskRateLimiter.await("AntOrchard.spreadManure", interval);
 
                 if (!hasSpread) {
                     break;

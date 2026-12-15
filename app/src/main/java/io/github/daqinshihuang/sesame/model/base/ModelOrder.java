@@ -9,7 +9,6 @@ import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.ancientTree.AncientTree;
 import io.github.daqinshihuang.sesame.model.task.antAnimalGuess.AntAnimalGuess;
-import io.github.daqinshihuang.sesame.model.task.antBookRead.AntBookRead;
 import io.github.daqinshihuang.sesame.model.task.antDodo.AntDodo;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
@@ -30,7 +29,6 @@ import io.github.daqinshihuang.sesame.model.task.healthIslandRewards.HealthIslan
 import io.github.daqinshihuang.sesame.model.task.localTheme.LocalTheme;
 import io.github.daqinshihuang.sesame.model.task.luckCard.LuckCardStatus;
 import io.github.daqinshihuang.sesame.model.task.manual.ManualTaskModel;
-import io.github.daqinshihuang.sesame.model.task.omegakoiTown.OmegakoiTown;
 import io.github.daqinshihuang.sesame.model.task.other.OtherTask;
 import io.github.daqinshihuang.sesame.model.task.friendManage.FriendManage;
 import io.github.daqinshihuang.sesame.model.task.plantingFlowers.PlantingFlowers;
@@ -80,8 +78,8 @@ public class ModelOrder {
         clazzList.add(LuckCardStatus.class);
         clazzList.add(PromoprodRewards.class);
         clazzList.add(HealthIslandRewards.class);
-        clazzList.add(AntBookRead.class);
-        clazzList.add(OmegakoiTown.class);
+        // AntBookRead / OmegakoiTown 为 GR 上游遗留的未完工模块，无配置开关且状态键冲突，
+        // 保持休眠不注册（见 docs/融合说明与冲突解决.md §2.6）。源码保留可编译，需要时再启用。
         clazzList.add(AnswerAI.class);
 
         ExtensionsHandle.handleAlphaRequest("ModelOrder", "addExtensionsClass", clazzList);
