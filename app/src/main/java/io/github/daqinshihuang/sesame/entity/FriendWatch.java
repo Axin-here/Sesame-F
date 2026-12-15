@@ -692,17 +692,27 @@ public class FriendWatch extends IdAndName {
 
     /**
      * UI 进程可能没有当前账号上下文（例如从“设置 - 功能”直接打开好友统计）。
-     * 此时退回第一个存在 friendWatch.json 的账号，避免页面空白、看起来像功能未生效。
+     * 此时退回存在 friendWatch.json 的账号，避免页面空白、看起来像功能未生效。
+     * <p>多账号时取**最近写入**且非空的那份：按目录顺序取第一份会读到长期没跑过的
+     * 老账号，表现就是明明在用的账号有数据、页面却是空的。
      */
     private static String resolveAvailableUserId() {
         try {
             java.io.File configDir = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "config");
             java.io.File[] accountDirs = configDir.listFiles(java.io.File::isDirectory);
             if (accountDirs != null) {
+                java.io.File newest = null;
                 for (java.io.File accountDir : accountDirs) {
-                    if (new java.io.File(accountDir, "friendWatch.json").exists()) {
-                        return accountDir.getName();
+                    java.io.File file = new java.io.File(accountDir, "friendWatch.json");
+                    if (!file.isFile() || file.length() <= 2) {
+                        continue;
                     }
+                    if (newest == null || file.lastModified() > newest.lastModified()) {
+                        newest = file;
+                    }
+                }
+                if (newest != null && newest.getParentFile() != null) {
+                    return newest.getParentFile().getName();
                 }
             }
         } catch (Throwable ignored) {

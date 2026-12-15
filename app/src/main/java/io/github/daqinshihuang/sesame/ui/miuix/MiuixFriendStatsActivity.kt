@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -49,6 +50,7 @@ import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.Log
 import java.io.File
+import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -265,7 +267,9 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                         text = when {
                             shown == null -> "加载中…"
                             query.isNotEmpty() -> "(无匹配好友)"
-                            else -> "(空)"
+                            // 统计是收能量流程写出来的，与「好友清理」开关无关：
+                            // 空白只代表该账号还没跑过森林，写清楚免得以为功能没生效
+                            else -> "还没有该账号的好友统计\n运行一轮蚂蚁森林后自动生成（与好友清理开关无关）"
                         },
                         fontSize = 14.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -294,16 +298,17 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
             menuTarget?.let { target ->
                 AlertDialog.Builder(activity)
                     .setTitle(target.name)
-                    .setItems(arrayOf("进入好友资料", "复制好友ID", "删除好友")) { _, which ->
+                    .setItems(arrayOf("进入好友森林", "进入好友资料", "复制好友ID", "删除好友")) { _, which ->
                         when (which) {
-                            0 -> activity.openFriendProfile(target.id)
-                            1 -> {
+                            0 -> openFriendForest(activity, target.id)
+                            1 -> activity.openFriendProfile(target.id)
+                            2 -> {
                                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE)
                                         as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText("friendId", target.id))
                                 Toast.makeText(activity, "已复制好友ID", Toast.LENGTH_SHORT).show()
                             }
-                            2 -> deleteTarget = target
+                            3 -> deleteTarget = target
                         }
                         menuTarget = null
                     }
@@ -337,6 +342,25 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                     .show()
             }
         }
+    }
+}
+
+/**
+ * 进入好友森林：支付宝森林 H5 好友主页。
+ * <p>走 saId=10000007 + qrcode 的写法，让支付宝以 H5 容器直接打开指定好友的森林，
+ * 不需要宿主进程配合，也不会额外弹中转页。
+ */
+private fun openFriendForest(activity: MiuixFriendStatsActivity, userId: String) {
+    try {
+        val uid = URLEncoder.encode(userId, "UTF-8")
+        val target = "https://60000002.h5app.alipay.com/www/home.html?userId=$uid"
+        val url = "alipays://platformapi/startapp?saId=10000007&qrcode=" +
+                URLEncoder.encode(target, "UTF-8")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity.startActivity(intent)
+    } catch (t: Throwable) {
+        Log.printStackTrace(t)
     }
 }
 
