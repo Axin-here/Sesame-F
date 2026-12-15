@@ -38,6 +38,7 @@ import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
+import io.github.daqinshihuang.sesame.util.ThrottleRetry;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.AntSportsTaskListMap;
 import io.github.daqinshihuang.sesame.util.idMap.PathThemeMapListMap;
@@ -543,7 +544,11 @@ public class AntSports extends ModelTask {
 
     private Boolean signUpTask(String taskId, String taskName) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.signUpTask(taskId));
+            JSONObject jo = ThrottleRetry.call(TAG + " signUpTask",
+                    () -> AntSportsRpcCall.signUpTask(taskId));
+            if (jo == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 return true;
             }
@@ -567,7 +572,11 @@ public class AntSports extends ModelTask {
     /** 运动任务完成上报：不写任务黑名单；运动历史上从未出现 400000040，TaskAlternative 属休眠兜底 */
     private Outcome attemptCompleteTask(String taskAction, String taskId, String taskName, String sceneCode) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.completeTask(taskAction, taskId));
+            JSONObject jo = ThrottleRetry.call(TAG + " completeTask",
+                    () -> AntSportsRpcCall.completeTask(taskAction, taskId));
+            if (jo == null) {
+                return Outcome.RETRY;
+            }
             //检查并标记黑名单任务
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntSportsTaskList", taskName, jo);
             if (MessageUtil.checkSuccess(TAG, jo)) {

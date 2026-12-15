@@ -2036,7 +2036,11 @@ public class AntFarm extends ModelTask {
     /** 饲料任务普通完成尝试：完成与否以任务列表为准（probeFarmStatus 复核），故此处只转译响应。 */
     private Outcome attemptFarmTask(String title, String bizKey) {
         try {
-            JSONObject jo = new JSONObject(AntFarmRpcCall.doFarmTask(bizKey));
+            JSONObject jo = ThrottleRetry.call(TAG + " doFarmTask",
+                    () -> AntFarmRpcCall.doFarmTask(bizKey));
+            if (jo == null) {
+                return Outcome.RETRY;
+            }
             //检查并标记黑名单任务（此处是庄园饲料任务，应写入饲料黑名单而非抽抽乐）
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntFarmDoFarmTaskList", title, jo);
             if (MessageUtil.checkResultCode(TAG, jo)) {

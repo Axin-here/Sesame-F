@@ -10,6 +10,7 @@ package io.github.daqinshihuang.sesame.model.task.antMember;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
+import io.github.daqinshihuang.sesame.util.ThrottleRetry;
 import java.util.Iterator;
 import java.util.Set;
 import org.json.JSONArray;
@@ -68,8 +69,9 @@ public class AntInsurance {
         }
         try {
             jSONObject.put("entrance", "jkj_zhima_dairy66");
-            JSONObject jSONObject2 = new JSONObject(AntInsuranceRpcCall.gainMyAndFamilySumInsured(jSONObject));
-            if (MessageUtil.checkSuccess(TAG, jSONObject2).booleanValue()) {
+            JSONObject jSONObject2 = ThrottleRetry.call(TAG + " gainMyAndFamilySumInsured",
+                    () -> AntInsuranceRpcCall.gainMyAndFamilySumInsured(jSONObject));
+            if (jSONObject2 != null && MessageUtil.checkSuccess(TAG, jSONObject2).booleanValue()) {
                 Log.other("蚂蚁保障🛡️领取保障金#获得[" + jSONObject2.getJSONObject("data").getJSONObject("gainSumInsuredDTO").optString("gainSumInsuredYuan") + "元保额]");
             }
         } catch (Throwable th) {

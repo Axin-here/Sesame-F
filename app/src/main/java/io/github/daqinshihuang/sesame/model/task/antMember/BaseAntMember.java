@@ -13,6 +13,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
+import io.github.daqinshihuang.sesame.util.ThrottleRetry;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.AntMemberAdTaskListMap;
 import io.github.daqinshihuang.sesame.util.idMap.AntMemberTaskListMap;
@@ -151,9 +152,15 @@ public abstract class BaseAntMember extends ModelTask {
             return null;
         }
         try {
-            String rawJson = AntMemberRpcCall.signPageTaskList();
-            JSONObject jo = new JSONObject(rawJson);
+            // 1009（人气太旺/请验证/系统繁忙）按退避重试：一次被限流就整天放弃等于把偶发限流当永久不可用
+            JSONObject jo = ThrottleRetry.call(TAG + " signPageTaskList", AntMemberRpcCall::signPageTaskList);
             TimeUtil.sleep(500);
+            if (jo == null) {
+                if (!force) {
+                    handleFetchFailure("请求异常");
+                }
+                return null;
+            }
             if (!MessageUtil.checkResultCode(TAG + " signPageTaskList", jo)) {
                 // 复查刷新(force)失败通常是限流 1009：本轮任务已处理过，不该因此累计失败、更不该锁掉当天
                 if (force) {
@@ -273,9 +280,11 @@ public abstract class BaseAntMember extends ModelTask {
             return null;
         }
         try {
-            String rawJson = AntMemberRpcCall.queryAllStatusTaskList();
-            JSONObject jo = new JSONObject(rawJson);
+            JSONObject jo = ThrottleRetry.call(TAG + " queryAllStatusTaskList", AntMemberRpcCall::queryAllStatusTaskList);
             TimeUtil.sleep(500);
+            if (jo == null) {
+                return null;
+            }
             if (!isQueryAllTaskListOk(jo)) {
                 if (isRiskControl(jo)) {
                     Status.flagToday(FLAG_QUERY_ALL_TASK_FAILED);
