@@ -723,6 +723,9 @@ public class ApplicationHook {
                                     if (AccountSwitchController.isCrossAccountBusy()) {
                                         Log.record("跨账号执行中，暂不执行任务");
                                         execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
+                                        // 本轮不跑任务 ⇒ 没人刷新通知正文，会一直停在「启动中」
+                                        NotificationUtil.updateIdleText(System.currentTimeMillis()
+                                                + (checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL));
                                         return;
                                     }
                                     if (AccountSwitchController.isRoundWaiting()) {
@@ -747,6 +750,9 @@ public class ApplicationHook {
                                     if (lastExecTime + 2000 > System.currentTimeMillis()) {
                                         Log.record("执行间隔较短，跳过执行");
                                         execDelayedHandler(checkInterval);
+                                        // 同上：跳过的一轮没有任何任务起跑，通知会卡在「启动中」
+                                        NotificationUtil.updateIdleText(System.currentTimeMillis()
+                                                + Math.max(checkInterval, FALLBACK_INTERVAL));
                                         return;
                                     }
                                     updateDay();

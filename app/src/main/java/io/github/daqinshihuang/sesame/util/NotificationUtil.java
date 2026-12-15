@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -152,12 +154,51 @@ public class NotificationUtil {
                 foregroundMode = false;
                 manager.notify(NOTIFICATION_TAG, NOTIFICATION_ID, mNotification);
             }
+            scheduleStartupWatchdog();
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
     }
 
+    /**
+     * 「启动中」兜底自检。
+     * <p>进程起来时先写「启动中」，之后要靠任务起跑/收尾来刷新正文；只要这一轮因为
+     * 执行间隔太短、跨账号执行、账号未就绪、轮次等待等原因整轮跳过，就没有任何人刷新，
+     * 状态栏会一直停在「启动中」（用户实测要强杀支付宝才恢复）。
+     * <p>这里在启动 30 秒后检查一次：仍无任务在跑且正文还是「启动中」，就改写为
+     * 「等待执行 + 下次执行」。
+     */
+    private static final long STARTUP_WATCHDOG_DELAY_MS = 30_000L;
+    private static final Handler watchdogHandler = new Handler(Looper.getMainLooper());
+    private static final Runnable startupWatchdog = () -> {
+        try {
+            if (runningCount.get() == 0 && !StringUtil.isEmpty(contentText)
+                    && contentText.startsWith("启动中")) {
+                Log.i("NotificationUtil", "启动后未执行任务，通知正文仍为启动中，改为等待执行");
+                updateIdleText();
+            }
+        } catch (Throwable t) {
+            Log.err("NotificationUtil", "startupWatchdog err:", t);
+        }
+    };
+
+    private static void scheduleStartupWatchdog() {
+        try {
+            watchdogHandler.removeCallbacks(startupWatchdog);
+            watchdogHandler.postDelayed(startupWatchdog, STARTUP_WATCHDOG_DELAY_MS);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void cancelStartupWatchdog() {
+        try {
+            watchdogHandler.removeCallbacks(startupWatchdog);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void stop() {
+        cancelStartupWatchdog();
         try {
             if (context instanceof Service) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
