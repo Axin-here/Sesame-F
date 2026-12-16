@@ -12,6 +12,7 @@ import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.ModelType;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.friend.FriendOperationBus;
+import io.github.daqinshihuang.sesame.rpc.RpcStats;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.RunGeneration;
@@ -129,6 +130,8 @@ public abstract class ModelTask extends Model {
             Log.startModuleLogCount();
             Log.resetUnresolved();
             long startAt = System.currentTimeMillis();
+            // 耗时埋点：开启本模块 RPC 统计会话（仅计数，不影响请求行为）
+            RpcStats.Session rpcSession = RpcStats.begin(task.getName());
             try {
                 task.run();
             } catch (TaskCancelledException e) {
@@ -150,6 +153,13 @@ public abstract class ModelTask extends Model {
                         + (Log.isUnresolved() ? "⏳仍有待完成或待领取任务"
                         : (Log.stopModuleLogCount() == 0 ? "✅本轮无操作" : "✅本轮完成")));
                 Log.record("执行结束-" + task.getName() + "，耗时" + formatCost(System.currentTimeMillis() - startAt));
+                // 耗时埋点：调试日志开启时输出本模块 RPC 次数/累计耗时，供后续优化定位慢模块
+                if (Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog())) {
+                    Log.record("⏱" + task.getName() + "：RPC " + rpcSession.count + "次，累计"
+                            + formatCost(rpcSession.costMs)
+                            + (rpcSession.count > 0 ? "，均" + (rpcSession.costMs / rpcSession.count) + "ms" : ""));
+                }
+                RpcStats.end(rpcSession);
                 Log.endModule(prevModule);
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);

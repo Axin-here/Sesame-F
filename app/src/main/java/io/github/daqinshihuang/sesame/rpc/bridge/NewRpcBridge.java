@@ -4,6 +4,7 @@ import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.entity.RpcEntity;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
+import io.github.daqinshihuang.sesame.rpc.RpcStats;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.RpcIntervalLimit;
 import io.github.daqinshihuang.sesame.util.ClassUtil;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -176,6 +177,15 @@ public class NewRpcBridge implements RpcBridge {
 
     @Override
     public RpcEntity requestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
+        long rpcStart = System.currentTimeMillis();
+        try {
+            return doRequestObject(rpcEntity, tryCount, retryInterval);
+        } finally {
+            RpcStats.onRpc(System.currentTimeMillis() - rpcStart);
+        }
+    }
+
+    private RpcEntity doRequestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
         // 本代已作废就不再发请求，避免旧代继续消耗资产
         if (RunGeneration.isStale()) {
             throw new TaskCancelledException();
