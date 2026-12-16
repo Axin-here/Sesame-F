@@ -202,6 +202,10 @@ public class ApplicationHook {
     private static final long CONTROL_MIN_INTERVAL_REFRESH_NOTICE = 1_000L;
     private static final java.util.Map<String, java.util.concurrent.atomic.AtomicLong> lastControlAt =
             new java.util.concurrent.ConcurrentHashMap<>();
+    /** 令牌未恢复前，探活可能持续失败；总记录每分钟只留一条，详细排障仍看抓包日志。 */
+    private static final long CONTROL_TOKEN_FAILURE_LOG_INTERVAL = 60_000L;
+    private static final java.util.concurrent.atomic.AtomicLong lastControlTokenFailureLogAt =
+            new java.util.concurrent.atomic.AtomicLong(0);
     /** 配对请求的频控：第三方刷这条 action 只会让我们多发定向广播 */
     private static final long PAIR_MIN_INTERVAL = 60_000L;
     private static final java.util.concurrent.atomic.AtomicLong lastPairAt =
@@ -3455,7 +3459,19 @@ public class ApplicationHook {
                         return;
                     }
                     if (!verifyControl(intent)) {
-                        Log.record("受控通道令牌校验失败，已忽略");
+                        long now = System.currentTimeMillis();
+                        long last = lastControlTokenFailureLogAt.get();
+                        if ((last == 0 || now - last >= CONTROL_TOKEN_FAILURE_LOG_INTERVAL)
+                                && lastControlTokenFailureLogAt.compareAndSet(last, now)) {
+                            Log.record("受控通道令牌校验失败，已忽略；重复失败将按分钟折叠");
+                        } else {
+                            Log.debug("受控通道令牌校验失败，已忽略（重复记录已折叠）");
+                        }
+                        // 旧令牌查询原本一律静默丢弃，App 收不到状态回包就永远不知道需要重配对。
+                        // 仅 status 回送宿主当前状态，不执行任何受控动作；App 校验不符后会主动补配对。
+                        if ("status".equals(intent.getStringExtra("op"))) {
+                            sendStatusBroadcast(context);
+                        }
                         return;
                     }
                     String op = intent.getStringExtra("op");

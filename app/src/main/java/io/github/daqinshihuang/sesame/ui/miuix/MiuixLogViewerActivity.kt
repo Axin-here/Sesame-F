@@ -368,14 +368,17 @@ private fun aggregateByRun(
     runStarts: List<String>,
     initStarts: List<String>
 ): List<LogRunEntry> {
+    // 多账号/多模块并发写日志时，落盘先后不等于时间戳先后；按轮展示前先统一按时间升序。
+    // 同一时间戳沿用原始行号，保持文件内的稳定顺序。
+    val orderedSource = source.sortedWith(compareBy({ it.time ?: "" }, { it.lineNumber }))
     val anchors = effectiveRunStarts(runStarts, initStarts)
     if (anchors.isEmpty()) {
         // 无锚点(从未运行过):退化为单轮,全部日志归一轮
-        if (source.isEmpty()) return emptyList()
-        return listOf(LogRunEntry(1, source.first().time, source.first().lineNumber, source))
+        if (orderedSource.isEmpty()) return emptyList()
+        return listOf(LogRunEntry(1, orderedSource.first().time, orderedSource.first().lineNumber, orderedSource))
     }
     val buckets = MutableList(anchors.size) { mutableListOf<LogEntry>() }
-    for (e in source) {
+    for (e in orderedSource) {
         val t = e.time
         // 找到 <= t 的最大锚点索引;早于所有锚点的散落日志归入第 1 轮(最早)
         val k = if (t == null) -1 else anchors.indexOfLast { it <= t }

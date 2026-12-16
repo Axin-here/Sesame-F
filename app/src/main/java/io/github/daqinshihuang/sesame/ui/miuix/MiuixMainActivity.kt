@@ -423,9 +423,18 @@ class MiuixMainActivity : MiuixBaseActivity() {
         try {
             // 统计按账号分文件，界面一次读全部账号：首项是合计（默认显示），其后是各账号。
             // 不再读单例：界面进程没有「当前账号」的概念，读单例只会拿到没有归属的那一份。
+            val accountOrder = AccountSwitchConfig.getAccountSwitchAccounts()
+                .mapIndexed { index, account -> account.uid to index }
+                .toMap()
             val perAccount = FileUtil.listAccountStatisticsUids().map { uid ->
                 StatisticsPage(uid, UserIdMap.getAccountLabel(uid) ?: uid, Statistics.readFrom(uid))
-            }
+            }.sortedWith(
+                compareBy<StatisticsPage>(
+                    { accountOrder[it.userId] ?: Int.MAX_VALUE },
+                    { it.label.removePrefix("账号").toIntOrNull() ?: Int.MAX_VALUE },
+                    { it.userId.orEmpty() }
+                )
+            )
             val total = Statistics.aggregate(perAccount.map { it.statistics })
             statisticsPages = listOf(StatisticsPage(null, "全部账号合计", total)) + perAccount
             statisticsVersion++

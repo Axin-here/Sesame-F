@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,8 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -132,6 +132,9 @@ private fun DdGroupsContent(
     section: String? = null
 ) {
     var version by remember { mutableIntStateOf(0) }
+    // 放在 LazyColumn 外，操作区滚出屏幕再回来时，批量退群的勾选状态仍保留。
+    var quitExpanded by remember { mutableStateOf(false) }
+    var quitSelected by remember { mutableStateOf(setOf<String>()) }
     val cached = remember(version, cacheReloadTick) {
         runCatching { DdGroupCache.loadGroups() }.getOrDefault(emptyMap())
     }
@@ -147,22 +150,25 @@ private fun DdGroupsContent(
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        Column(
-            Modifier
+        LazyColumn(
+            modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
         ) {
             if (config == null) {
-                SmallTitle(text = "无法读取钉钉配置")
-                Text(
-                    text = "请先在模块首页授予「所有文件访问权限」。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                )
-                return@Column
+                item {
+                    Column {
+                        SmallTitle(text = "无法读取钉钉配置")
+                        Text(
+                            text = "请先在模块首页授予「所有文件访问权限」。",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        )
+                    }
+                }
+                return@LazyColumn
             }
 
             // 合并「配置里的群」与「钉钉进程缓存里的群」，保证新群也能直接勾选
@@ -177,6 +183,8 @@ private fun DdGroupsContent(
             // 跨进程操作：群缓存刷新、手动执行与批量退群都通过钉钉进程的广播处理
             // 从选项卡直接进某个群时隐藏这些全局操作，避免误触
             if (section == null) {
+            item {
+            Column {
             SmallTitle(text = "操作")
             CardColumn {
                 ArrowPreference(
@@ -204,8 +212,6 @@ private fun DdGroupsContent(
                     }
                 )
                 // 批量退群：勾选后交给钉钉进程逐群退出，群主或无权限的群会被跳过
-                var quitExpanded by remember { mutableStateOf(false) }
-                var quitSelected by remember { mutableStateOf(setOf<String>()) }
                 ArrowPreference(
                     title = "批量退群",
                     summary = if (cids.isEmpty()) "暂无群列表" else
@@ -255,20 +261,29 @@ private fun DdGroupsContent(
                 }
             }
             }
-            Spacer(Modifier.height(16.dp))
+            }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
 
             if (cids.isEmpty()) {
-                SmallTitle(text = "暂无群")
-                Text(
-                    text = "钉钉进程执行过一轮任务后会自动同步群列表，稍后返回本页即可看到。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                )
-                return@Column
+                item {
+                    Column {
+                        SmallTitle(text = "暂无群")
+                        Text(
+                            text = "钉钉进程执行过一轮任务后会自动同步群列表，稍后返回本页即可看到。",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        )
+                    }
+                }
+                return@LazyColumn
             }
 
+            // 每个群是独立懒加载项，避免群较多时一次组合全部开关、滑块与成员面板。
             cids.forEach { cid ->
+                item(key = cid) {
+                Column(Modifier.fillMaxWidth()) {
                 val group = config.findGroup(cid)
                 val cachedName = cached[cid]?.takeIf { it.isNotBlank() }
                 val name = cachedName ?: group?.name?.takeIf { it.isNotBlank() } ?: cid
@@ -818,6 +833,8 @@ private fun DdGroupsContent(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
+                }
+                }
             }
         }
     }
