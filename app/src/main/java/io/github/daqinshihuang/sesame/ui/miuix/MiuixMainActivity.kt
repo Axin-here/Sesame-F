@@ -779,10 +779,6 @@ fun HomeTab(activity: MiuixMainActivity) {
         StatisticsTable(activity)
     }
     Spacer(Modifier.height(16.dp))
-
-    // 玻璃卡打样：验证静态模糊贴图效果后移除
-    GlassCardDemo()
-    Spacer(Modifier.height(16.dp))
 }
 
 @Composable
