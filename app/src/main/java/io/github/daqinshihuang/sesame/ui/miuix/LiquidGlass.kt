@@ -294,16 +294,6 @@ internal fun liquidGlassStroke(dark: Boolean, big: Boolean = true): EdgeStroke =
     else -> EdgeStrokes.MiddleLight
 }
 
-/** 液滴运动样式：官方为动画优化的低开销变体，折射强度仍跟随档位 */
-internal fun liquidGlassMotionStyle(dark: Boolean): GlassStyle {
-    val ior = when (LiquidGlass.refraction) {
-        GlassRefraction.WEAK -> 1.2f
-        GlassRefraction.MEDIUM -> 1.45f
-        GlassRefraction.STRONG -> 1.8f
-    }
-    return GlassStyles.BionicMediumNormalMotion.copy(refract = GlassRefract(ior = ior))
-}
-
 /**
  * 统一的卡片容器。所有页面经由 [CardColumn] 走到这里，因此开关一处生效、全局一致。
  */
@@ -336,7 +326,7 @@ fun GlassCardColumn(
             shape = GlassShape(cornerRadius = 24.dp),
             style = liquidGlassStyle(dark),
             material = liquidGlassMaterial(dark),
-            stroke = liquidGlassStroke(dark),
+            // 官方边缘光会随折射软化；清晰描边由最上层单独绘制
             shading = level == GlassLevel.ENHANCED,
             shadow = if (showShadow) GlassShadows.Regular else null
         )
@@ -438,6 +428,38 @@ fun GlassCardColumn(
 
     Box(modifier = modifier.fillMaxWidth().then(glassModifier)) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
+        if (realGlass) {
+            // 折射层之外再画一条锐利的圆角细边，避免官方边缘光把卡片四周糊成灰雾
+            Box(
+                Modifier.matchParentSize().drawBehind {
+                    val strokeW = with(density) { 1.dp.toPx() }
+                    val radius = with(density) { 24.dp.toPx() }
+                    drawRoundRect(
+                        brush = if (dark) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.46f),
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.30f)
+                                )
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.98f),
+                                    Color(0xFFB8C4D4).copy(alpha = 0.58f),
+                                    Color.White.copy(alpha = 0.82f)
+                                )
+                            )
+                        },
+                        topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                        size = Size(size.width - strokeW, size.height - strokeW),
+                        cornerRadius = CornerRadius(radius - strokeW / 2f),
+                        style = Stroke(strokeW)
+                    )
+                }
+            )
+        }
     }
 }
 
@@ -846,17 +868,14 @@ private fun DropletOverlay(
     val realGlass = glass && backdrop != null && LiquidGlass.supported
 
     val dropletModifier = if (realGlass) {
-        // 官方管线：折射集中在液滴边缘（shading=canRefract），静止时也有完整玻璃面。
-        // 液滴用官方 Motion 样式（动画低开销），折射跟随档位；材质与整栏一致
+        // 液滴只保留轻量折射，不叠官方 Motion 材质与投影，避免浅色主题整片混成黑圈
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 32.dp),
-            style = liquidGlassMotionStyle(darkGlass),
-            material = liquidGlassMaterial(darkGlass),
-            stroke = liquidGlassStroke(darkGlass, big = false),
+            style = liquidGlassStyle(darkGlass),
             alpha = capsuleAlpha,
             shading = canRefract,
-            shadow = GlassShadows.Regular
+            shadow = null
         )
     } else {
         Modifier
@@ -927,7 +946,55 @@ private fun DropletOverlay(
                     with(density) { dropletH.toDp() }
                 )
                 .then(dropletModifier)
-        )
+        ) {
+            if (realGlass) {
+                // 清晰的浅色玻璃面盖在采样层上；只留微弱折射，不让底层暗色决定胶囊颜色
+                Box(
+                    Modifier.matchParentSize().clip(shape).drawBehind {
+                        val p = state.progress
+                        val corner = CornerRadius(minOf(size.width, size.height) * 0.5f)
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                if (darkGlass) {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.18f * capsuleAlpha),
+                                        accent.copy(alpha = 0.06f * capsuleAlpha),
+                                        Color.White.copy(alpha = 0.12f * capsuleAlpha)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.90f * capsuleAlpha),
+                                        accent.copy(alpha = 0.04f * capsuleAlpha),
+                                        Color.White.copy(alpha = 0.84f * capsuleAlpha)
+                                    )
+                                }
+                            ),
+                            cornerRadius = corner
+                        )
+                        if (p > 0f) {
+                            drawRoundRect(
+                                brush = SolidColor(Color.White.copy(alpha = 0.10f * p * highlightFactor)),
+                                cornerRadius = corner
+                            )
+                        }
+                        val strokeW = with(density) { 1.dp.toPx() }
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.96f * capsuleAlpha * borderFactor),
+                                    Color.White.copy(alpha = 0.30f * capsuleAlpha * borderFactor),
+                                    Color(0xFFB8C4D4).copy(alpha = 0.34f * capsuleAlpha * borderFactor)
+                                )
+                            ),
+                            topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                            size = Size(size.width - strokeW, size.height - strokeW),
+                            cornerRadius = CornerRadius((corner.x - strokeW / 2f).coerceAtLeast(0f)),
+                            style = Stroke(strokeW)
+                        )
+                    }
+                )
+            }
+        }
     }
 }
 
