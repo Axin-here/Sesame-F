@@ -1556,5 +1556,3 @@ public final class LinkTaskAlternative {
         return max;
     }
 }
-
-
