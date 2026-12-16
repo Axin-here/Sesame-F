@@ -227,6 +227,7 @@ public class AntFarm extends ModelTask {
     private SelectModelField getFeedList;
     private BooleanModelField family;
     private SelectModelField familyOptions;
+    private IntegerModelField familyTaskTimes;
     private SelectModelField notInviteList; // 新增：不邀请列表
 
     @Override
@@ -273,6 +274,7 @@ public class AntFarm extends ModelTask {
         modelFields.addField(competitionStealLimit = new IntegerModelField("competitionStealLimit", "爱心鸡结号 | 偷榜捐献上限(0不限)", 0, 0, 1000).setDependsOn("competitionStealRank"));
         modelFields.addField(family = new BooleanModelField("family", "亲密家庭 | 开启", false));
         modelFields.addField(familyOptions = new SelectModelField("familyOptions", "亲密家庭 | 选项", new LinkedHashSet<>(), CustomOption::getAntFarmFamilyOptions).setDependsOn("family"));
+        modelFields.addField(familyTaskTimes = new IntegerModelField("familyTaskTimes", "亲密家庭 | 家庭任务完成次数", 3, 1, 10).setDependsOn("family"));
         modelFields.addField(notInviteList = new SelectModelField("notInviteList", "亲密家庭 | 不邀请列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("family"));
         modelFields.addField(enableSleep = new BooleanModelField("enableSleep", "小鸡睡觉 | 允许睡觉", false));
         modelFields.addField(sleepTime = new StringModelField("sleepTime", "小鸡睡觉 | 时间", "2001").setDependsOn("enableSleep"));
@@ -1201,16 +1203,14 @@ public class AntFarm extends ModelTask {
                 if (donationNum == 0) {
                     continue;
                 }
-                String activityId = jo.getString("activityId");
-                String projectName = jo.getString("projectName");
                 String projectId = jo.getString("projectId");
                 int projectDonationNum = getProjectDonationNum(projectId);
                 donationNum = Math.min(donationNum, donationAmount.getValue() - projectDonationNum % donationAmount.getValue());
                 boolean isDonation;
                 if (donationNum == donationAmount.getValue()) {
-                    isDonation = donation(activityId, projectName, donationNum, 1);
+                    isDonation = donation(jo, donationNum, 1);
                 } else {
-                    isDonation = donation(activityId, projectName, 1, donationNum);
+                    isDonation = donation(jo, 1, donationNum);
                 }
                 if (isDonation && donationType.getValue() != DonationType.ALL) {
                     return;
@@ -1233,14 +1233,10 @@ public class AntFarm extends ModelTask {
 
             JSONArray activityInfos = jo.getJSONArray("activityInfos");
 
-            // 收集可捐蛋项目
-            // 自营(SOLDBY)项目需指定标的物，当前捐赠接口不支持，直接跳过避免服务端报218
+            // 收集可捐蛋项目；自营项目在捐赠时另行查询并补齐标的物
             java.util.ArrayList<JSONObject> availableList = new java.util.ArrayList<>();
             for (int i = 0; i < activityInfos.length(); i++) {
                 JSONObject activityInfo = activityInfos.getJSONObject(i);
-                if ("SOLDBY".equals(activityInfo.optString("projectType"))) {
-                    continue;
-                }
                 int available = activityInfo.getInt("donationLimit") - activityInfo.getInt("donationTotal");
                 if (available > 0) {
                     availableList.add(activityInfo);
@@ -1274,15 +1270,43 @@ public class AntFarm extends ModelTask {
                 assign = Math.min(assign, remaining);
 
                 if (assign > 0) {
-                    String activityId = activityInfo.getString("activityId");
-                    String projectName = activityInfo.getString("projectName");
-                    donation(activityId, projectName, assign);
+                    donation(activityInfo, assign, 1);
                     remaining -= assign;
                 }
             }
         } catch (Throwable t) {
             Log.err(TAG, "donation err:", t);
         }
+    }
+
+    /** 按项目类型捐蛋；自营项目先取 batchId/targetId，普通项目沿用原接口。 */
+    private Boolean donation(JSONObject activityInfo, int donationAmount, int count) {
+        String activityId = activityInfo.optString("activityId");
+        String activityName = activityInfo.optString("projectName");
+        if (!"SOLDBY".equals(activityInfo.optString("projectType"))) {
+            return donation(activityId, activityName, donationAmount, count);
+        }
+        String projectId = activityInfo.optString("projectId");
+        JSONObject soldByInfo = getSoldByDonationTarget(projectId);
+        if (soldByInfo == null) {
+            Log.record("公益捐蛋[自营项目取不到可捐标的物，跳过]");
+            return false;
+        }
+        String batchId = soldByInfo.optString("batchId", "");
+        String targetId = soldByInfo.optString("targetId", "");
+        if (batchId.isEmpty() || targetId.isEmpty()) {
+            Log.record("公益捐蛋[自营项目标的物为空，跳过]");
+            return false;
+        }
+        boolean isDonation = false;
+        for (int i = 0; i < count; i++) {
+            if (!donation(activityId, activityName, donationAmount, batchId, projectId, targetId)) {
+                break;
+            }
+            isDonation = true;
+            TaskRateLimiter.await("AntFarm.donation", 1000L);
+        }
+        return isDonation;
     }
 
     private Boolean donation(String activityId, String activityName, int donationAmount, int count) {
@@ -1317,6 +1341,46 @@ public class AntFarm extends ModelTask {
             Log.err(TAG, "donation err:", t);
         }
         return false;
+    }
+
+    /** 自营项目捐蛋：缺少标的物时服务端会返回 218。 */
+    private boolean donation(String activityId, String activityName, int donationAmount,
+                             String batchId, String projectId, String targetId) {
+        if (harvestBenevolenceScore < donationAmount) {
+            return false;
+        }
+        try {
+            JSONObject jo = new JSONObject(
+                    AntFarmRpcCall.donation(activityId, donationAmount, batchId, projectId, targetId));
+            if (!MessageUtil.checkMemo(TAG, jo)) {
+                return false;
+            }
+            jo = jo.getJSONObject("donation");
+            harvestBenevolenceScore = jo.getDouble("harvestBenevolenceScore");
+            int donationTimesStat = jo.getInt("donationTimesStat");
+            Log.farm("公益捐赠[捐爱心蛋:" + activityName + "]捐赠" + donationAmount
+                    + "颗爱心蛋#累计捐赠" + donationTimesStat + "次");
+            Status.flagToday(FLAG_CHARITY_DONATION_DONE);
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "donation soldby err:", t);
+        }
+        return false;
+    }
+
+    /** 查询自营项目可捐标的物；失败或无数据时返回 null。 */
+    private JSONObject getSoldByDonationTarget(String projectId) {
+        try {
+            JSONObject jo = new JSONObject(AntFarmRpcCall.getSoldByProjectInfo(projectId));
+            if (!jo.optBoolean("success")) {
+                return null;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            return data == null ? null : data.optJSONObject("soldByInfo");
+        } catch (Throwable t) {
+            Log.err(TAG, "getSoldByDonationTarget err:", t);
+            return null;
+        }
     }
 
     /**
@@ -3802,11 +3866,16 @@ public class AntFarm extends ModelTask {
     //返回false表示有兑换的或碎片不足，返回true表示全部兑换完毕
     public boolean IPexchangeBenefit(String activityId, String labelType) {
         try {
-            String response = AntFarmRpcCall.getItemList(activityId, 10, 0);
-            JSONObject respJson = new JSONObject(response);
-
-            if (respJson.optBoolean("success", false) || "100000000".equals(respJson.optString("code"))) {
-                int totalCent = 0;
+            // 权益商城按 startIndex 分页；只读首页会漏掉后续页的高价值商品
+            JSONArray itemVOList = null;
+            int totalCent = 0;
+            int startIndex = 0;
+            for (int page = 0; page < MALL_ITEM_MAX_PAGES; page++) {
+                String response = AntFarmRpcCall.getItemList(activityId, 10, startIndex);
+                JSONObject respJson = new JSONObject(response);
+                if (!(respJson.optBoolean("success", false) || "100000000".equals(respJson.optString("code")))) {
+                    return false;
+                }
                 JSONObject mallAccount = respJson.optJSONObject("mallAccountInfoVO");
                 if (mallAccount != null) {
                     JSONObject holdingCount = mallAccount.optJSONObject("holdingCount");
@@ -3814,13 +3883,34 @@ public class AntFarm extends ModelTask {
                         totalCent = holdingCount.optInt("cent", 0);
                     }
                 }
-                JSONArray itemVOList = respJson.optJSONArray("itemInfoVOList");
-                if (itemVOList == null) {
-                    return true;
+                JSONArray pageList = respJson.optJSONArray("itemInfoVOList");
+                if (pageList != null) {
+                    if (itemVOList == null) {
+                        itemVOList = new JSONArray();
+                    }
+                    for (int i = 0; i < pageList.length(); i++) {
+                        itemVOList.put(pageList.optJSONObject(i));
+                    }
                 }
+                if (!respJson.optBoolean("hasMore", false)) {
+                    break;
+                }
+                int nextStartIndex = respJson.optInt("nextStartIndex",
+                        startIndex + (pageList == null ? 0 : pageList.length()));
+                if (nextStartIndex <= startIndex) {
+                    Log.i(TAG, "权益商城分页未推进，停止翻页: " + startIndex);
+                    break;
+                }
+                startIndex = nextStartIndex;
+                TimeUtil.sleep(MALL_ITEM_PAGE_INTERVAL);
+            }
 
-                List<JSONObject> allSkus = new ArrayList<>();
-                for (int i = 0; i < itemVOList.length(); i++) {
+            if (itemVOList == null) {
+                return true;
+            }
+
+            List<JSONObject> allSkus = new ArrayList<>();
+            for (int i = 0; i < itemVOList.length(); i++) {
                     JSONObject item = itemVOList.optJSONObject(i);
                     if (item == null) {
                         continue;
@@ -3929,14 +4019,11 @@ public class AntFarm extends ModelTask {
                         }
                     }
                 }
-                return true;
-            } else {
-                return false;
-            }
+            return true;
         } catch (Exception e) {
             Log.printStackTrace("自动兑换异常", e);
+            return false;
         }
-        return false;
     }
 
     private boolean isReachedLimit(JSONObject jo) {
@@ -4766,6 +4853,9 @@ public class AntFarm extends ModelTask {
                         int rightsTimes = task.optInt("rightsTimes");
                         int rightsTimesLimit = task.optInt("rightsTimesLimit");
                         int times = TaskAlternative.rightsTimesToDo(rightsTimes, rightsTimesLimit);
+                        // 家庭任务次数限制为 1-10，避免多档任务因执行次数过多而无法进入领奖状态
+                        int configured = Math.min(Math.max(familyTaskTimes.getValue(), 1), 10);
+                        times = Math.min(Math.max(times, 1), configured);
                         // 奖励亲密度数量：优先取 doFarmTask 响应, 兜底用任务列表下发值
                         int awardCount = task.optInt("awardCount", task.optInt("canReceiveAwardCount"));
                         boolean allOk = true;

@@ -3293,7 +3293,7 @@ public class AntOrchard extends ModelTask {
         }
     }
 
-    /** 扩展推荐位广告：申请互动 → 等 2~3.2s → 结算领肥；服务端频控已达上限时直接收工 */
+    /** 扩展推荐位广告：申请互动 → 等 5~8s → 结算领肥；服务端频控已达上限时直接收工 */
     private static void runExpandAdLoop() {
         int done = 0;
         int totalGram = 0;
@@ -3306,7 +3306,12 @@ public class AntOrchard extends ModelTask {
                 }
                 JSONObject c = new JSONObject(created);
                 if (!gatewayOk(c)) {
-                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮申请失败：" + gatewayBrief(c));
+                    String errCode = c.optString("errCode", c.optString("resultCode", ""));
+                    if ("1009".equals(errCode) || "400000040".equals(errCode)) {
+                        Log.record("农场广告权益⏸️[扩展广告]服务端风控/不支持(code=" + errCode + ")，立即停止");
+                    } else {
+                        Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮申请失败：" + gatewayBrief(c));
+                    }
                     break;
                 }
                 JSONObject limit = c.optJSONObject("frequencyLimitInfo");
@@ -3319,7 +3324,7 @@ public class AntOrchard extends ModelTask {
                     Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮未返回播放业务号，结束");
                     break;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(2000, 3200));
+                TimeUtil.sleep(RandomUtil.nextInt(5000, 8000));
                 String settled = AntOrchardRpcCall.settleAdSlot(bizId);
                 if (settled == null || settled.isEmpty()) {
                     Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算无返回，结束");
@@ -3327,7 +3332,12 @@ public class AntOrchard extends ModelTask {
                 }
                 JSONObject s = new JSONObject(settled);
                 if (!gatewayOk(s)) {
-                    Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
+                    String errCode = s.optString("errCode", s.optString("resultCode", ""));
+                    if ("1009".equals(errCode) || "400000040".equals(errCode)) {
+                        Log.record("农场广告权益⏸️[扩展广告]服务端风控/不支持(code=" + errCode + ")，立即停止");
+                    } else {
+                        Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
+                    }
                     break;
                 }
                 int gram = extractRewardGram(s);
@@ -3338,7 +3348,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     Log.farm("农场广告施肥🎁[扩展广告第" + done + "次完成]");
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
+                TimeUtil.sleep(RandomUtil.nextInt(3000, 5000));
             }
             if (done > 0) {
                 Log.record("农场广告权益📊[扩展广告]完成" + done + "次，累计+" + totalGram + "g");
@@ -3349,7 +3359,7 @@ public class AntOrchard extends ModelTask {
         }
     }
 
-    /** 施肥礼包广告：查广告位 → 等 2~3.2s → 带事件信息结算；服务端 602 即当日次数用满，打标记后当天跳过 */
+    /** 施肥礼包广告：查广告位 → 等 5~8s → 带事件信息结算；服务端 602 即当日次数用满，打标记后当天跳过 */
     private static void runFeedsAdLoop() {
         final String spaceCode = "SFLBQFDC_FEEDS_20250221144710";
         if (Status.hasFlagToday("orchard::sflbqfdc_done")) {
@@ -3386,7 +3396,7 @@ public class AntOrchard extends ModelTask {
                     Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮返回缺播放号或奖励信息，结束");
                     break;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(2000, 3200));
+                TimeUtil.sleep(RandomUtil.nextInt(5000, 8000));
                 String settled = AntOrchardRpcCall.settleAdSlotWithEvent(bizId, "", spaceCode, event);
                 if (settled == null || settled.isEmpty()) {
                     Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮结算无返回，结束");
@@ -3398,6 +3408,8 @@ public class AntOrchard extends ModelTask {
                     if ("602".equals(errCode)) {
                         Status.flagToday("orchard::sflbqfdc_done");
                         Log.record("农场广告权益✅[施肥礼包广告]已达今日上限(602)，明天再来");
+                    } else if ("1009".equals(errCode) || "400000040".equals(errCode)) {
+                        Log.record("农场广告权益⏸️[施肥礼包广告]服务端风控/不支持(code=" + errCode + ")，立即停止");
                     } else {
                         Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮结算失败：" + gatewayBrief(s));
                     }
@@ -3417,7 +3429,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     Log.farm("农场广告施肥🎁[施肥礼包广告第" + done + "次完成]");
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(1800, 2800));
+                TimeUtil.sleep(RandomUtil.nextInt(3000, 5000));
             }
             if (done > 0) {
                 Log.record("农场广告权益📊[施肥礼包广告]完成" + done + "次，累计+" + totalGram + "g");
