@@ -144,8 +144,6 @@ public class AntFarm extends ModelTask {
      * <p>槽满与任务无关，继续领只会逐个被拒、刷出一串相同的错误（每轮开头重置，见 {@link #run()}）。
      */
     private boolean awardTroughFullThisRun = false;
-    /** 本轮游戏改分是否已完成（四类游戏均无剩余次数/已满级/上报成功） */
-    private boolean farmGameCompletedThisRun = false;
     private double finalScore = 0d;
     private int foodInTrough = 0;
 
@@ -195,8 +193,6 @@ public class AntFarm extends ModelTask {
     private ChoiceModelField donationType;
     private IntegerModelField donationAmount;
     private BooleanModelField receiveFarmTaskAward;
-    private BooleanModelField farmFoodFullCustomEnabled;       // 满饲料判定 | 自定义阈值
-    private IntegerModelField farmFoodFullMargin;               // 满饲料判定 | 余量(g)
     private BooleanModelField enableLinkGameTask;               // 小鸡乐园 | 三毛/跳转任务增强
     private BooleanModelField useAccelerateTool;
     private SelectModelField useAccelerateToolOptions;
@@ -237,11 +233,6 @@ public class AntFarm extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(receiveFarmTaskAward = new BooleanModelField("receiveFarmTaskAward", "饲料任务及奖励", false));
-        modelFields.addField(farmFoodFullCustomEnabled = new BooleanModelField("farmFoodFullCustomEnabled",
-                "满饲料判定 | 自定义阈值", false));
-        modelFields.addField(farmFoodFullMargin = new IntegerModelField("farmFoodFullMargin",
-                "满饲料判定 | 余量(g，0=不限制)", 90, 0, 1800)
-                .setDependsOn("farmFoodFullCustomEnabled"));
         modelFields.addField(AutoAntFarmDoFarmTaskList = new BooleanModelField("AutoAntFarmDoFarmTaskList", "庄园饲料 | 自动黑名单", true).setDependsOn("receiveFarmTaskAward"));
         modelFields.addField(AntFarmDoFarmTaskList = new SelectModelField("AntFarmDoFarmTaskList", "庄园饲料 | 黑名单列表", new LinkedHashSet<>(), AlipayAntFarmDoFarmTaskList::getList).setDependsOn("AutoAntFarmDoFarmTaskList"));
         modelFields.addField(useNewEggTool = new BooleanModelField("useNewEggTool", "新蛋卡 | 使用", false));
@@ -1835,91 +1826,6 @@ public class AntFarm extends ModelTask {
             TimeUtil.sleep(1000);
             listFarmTask(TaskStatus.FINISHED);
         }
-    }
-
-    /** 饲料任务单次奖励通常为 90g；库存离上限不足一次奖励时，服务端已视为“仓满”。 */
-    private static final int FARM_FOOD_FULL_MARGIN = 90;
-
-    /** 饲料是否已满。按“再领一次 90g 会溢出”判定，兼容 1770/1800g 这类实际满仓状态。 */
-    private boolean isFoodStockFull() {
-        if (foodStockLimit <= 0) {
-            return false;
-        }
-        int margin = FARM_FOOD_FULL_MARGIN;
-        if (Boolean.TRUE.equals(farmFoodFullCustomEnabled.getValue())) {
-            Integer configured = farmFoodFullMargin.getValue();
-            margin = configured == null ? FARM_FOOD_FULL_MARGIN : configured;
-        }
-        // 0 或负数：不按“仓满”拦截，继续领/喂到服务端拒绝为止
-        if (margin <= 0) {
-            return false;
-        }
-        int threshold = Math.max(0, foodStockLimit - margin);
-        return foodStock >= threshold;
-    }
-
-    /** 当前是否落在用户配置的游戏时间段内。 */
-    private boolean isFarmGameTime() {
-        try {
-            if (farmGameTime == null || farmGameTime.getValue() == null) {
-                return false;
-            }
-            long currentTimeMillis = System.currentTimeMillis();
-            for (String time : farmGameTime.getValue()) {
-                if (TimeUtil.checkInTimeRange(currentTimeMillis, time)) {
-                    return true;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
-    }
-
-    /** 执行一轮四类游戏改分；四类都返回成功才算完成。 */
-    private boolean runFarmGamesOnce() {
-        boolean ok = recordFarmGame(GameType.starGame);
-        ok &= recordFarmGame(GameType.jumpGame);
-        ok &= recordFarmGame(GameType.flyGame);
-        ok &= recordFarmGame(GameType.hitGame);
-        return ok;
-    }
-
-    /**
-     * 做面包等消耗操作前的强制检查：
-     * 1) 未开启改分视为已完成；
-     * 2) 非游戏时间段视为本轮无需改分；
-     * 3) 饲料未满不执行；
-     * 4) 未完成则再跑一轮，最多三次，三次仍失败则本轮停止后续消耗。
-     */
-    private boolean ensureFarmGameCompletedBeforeConsume() {
-        if (!recordFarmGame.getValue()) {
-            return true;
-        }
-        if (farmGameCompletedThisRun) {
-            Log.record("游戏改分已完成，允许执行后续消耗操作");
-            return true;
-        }
-        if (!isFarmGameTime()) {
-            Log.record("当前不在游戏改分时间段，跳过改分并允许后续消耗");
-            farmGameCompletedThisRun = true;
-            return true;
-        }
-        if (!isFoodStockFull()) {
-            Log.record("饲料未满[" + foodStock + "/" + foodStockLimit + "g]，不执行游戏改分");
-            return false;
-        }
-        for (int attempt = 1; attempt <= 3; attempt++) {
-            Log.record("游戏改分开始（第" + attempt + "/3次）");
-            if (runFarmGamesOnce()) {
-                farmGameCompletedThisRun = true;
-                Log.record("游戏改分已完成");
-                return true;
-            }
-            Log.record("游戏改分未完成（第" + attempt + "/3次），准备重试");
-            TimeUtil.sleep(1500);
-        }
-        Log.record("游戏改分连续三次未完成，本轮停止做面包等消耗操作");
-        return false;
     }
 
     private boolean recordFarmGame(GameType gameType) {

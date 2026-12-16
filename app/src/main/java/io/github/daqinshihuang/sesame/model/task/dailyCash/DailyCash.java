@@ -20,17 +20,13 @@ import org.json.JSONObject;
 /**
  * 天天赚现金：签到 + 满 5 元领取。
  * <p>
- * 2026-12-15 修复：真机连续多轮都停在「缺少签到场景，停止本轮」。原因是服务端
- * {@code signStatusQuery} 的当日条目里场景字段名不叫 {@code sceneCode}（签到请求本身用的是
- * {@code signSceneCode}），旧代码取不到就直接 return，连带把后面的满额领取一起放弃了。
- * 现在改成多重键兼容 + 取不到只跳过签到，不再中断整轮。
+ * 签到请求用固定场景码 {@code SIGN_TASK_CENTER}（服务端当日条目实测无场景字段），
+ * 命中 {@code CAPTCHA_BLOCK} 风控则推到次日，只跳过签到、不中断整轮满额领取。
  */
 public final class DailyCash extends IsolatedRewardTask {
     private static final String TAG = DailyCash.class.getSimpleName();
     private static final String PREFIX = "alipay.membertangram.biz.rpc.newtaskcenter.";
     private static final String QUERY = "[{\"activityId\":\"SIGN_TASK_CENTER\",\"source\":\"sousuo\"}]";
-    /** 签到场景字段的候选键，服务端不同版本叫法不一样。 */
-    private static final String[] SCENE_KEYS = {"signSceneCode", "sceneCode", "signScene", "scene", "taskSceneCode"};
     private BooleanModelField checkIn;
     private BooleanModelField receiveCash;
 
@@ -92,21 +88,6 @@ public final class DailyCash extends IsolatedRewardTask {
             return Boolean.valueOf(((Number) raw).intValue() != 0);
         }
         return null;
-    }
-
-    /** 按候选键依次找签到场景。 */
-    private static String signScene(JSONObject day) {
-        for (String key : SCENE_KEYS) {
-            Object raw = day.opt(key);
-            if (raw == null || raw == JSONObject.NULL) {
-                continue;
-            }
-            String value = String.valueOf(raw).trim();
-            if (!value.isEmpty() && value.length() <= 128 && !"null".equals(value)) {
-                return value;
-            }
-        }
-        return "";
     }
 
     private static String cut(String s) {
