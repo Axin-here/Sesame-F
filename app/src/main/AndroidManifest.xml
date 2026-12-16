@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- miuix-blur(官方玻璃试点)声明 minSdk 33；本模块保持 minSdk 26。
+         官方组件内部以 isRuntimeShaderSupported() 判断，低版本自动走 fallback 半透明面，
+         与自研 LiquidGlass 的降级策略一致，故强制合并。 -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+
     <!--
       INTERNET：模块界面进程用于 GitHub 更新/安装包校验与 AI 助手对话、连接测试。
       AI 答题与各任务接口仍在注入的支付宝进程里请求，使用宿主自己的网络权限。

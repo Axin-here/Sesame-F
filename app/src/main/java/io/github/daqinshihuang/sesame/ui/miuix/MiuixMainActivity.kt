@@ -779,6 +779,8 @@ fun HomeTab(activity: MiuixMainActivity) {
         StatisticsTable(activity)
     }
     Spacer(Modifier.height(16.dp))
+    OfficialGlassDemo()
+    Spacer(Modifier.height(16.dp))
 }
 
 @Composable
