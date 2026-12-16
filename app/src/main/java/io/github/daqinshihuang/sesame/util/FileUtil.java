@@ -27,9 +27,15 @@ public class FileUtil {
     private static final Pattern USER_ID_PATTERN = Pattern.compile("[0-9A-Za-z_-]+");
     //路径
     public static final String CONFIG_DIRECTORY_NAME = "sesame-F";
-    public static final File MAIN_DIRECTORY_FILE = getMainDirectoryFile();
-    public static final File CONFIG_DIRECTORY_FILE = getConfigDirectoryFile();
-    public static final File LOG_DIRECTORY_FILE = getLogDirectoryFile();
+    // 共享目录（Android/media/<宿主>/sesame-F）在 Android 17 上可能整体不可读写。
+    // 降级时会把私有目录路径写进标记文件，下次进程启动在这里直接读出来，
+    // 保证 Log 的静态打印机构造时就已经指向可用目录（否则日志仍会写失败）。
+    public static volatile File MAIN_DIRECTORY_FILE = resolveMainDirectory();
+    public static volatile File CONFIG_DIRECTORY_FILE = getConfigDirectoryFile();
+    public static volatile File LOG_DIRECTORY_FILE = getLogDirectoryFile();
+    /** 共享目录是否可正常读写；false 表示已降级到宿主私有目录 */
+    private static volatile boolean sharedStorageUsable = true;
+    private static volatile boolean sharedStorageChecked = false;
     /** 宿主私有目录下的同名子目录，只放凭据类文件（令牌等），共享目录的替代 */
     private static volatile File privateDirectoryFile;
     /** UI 进程没有 UserIdMap.currentUid，用最近一次 ConfigV2.load 的账号定位其数据目录。 */
@@ -513,12 +519,188 @@ public class FileUtil {
         if (privateDirectoryFile != null || context == null) {
             return;
         }
+        initSharedStorage(context);
         File dir = new File(context.getFilesDir(), CONFIG_DIRECTORY_NAME);
         if (!dir.isDirectory() && !dir.mkdirs()) {
             Log.error("私有目录创建失败：" + dir);
             return;
         }
         privateDirectoryFile = dir;
+    }
+
+    /** 共享目录是否可用（false=已降级到宿主私有目录，模块界面读不到宿主侧新数据） */
+    public static boolean isSharedStorageUsable() {
+        return sharedStorageUsable;
+    }
+
+    /**
+     * 探测共享目录可读写性，不可用时降级到宿主私有目录。
+     *
+     * <p>Android 17 上宿主进程拿不到「所有文件访问」时，{@code Android/media/<宿主>/sesame-F}
+     * 会被 MediaProvider 判为不可访问：能建出 0 字节占位文件，但读写既有文件全部抛
+     * {@code FileNotFoundException}（日志里表现为 config_common.json 没有读取权限）。
+     * 这里用「建目录 → 写探针 → 回读 → 删除」做一次真实探测：
+     * 失败就依次改用宿主的外部私有目录、内部私有目录，保证任务与日志至少能落盘。
+     */
+    public static void initSharedStorage(Context context) {
+        if (sharedStorageChecked) {
+            return;
+        }
+        synchronized (FileUtil.class) {
+            if (sharedStorageChecked) {
+                return;
+            }
+            sharedStorageChecked = true;
+            // 始终探测「真正的共享目录」：本进程可能已经因为上次降级而用着私有目录
+            File shared = getMainDirectoryFile();
+            String reason = probeWritable(shared);
+            if (reason == null) {
+                // 共享目录恢复可用：清掉降级标记；本进程若是从标记的私有目录起步，这里切回去
+                deleteFallbackMarker();
+                if (!shared.equals(MAIN_DIRECTORY_FILE)) {
+                    useDirectory(shared);
+                    sharedStorageUsable = true;
+                    Log.record("共享目录已恢复，切回：" + shared);
+                }
+                return;
+            }
+            Log.error("共享目录不可读写：" + shared + "（" + reason + "）");
+
+            // 部分 ROM 的 Environment 路径带不可见字符，先用 Context 推出规范路径再试一次
+            File canonical = canonicalSharedDirectory(context);
+            if (canonical != null && !canonical.equals(shared) && probeWritable(canonical) == null) {
+                useDirectory(canonical);
+                sharedStorageUsable = true;
+                Log.record("共享目录已改用规范路径：" + canonical);
+                return;
+            }
+
+            File fallback = null;
+            try {
+                File ext = context == null ? null : context.getExternalFilesDir(null);
+                if (ext != null) {
+                    File candidate = new File(ext, CONFIG_DIRECTORY_NAME);
+                    if (probeWritable(candidate) == null) {
+                        fallback = candidate;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (fallback == null) {
+                try {
+                    File inner = context == null ? null : new File(context.getFilesDir(), CONFIG_DIRECTORY_NAME);
+                    if (inner != null && probeWritable(inner) == null) {
+                        fallback = inner;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (fallback == null) {
+                Log.error("私有目录也不可写，配置与日志将无法保存");
+                return;
+            }
+            useDirectory(fallback);
+            sharedStorageUsable = false;
+            writeFallbackMarker(fallback);
+            Log.record("已切换到宿主私有目录：" + fallback + "（共享目录不可用，模块界面将读不到宿主侧新数据）");
+        }
+    }
+
+    private static void useDirectory(File dir) {
+        MAIN_DIRECTORY_FILE = dir;
+        CONFIG_DIRECTORY_FILE = getConfigDirectoryFile();
+        LOG_DIRECTORY_FILE = getLogDirectoryFile();
+    }
+
+    /** 由 Context 的外部目录反推 /storage/emulated/0/Android，再拼出规范的共享目录 */
+    private static File canonicalSharedDirectory(Context context) {
+        try {
+            File ext = context == null ? null : context.getExternalFilesDir(null);
+            // …/Android/data/<包名>/files → …/Android/data → …/Android
+            File android = ext == null ? null : ext.getParentFile() == null ? null
+                    : ext.getParentFile().getParentFile() == null ? null
+                    : ext.getParentFile().getParentFile().getParentFile();
+            if (android == null) {
+                return null;
+            }
+            return new File(new File(new File(android, "media"), ClassUtil.PACKAGE_NAME), CONFIG_DIRECTORY_NAME);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 降级标记：记录私有目录绝对路径，供下次启动在 Log 初始化前直接采用 */
+    private static File getFallbackMarkerFile() {
+        try {
+            int userId = android.os.Process.myUid() / 100000;
+            File dir = new File("/data/user/" + userId + "/" + ClassUtil.PACKAGE_NAME + "/files/" + CONFIG_DIRECTORY_NAME);
+            return new File(dir, "storage_fallback.txt");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void writeFallbackMarker(File dir) {
+        try {
+            File marker = getFallbackMarkerFile();
+            if (marker != null) {
+                write2File(dir.getAbsolutePath(), marker);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void deleteFallbackMarker() {
+        try {
+            File marker = getFallbackMarkerFile();
+            if (marker != null && marker.exists()) {
+                marker.delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 启动时确定主目录：有降级标记且目录可用就直接用私有目录，否则用共享目录 */
+    private static File resolveMainDirectory() {
+        try {
+            File marker = getFallbackMarkerFile();
+            if (marker != null && marker.exists()) {
+                String path = readFromFile(marker).trim();
+                if (!path.isEmpty()) {
+                    File dir = new File(path);
+                    if (dir.isDirectory() || dir.mkdirs()) {
+                        return dir;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return getMainDirectoryFile();
+    }
+
+    /** 返回 null 表示可读写，否则返回失败原因 */
+    private static String probeWritable(File dir) {
+        try {
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+                return "无法创建目录";
+            }
+            File probe = new File(dir, ".write_probe");
+            probe.delete();
+            if (!probe.createNewFile()) {
+                return "无法创建文件";
+            }
+            if (!write2File("ok", probe)) {
+                return "无法写入";
+            }
+            String back = readFromFile(probe);
+            probe.delete();
+            if (!"ok".equals(back.trim())) {
+                return "回读失败";
+            }
+            return null;
+        } catch (Throwable t) {
+            return t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
     }
 
     /** 本地 HTTP 鉴权令牌：首次启动随机生成，之后复用（硬编码会随 APK 分发泄漏） */

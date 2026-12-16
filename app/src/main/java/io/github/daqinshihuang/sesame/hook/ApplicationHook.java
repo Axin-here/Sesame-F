@@ -954,6 +954,13 @@ public class ApplicationHook {
             return;
         }
         context = baseContext;
+        // 尽早探测共享存储：Android 17 上宿主可能整体读写不了
+        // Android/media/<宿主>/sesame-F，探测失败要在任何日志/配置读写之前切到私有目录
+        try {
+            FileUtil.initSharedStorage(context);
+        } catch (Throwable t) {
+            Log.err(TAG, "initSharedStorage err:", t);
+        }
         try {
             alipayVersion = new AlipayVersion(context.getPackageManager()
                     .getPackageInfo(context.getPackageName(), 0).versionName);
