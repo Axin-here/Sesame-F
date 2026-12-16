@@ -873,6 +873,78 @@ public class AntForestRpcCall {
         return ApplicationHook.requestString("alipay.antforest.forest.h5.queryPvpHomeInfo", args);
     }
 
+    /* ==================== 1V1 能量挑战：匹配 / 战绩 / 能量补给站竞猜 ==================== */
+
+    /** 发起 1V1 匹配（服务端按当前能量池自动配对手） */
+    public static String matchEnergyChallenge() {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("source", "chInfo_ch_appcenter__chsub_9patch");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.matchEnergyChallenge", "[" + jo + "]");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static String queryPvpBattleRecords(int pageSize) {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("pageSize", Math.max(1, pageSize));
+            jo.put("source", "chInfo_ch_appcenter__chsub_9patch");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.queryPvpBattleRecords", "[" + jo + "]");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 竞猜题目：adId / adSlotId 必须用 pvp 首页 quizAdSlotInfo 下发的原值 */
+    public static String queryPvpQuizContent(String adId, String adSlotId) {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("adId", adId);
+            jo.put("adSlotId", adSlotId);
+            jo.put("fromAct", "pvp_home_energy_supply_station");
+            jo.put("source", "pvpHome");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.ad.queryAdContent", "[" + jo + "]");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 提交竞猜答案：userAnswer 是选项的 answerId，不是选项文本 */
+    public static String submitPvpQuizAnswer(String adId, String questionId, String answerId) {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("adId", adId);
+            jo.put("questionId", questionId);
+            jo.put("userAnswer", answerId);
+            jo.put("fromAct", "pvp_home_energy_supply_station");
+            jo.put("source", "pvpHome");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.ad.submitQuizAnswer", "[" + jo + "]");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 竞猜奖品回查：按业务号查抽奖结果 */
+    public static String queryPvpQuizReward(String outBizNo) {
+        try {
+            JSONObject extInfo = new JSONObject();
+            JSONArray bizIds = new JSONArray();
+            bizIds.put(outBizNo);
+            extInfo.put("welfareLotteryBizIdList", bizIds);
+            extInfo.put("welfareLotterySceneCode", "ANTFOREST_1v1BATTLE_DRAW");
+            JSONObject jo = new JSONObject();
+            jo.put("queryBizType", "queryWelfareLotteryResult");
+            jo.put("extInfo", extInfo.toString());
+            jo.put("source", "chInfo_ch_appcenter__chsub_9patch");
+            jo.put("version", "20270201");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.queryMiscInfo", "[" + jo + "]");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     public static String queryOptionalPlay() {
         String args1 = "[{\"bizType\":\"ANTFOREST\",\"commonDegradeFilterRequest\":{\"appMode\":\"normal\",\"deviceLevel\":\"high\",\"platform\":\"Android\",\"unityDeviceLevel\":\"high\"},\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"],\"recentAppRecordList\":[],\"requestType\":\"RPC\",\"sceneCode\":\"ANTFOREST_COMMON\",\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]";
         return ApplicationHook.requestString("com.alipay.charitygamecenter.queryOptionalPlay", args1);

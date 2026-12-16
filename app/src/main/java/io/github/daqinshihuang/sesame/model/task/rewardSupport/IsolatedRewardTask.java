@@ -200,6 +200,12 @@ public abstract class IsolatedRewardTask extends ModelTask {
         private String getClassKey() {
             return IsolatedRewardTask.this.getClass().getSimpleName();
         }
+
+        /** 把本模型下一轮的允许时间推到 24 小时后（命中风控时用，避免反复撞校验）。 */
+        public void postponeOneDay() {
+            this.state.put(IsolatedRewardTask.this.nextKey(),
+                    Long.valueOf(System.currentTimeMillis() + 86400000));
+        }
     }
 
     private static final class Stopped extends Exception {

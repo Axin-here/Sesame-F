@@ -3980,6 +3980,10 @@ public final class MiniGameVendorReporter {
         return request("POST", url, body, headers);
     }
 
+    private static String get(String url, Map<String, String> headers) throws Exception {
+        return request("GET", url, "", headers);
+    }
+
     private static String request(String method, String url, String body,
                                   Map<String, String> headers) throws Exception {
         // 完整提交数据（链接 + 请求头 + 请求体）与完整响应（状态码 + 响应体）写入 debug，

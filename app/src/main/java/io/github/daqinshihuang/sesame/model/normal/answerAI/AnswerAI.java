@@ -670,7 +670,17 @@ public class AnswerAI extends Model {
             } else {
                 Log.record("AI🧠未启用或未配置，不使用AI作答");
             }
-            // AI 不可用、未返回有效答案时统一兜底取第一个选项，并记录原因便于排查
+            // AI 未启用/未配置接口地址或令牌、或未返回有效答案时，改用百度搜索答案
+            if (answerStr.isEmpty() && !answerList.isEmpty()) {
+                String baiduAnswer = BaiduAnswerSearch.searchAnswer(text, answerList);
+                if (!baiduAnswer.isEmpty()) {
+                    answerStr = baiduAnswer;
+                    Log.record("百度搜索🤖[" + answerStr + "]");
+                } else {
+                    Log.record("百度搜索未命中答案");
+                }
+            }
+            // 百度搜索也未命中时统一兜底取第一个选项，并记录原因便于排查
             if (answerStr.isEmpty() && !answerList.isEmpty()) {
                 answerStr = answerList.get(0);
                 Log.record("兜底回答🤖[" + answerStr + "]");

@@ -634,6 +634,17 @@ public class Log {
         debugLogger.d(withUser(s));
     }
 
+    /** 详细过程日志：仅在开启「运行日志」时落盘，避免把分类页刷成长文本。 */
+    public static void detail(String s) {
+        try {
+            if (!io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog()) {
+                return;
+            }
+            runtimeLogger.i(withUser(s));
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 手动监控不依赖 PC 调试；写入前再次读开关，停止后连在途回调也不会落盘。 */
     public static void capture(String s) {
         try {

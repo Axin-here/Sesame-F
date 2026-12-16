@@ -223,6 +223,7 @@ public class AntForestV2 extends ModelTask {
     private BooleanModelField ACTIVITYForestHuntHelp;
 
     private BooleanModelField energyPvp;
+    private BooleanModelField pvpQuiz;
 
     @Override
     public ModelFields getFields() {
@@ -235,6 +236,9 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(CollectSelfEnergyThreshold = new IntegerModelField("CollectSelfEnergyThreshold", "收单个能量球阈值(0不限制)", 0, 0, 10000));
         modelFields.addField(pkEnergy = new BooleanModelField("pkEnergy", "Pk榜收取 | 开关", false));
         modelFields.addField(energyPvp = new BooleanModelField("energyPvp", "1V1能量挑战 | 开关", false));
+        modelFields.addField(pvpQuiz = new BooleanModelField("pvpQuiz", "1V1能量补给站 | 每日竞猜", true)
+                .setDependsOn("energyPvp")
+                .setDescription("在1V1能量补给站浇水若干克能量答一题换奖品；题目优先由「AI答」自定义AI作答，未配置接口地址/令牌等时自动改用百度搜索答案"));
         modelFields.addField(collectWateringBubble = new BooleanModelField("collectWateringBubble", "收取金球", false));
         modelFields.addField(wateredFriendList = new SelectAndCountModelField("wateredFriendList", "统计 | 应被好友浇水", new LinkedHashMap<>(), AlipayUser::getList, "请填写被浇水次数(用于核对金球)", 1, 3));
         modelFields.addField(collectRobExpandEnergyEnable = new BooleanModelField("collectRobExpandEnergyEnable", "倍卡额外能量", true));
@@ -683,6 +687,10 @@ public class AntForestV2 extends ModelTask {
                     if (AntForestPvp.updateUserConfigEnergyPvp()) {
                         AntForestPvp.queryPvpHomeInfo();
                         AntForestPvp.receivePvpRewards();
+                        AntForestPvp.matchPvpIfIdle();
+                        if (Boolean.TRUE.equals(pvpQuiz.getValue())) {
+                            AntForestPvp.pvpQuiz();
+                        }
                     }
 
                 }

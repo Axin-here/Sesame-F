@@ -114,6 +114,20 @@ public final class FriendAddRunner {
         return n.contains("profile") || n.contains("userinfo") || n.contains("userdetail");
     }
 
+    /**
+     * 会员任务中心（赚现金 / 天天赚现金 所在的会员塔活动）RPC。
+     *
+     * <p>只在「调试日志」打开时记录，用来先把小区业务（签到、任务列表、领奖）的真实
+     * 方法名和参数结构抓出来，再决定哪些能自动做。
+     */
+    private static boolean isMemberTaskMethod(String name) {
+        if (name == null) {
+            return false;
+        }
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        return n.contains("newtaskcenter") || n.contains("membertangram");
+    }
+
     private static final String[] REQ_FIELDS = {
             "targetUserId", "alipayAccount", "source", "message", "bizType",
             "remarkName", "showRealName", "creator", "notShareMoments", "unusual",
@@ -231,6 +245,14 @@ public final class FriendAddRunner {
                                     writeSample("profileReq.txt", called.getName(), sb.toString());
                                     return;
                                 }
+                                if (isMemberTaskMethod(called.getName())) {
+                                    String dump = dumpDeep(findReqArg(p.args), 1);
+                                    if (dump != null && dump.length() > 3000) {
+                                        dump = dump.substring(0, 3000) + "...(truncated)";
+                                    }
+                                    Log.detail("[TASK-REQ] method=" + called.getName() + "\n" + dump);
+                                    return;
+                                }
                                 if (!isFriendAddMethod(called.getName())) {
                                     return;
                                 }
@@ -265,6 +287,15 @@ public final class FriendAddRunner {
                                     }
                                     Log.debug("[PROFILE-RESP] method=" + called.getName() + "\n" + dump);
                                     writeProfileSample(called.getName(), dump);
+                                    return;
+                                }
+                                if (isMemberTaskMethod(called.getName())) {
+                                    Object ret = p.getResult();
+                                    String dump = dumpDeep(ret, 0);
+                                    if (dump != null && dump.length() > 4000) {
+                                        dump = dump.substring(0, 4000) + "...(truncated)";
+                                    }
+                                    Log.detail("[TASK-RESP] method=" + called.getName() + "\n" + dump);
                                     return;
                                 }
                                 if (!isFriendAddMethod(called.getName())) {

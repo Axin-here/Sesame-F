@@ -430,4 +430,49 @@ public class AntOrchardRpcCall {
     public static String submitDrawGameEvent(String a, String b, long c, Object d) {
         return "";
     }
+
+    /* ============ 互通美食 / 回访奖励 / 小队亲密度 / 兔子自产肥料 ============ */
+
+    /** 新版本接口（互通美食、亲密度、兔子快照等）使用的版本号 */
+    private static final String RPC_VERSION_NEW = "20260721.01";
+
+    /** 回访奖励专用版本与入口标识（抓包原文 version=20261022.01、diversionSource=patch9Visit） */
+    public static final String VISIT_AWARD_VERSION = "20261022.01";
+    public static final String VISIT_AWARD_DIVERSION = "patch9Visit";
+    public static final String VISIT_AWARD_SOURCE = "ch_appcenter__chsub_9patch";
+
+    /** 互通美食联动任务查询：source 决定服务端是否下发 rightsSendTask */
+    public static String orchardLazyIndexForCuisine() {
+        return ApplicationHook.requestString("com.alipay.antorchard.orchardLazyIndex",
+                "[{\"appMode\":\"normal\",\"canAddHome\":false,\"currentPlantScene\":\"main\","
+                        + "\"diversionSource\":\"DEFAULT\",\"hasWaitExchange\":false,"
+                        + "\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
+                        + "\"source\":\"ZHUANGYUAN_QIPAO_GJSL\",\"version\":\"" + RPC_VERSION_NEW + "\"}]");
+    }
+
+    /** 互通美食任务专用施肥：单次、非批量，带设备指纹；与普通施肥的 source 区分开 */
+    public static String spreadManureForCuisine(String wua) {
+        String wuaField = (wua == null || wua.isEmpty()) ? "" : ",\"wua\":\"" + wua + "\"";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure",
+                "[{\"plantScene\":\"main\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
+                        + "\"source\":\"ZHUANGYUAN_QIPAO_GJSL\",\"useBatchSpread\":false,"
+                        + "\"version\":\"" + RPC_VERSION_NEW + "\"" + wuaField + "}]");
+    }
+
+    /** 回访奖励探测请求（canCollect/needManualReceive/manureCount），不带 manualReceive */
+    public static String queryOrchardVisitAward() {
+        String requestData = "[{\"diversionSource\":\"" + VISIT_AWARD_DIVERSION
+                + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"" + VISIT_AWARD_SOURCE
+                + "\",\"version\":\"" + VISIT_AWARD_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardVisitAward", requestData);
+    }
+
+    /** 回访奖励手动领取：仅当探测回包 canCollect=true 且 needManualReceive=true 时才发 */
+    public static String receiveOrchardVisitAwardManual() {
+        String requestData = "[{\"diversionSource\":\"" + VISIT_AWARD_DIVERSION + "\",\"manualReceive\":true,"
+                + "\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"" + VISIT_AWARD_SOURCE
+                + "\",\"version\":\"" + VISIT_AWARD_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardVisitAward", requestData);
+    }
+
 }
