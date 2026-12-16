@@ -67,44 +67,43 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.BackdropEffectScope
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.colorControls
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
-import com.kyant.backdrop.shadow.Shadow
 import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
 import io.github.daqinshihuang.sesame.ui.glass.GlassSpringSpec
-import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextFieldColors
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassRefract
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.GlassStyle
+import top.yukonga.miuix.kmp.material.GlassStyles
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 液态玻璃：Kyant0/AndroidLiquidGlass 提供真实背景采样、磨砂、折射、高光与投影，
- * 本项目保留统一的卡片容器和底栏拖拽手势。
+ * 液态玻璃：MIUIX 官方 miuix-glass / miuix-blur 提供背景采样、磨砂、折射、高光与投影，
+ * 本项目保留统一的卡片容器、底栏液滴拖拽手势与档位开关（换引擎、保接口）。
  *
- * - Android 12+：背景中性化 + blur，避免页面底色在玻璃内产生色偏；
- * - Android 13+ 增强档：额外启用 lens 边缘折射与厚度，不启用色散彩边；
+ * - Android 13+：官方 glassPanel 真玻璃，视觉参数由官方 GlassStyles 维护；
+ * - 增强档开启折射光照（shading），标准档关闭；
  * - 低版本、独立页面或关闭玻璃时，静默降级为原模拟圆角样式。
+ * 自研 kyant 实现见归档分支 archive/kyant-liquid-glass（docs/液态玻璃迁移与回滚.md）。
  */
 /**
  * 液态玻璃档位：
- * - [STANDARD] 在 Android 12+ 使用真实背景采样、增饱和与磨砂；
- * - [ENHANCED] 在 Android 13+ 额外启用边缘折射、厚度与色散；
- * - 不支持 RenderEffect 的设备自动退回半透明渐变、描边与柔光。
+ * - [STANDARD] 官方真玻璃（Android 13+）关闭折射；低版本降级为半透明渐变、描边与柔光；
+ * - [ENHANCED] 官方真玻璃 + 边缘折射与光照（Android 13+）；
+ * - 不支持 RuntimeShader 的设备自动退回半透明渐变、描边与柔光。
  */
 enum class GlassLevel(val code: Int, val label: String, val summary: String) {
     OFF(0, "关闭", "卡片与底栏使用不透明纯色"),
-    STANDARD(1, "标准", "半透明渐变、描边与顶部柔光，所有系统版本可用"),
-    ENHANCED(2, "增强", "标准效果 + 底栏真实背景模糊（Android 12+）");
+    STANDARD(1, "标准", "真实背景磨砂（Android 13+），低版本半透明渐变"),
+    ENHANCED(2, "增强", "标准效果 + 边缘折射与光照（Android 13+）");
 
     companion object {
         fun fromCode(code: Int): GlassLevel = entries.firstOrNull { it.code == code } ?: ENHANCED
@@ -176,9 +175,9 @@ object LiquidGlass {
     var floatingNavEnabled by mutableStateOf(true)
         private set
 
-    /** 设备是否支持玻璃效果（API 31+ 且能创建 RenderEffect） */
+    /** 官方真玻璃是否可用（miuix-blur 引擎，API 33+ 且支持 RuntimeShader） */
     val supported: Boolean by lazy {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Api31.canBlur()
+        Build.VERSION.SDK_INT >= 33 && runCatching { isRuntimeShaderSupported() }.getOrDefault(false)
     }
 
     /** 设备是否支持 Monet 动态取色（Android 12+） */
@@ -244,9 +243,9 @@ object LiquidGlass {
         GlassLevel.ENHANCED -> GlassSpec(0.36f, 0.36f, 1.00f, 0.55f)
     }
 
-    /** 仅在支持时返回模糊效果；调用方需判空 */
+    /** 仅在支持时返回模糊效果（GlassSurface 顶栏的系统 RenderEffect 路径，API 31+）；调用方需判空 */
     internal fun blurEffect(radius: Float): ComposeRenderEffect? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supported) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Api31.canBlur()) {
             runCatching { Api31.blur(radius) }.getOrNull()
         } else {
             null
@@ -265,26 +264,18 @@ object LiquidGlass {
     }
 }
 
-/** 库要求的固定顺序：颜色滤镜 → 背景模糊 → 边缘折射。 */
-private fun BackdropEffectScope.liquidGlassEffects(
-    blurRadius: Dp,
-    refract: Boolean,
-    brightness: Float,
-    saturation: Float,
-    refractionScale: Float = 1f
-) {
-    // 降低页面底色色偏，同时提亮暗色内容被模糊后形成的灰云，保留玻璃后的层次。
-    colorControls(brightness = brightness, saturation = saturation)
-    blur(blurRadius.toPx())
-    if (refract && GlassSupport.canRefract) {
-        val refractionHeight = LiquidGlass.refraction.dp.dp.toPx() * refractionScale
-        lens(
-            refractionHeight = refractionHeight,
-            refractionAmount = refractionHeight * 2f,
-            depthEffect = true,
-            chromaticAberration = false
-        )
+/**
+ * 官方玻璃样式：深浅色取官方预置，折射档位映射为官方 ior（折射率）。
+ * 视觉参数此后由 MIUIX 官方维护，跟随官方升级自动获得渲染优化。
+ */
+internal fun liquidGlassStyle(dark: Boolean): GlassStyle {
+    val base = if (dark) GlassStyles.CommonMediumRegularDark else GlassStyles.CommonMediumRegularLowLight
+    val ior = when (LiquidGlass.refraction) {
+        GlassRefraction.WEAK -> 1.2f
+        GlassRefraction.MEDIUM -> 1.45f
+        GlassRefraction.STRONG -> 1.8f
     }
+    return base.copy(refract = GlassRefract(ior = ior))
 }
 
 /**
@@ -312,95 +303,14 @@ fun GlassCardColumn(
     val density = LocalDensity.current
 
     val glassModifier = if (realGlass) {
-        Modifier.drawBackdrop(
+        // 官方管线：背景采样 + 磨砂 + 边缘光照 + 投影由 glassPanel 统一渲染；
+        // 标准档关闭折射光照（shading=false），增强档开启。
+        Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
-            shape = { shape },
-            effects = {
-                liquidGlassEffects(
-                    blurRadius = 2.dp,
-                    refract = level == GlassLevel.ENHANCED,
-                    brightness = 0f,
-                    saturation = 0.65f,
-                    refractionScale = 1.4f
-                )
-            },
-            highlight = {
-                Highlight(
-                    width = 1.8.dp,
-                    blurRadius = 1.2.dp,
-                    alpha = if (dark) 0.60f else 1f
-                )
-            },
-            shadow = if (showShadow) {
-                {
-                    Shadow(
-                        radius = 18.dp,
-                        offset = DpOffset(0.dp, 6.dp),
-                        color = Color.Black.copy(alpha = if (dark) 0.24f else 0.10f)
-                    )
-                }
-            } else {
-                null
-            },
-            innerShadow = if (dark) {
-                {
-                    InnerShadow(
-                        radius = 14.dp,
-                        offset = DpOffset(0.dp, (-8).dp),
-                        color = Color.Black.copy(alpha = 0.18f)
-                    )
-                }
-            } else {
-                // 浅色卡片不做内阴影：大卡片上会压出一条灰色云雾，看着像不明暗块
-                null
-            },
-            onDrawSurface = {
-                val radius = 24.dp.toPx()
-                val corner = CornerRadius(radius)
-                // 只用自上而下的一层极淡白高光：不再用径向渐变，
-                // 否则在长卡片上会形成一大片从左上到右下的灰色云雾。
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        if (dark) {
-                            listOf(
-                                Color.White.copy(alpha = 0.10f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.10f)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.20f),
-                                Color.White.copy(alpha = 0.06f),
-                                Color.White.copy(alpha = 0.02f)
-                            )
-                        }
-                    ),
-                    cornerRadius = corner
-                )
-                // 描边：上缘白高光、下缘中性灰，边界完整且比纯白更清晰
-                val strokeW = 1.dp.toPx()
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        if (dark) {
-                            listOf(
-                                Color.White.copy(alpha = 0.50f),
-                                Color.White.copy(alpha = 0.12f),
-                                Color.White.copy(alpha = 0.32f)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.95f),
-                                Color(0xFFC3CBD8).copy(alpha = 0.55f),
-                                Color.White.copy(alpha = 0.72f)
-                            )
-                        }
-                    ),
-                    topLeft = Offset(strokeW / 2f, strokeW / 2f),
-                    size = Size(size.width - strokeW, size.height - strokeW),
-                    cornerRadius = CornerRadius((radius - strokeW / 2f).coerceAtLeast(0f)),
-                    style = Stroke(strokeW)
-                )
-            }
+            shape = GlassShape(cornerRadius = 24.dp),
+            style = liquidGlassStyle(dark),
+            shading = level == GlassLevel.ENHANCED,
+            shadow = if (showShadow) GlassShadows.Regular else null
         )
     } else {
         // Android 12 以下、独立页面或关闭玻璃时保留原模拟样式。
@@ -608,76 +518,20 @@ fun FloatingGlassNavBar(
     val density = LocalDensity.current
 
     // 整条底栏是悬浮玻璃胶囊；选中项胶囊再叠加一层更亮的凸起液玻。
-    val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
+    val canRefract = level == GlassLevel.ENHANCED
 
     // 单一液滴状态提升到外层，便于「整条底栏随按压一起膨胀」
     val dropletState = remember(items.size) { DropletBarState(items.size) }
     val dropletScope = rememberCoroutineScope()
 
     val barModifier = if (realGlass) {
-        Modifier.drawBackdrop(
+        // 官方管线：整栏柔和磨砂（shading=false，文字不被拉成波浪），折射只给选中液滴。
+        Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
-            shape = { shape },
-            effects = {
-                // c001apk 的整栏以柔和磨砂为主；折射只给选中液滴，避免文字被拉成波浪。
-                liquidGlassEffects(
-                    blurRadius = 3.dp,
-                    refract = false,
-                    brightness = 0.06f,
-                    saturation = 0.65f
-                )
-            },
-            highlight = {
-                Highlight(
-                    width = 1.dp,
-                    blurRadius = 0.6.dp,
-                    alpha = if (darkGlass) 0.50f else 0.90f
-                )
-            },
-            shadow = {
-                Shadow(
-                    radius = 20.dp,
-                    color = Color.Black.copy(alpha = if (darkGlass) 0.26f else 0.14f)
-                )
-            },
-            onDrawSurface = {
-                // 轻薄磨砂层用来压住文字干扰；不再有整栏折射与厚白边。
-                drawRect(Color.White.copy(alpha = if (darkGlass) 0.03f else 0.06f))
-                // 顶部一层短促的玻璃高光：只提亮上缘，不覆盖中下部，文字依然清晰透出。
-                drawRect(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (darkGlass) 0.10f else 0.18f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.55f
-                    )
-                )
-                val strokeW = 0.8.dp.toPx()
-                val radius = size.height * 0.5f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        if (darkGlass) {
-                            listOf(
-                                Color.White.copy(alpha = 0.30f),
-                                Color.White.copy(alpha = 0.08f),
-                                Color.White.copy(alpha = 0.20f)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.70f),
-                                Color(0xFFB8C4D4).copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.55f)
-                            )
-                        }
-                    ),
-                    topLeft = Offset(strokeW / 2f, strokeW / 2f),
-                    size = Size(size.width - strokeW, size.height - strokeW),
-                    cornerRadius = CornerRadius(radius),
-                    style = Stroke(strokeW)
-                )
-            }
+            shape = GlassShape(cornerRadius = 32.dp),
+            style = liquidGlassStyle(darkGlass),
+            shading = false,
+            shadow = GlassShadows.Regular
         )
     } else {
         Modifier
@@ -962,76 +816,14 @@ private fun DropletOverlay(
     val realGlass = glass && backdrop != null && LiquidGlass.supported
 
     val dropletModifier = if (realGlass) {
-        Modifier.drawBackdrop(
+        // 官方管线：折射集中在液滴边缘（shading=canRefract），静止时也有完整玻璃面。
+        Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
-            shape = { shape },
-            effects = {
-                // 折射集中在液滴边缘，中心由浅亮玻璃层保持干净。
-                liquidGlassEffects(
-                    blurRadius = 3.dp,
-                    refract = canRefract,
-                    brightness = 0f,
-                    saturation = 0.65f,
-                    refractionScale = 0.20f
-                )
-            },
-            highlight = {
-                Highlight(
-                    width = 1.2.dp,
-                    blurRadius = 0.8.dp,
-                    alpha = if (darkGlass) 0.55f else 1f
-                )
-            },
-            shadow = {
-                Shadow(
-                    radius = 16.dp,
-                    color = Color.Black.copy(alpha = if (darkGlass) 0.20f else 0.16f)
-                )
-            },
-            onDrawSurface = {
-                val p = state.progress
-                // 比整条底栏更亮，但仍保持透明；一抹主题色用来表达选中态。
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(
-                                alpha = (if (darkGlass) 0.12f else 0.28f) * capsuleAlpha * highlightFactor
-                            ),
-                            Color.Transparent,
-                            Color.White.copy(
-                                alpha = (if (darkGlass) 0.04f else 0.06f) * capsuleAlpha * highlightFactor
-                            )
-                        )
-                    )
-                )
-                if (p > 0f) {
-                    drawRect(Color.White.copy(alpha = 0.16f * p * highlightFactor))
-                    drawRect(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.36f * p * highlightFactor),
-                                Color.Transparent
-                            ),
-                            startY = 0f,
-                            endY = size.height * 0.55f
-                        )
-                    )
-                }
-                val strokeW = 1.dp.toPx()
-                val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.90f * capsuleAlpha * borderFactor),
-                            Color.White.copy(alpha = (0.12f + 0.12f * p) * capsuleAlpha * borderFactor)
-                        )
-                    ),
-                    topLeft = Offset(strokeW / 2f, strokeW / 2f),
-                    size = Size(size.width - strokeW, size.height - strokeW),
-                    cornerRadius = CornerRadius(radius),
-                    style = Stroke(strokeW)
-                )
-            }
+            shape = GlassShape(cornerRadius = 32.dp),
+            style = liquidGlassStyle(darkGlass),
+            alpha = capsuleAlpha,
+            shading = canRefract,
+            shadow = GlassShadows.Regular
         )
     } else {
         Modifier
@@ -1126,52 +918,17 @@ fun GlassCapsule(
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.35f
     val realGlass = level != GlassLevel.OFF && backdrop != null && LiquidGlass.supported
-    val canRefract = level == GlassLevel.ENHANCED && GlassSupport.canRefract
+    val canRefract = level == GlassLevel.ENHANCED
     val shape = remember { RoundedCornerShape(percent = 50) }
 
     val capsuleModifier = if (realGlass) {
-        Modifier.drawBackdrop(
+        // 官方管线：背景磨砂 + 边缘光照；不画投影（标签间距小，投影会被行边界裁掉）
+        Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
-            shape = { shape },
-            effects = {
-                liquidGlassEffects(
-                    blurRadius = 3.dp,
-                    refract = canRefract,
-                    brightness = 0f,
-                    saturation = 0.65f,
-                    refractionScale = 0.20f
-                )
-            },
-            highlight = {
-                Highlight(
-                    width = 1.2.dp,
-                    blurRadius = 0.8.dp,
-                    alpha = if (dark) 0.55f else 1f
-                )
-            },
-            // 不画投影：分类/标签胶囊间距很小，投影会被行边界裁掉，在周围留下一圈暗色残留
-            onDrawSurface = {
-                // 浅亮玻璃面：上缘更亮、下缘收暗，中间留空让身后文字透出
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (dark) 0.12f else 0.26f),
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (dark) 0.04f else 0.06f)
-                        )
-                    )
-                )
-                val strokeW = 1.dp.toPx()
-                val radius = (minOf(size.width, size.height) - strokeW) * 0.5f
-                // 与搜索框一致的一整圈中性描边：胶囊轮廓完整，不会只剩一道灰色弧线
-                drawRoundRect(
-                    color = scheme.onSurface.copy(alpha = if (dark) 0.30f else 0.12f),
-                    topLeft = Offset(strokeW / 2f, strokeW / 2f),
-                    size = Size(size.width - strokeW, size.height - strokeW),
-                    cornerRadius = CornerRadius(radius),
-                    style = Stroke(strokeW)
-                )
-            }
+            shape = GlassShape(cornerRadius = 24.dp),
+            style = liquidGlassStyle(dark),
+            shading = canRefract,
+            shadow = null
         )
     } else {
         Modifier

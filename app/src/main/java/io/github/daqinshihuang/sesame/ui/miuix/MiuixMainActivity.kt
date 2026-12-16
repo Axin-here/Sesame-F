@@ -83,9 +83,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import io.github.daqinshihuang.sesame.R
 import io.github.daqinshihuang.sesame.data.Agreement
 import io.github.daqinshihuang.sesame.data.AppConfig
@@ -540,14 +539,11 @@ fun MainScreen(activity: MiuixMainActivity) {
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pageBackground = MiuixTheme.colorScheme.surface
-    // 底栏采样真实滚动内容；底栏是内容层的兄弟节点，不会录进快照。
-    val contentBackdrop = rememberLayerBackdrop {
-        drawRect(pageBackground)
-        drawContent()
-    }
-    // 卡片不能消费自己所在的 LayerBackdrop：录制页面时再次绘制该图层会形成自引用并崩溃。
-    // 页面本身是纯色底，因此用独立 CanvasBackdrop 提供同样的真实模糊/折射采样源。
-    val cardBackdrop = rememberCanvasBackdrop { drawRect(pageBackground) }
+    // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
+    val contentBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
+    // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
+    // 页面本身是纯色底，用独立采样层提供同样的真实模糊/折射采样源。
+    val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
     val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.supported
 
     Scaffold(
@@ -778,8 +774,6 @@ fun HomeTab(activity: MiuixMainActivity) {
     CardColumn {
         StatisticsTable(activity)
     }
-    Spacer(Modifier.height(16.dp))
-    OfficialGlassDemo()
     Spacer(Modifier.height(16.dp))
 }
 

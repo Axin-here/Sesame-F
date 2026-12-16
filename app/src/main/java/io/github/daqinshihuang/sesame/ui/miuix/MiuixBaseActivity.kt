@@ -24,10 +24,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.core.view.WindowCompat
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.util.LanguageUtil
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -97,10 +97,10 @@ open class MiuixBaseActivity : AppCompatActivity() {
                             isAppearanceLightNavigationBars = !darkTheme
                         }
                     }
-                    // 子页面与首页同源：用页面底色生成卡片采样层，让 GlassCardColumn 走真实
-                    // drawBackdrop（凸面光照 + 折射 + 悬浮投影），而不是退化成旧的模拟卡片。
+                    // 子页面与首页同源：官方 rememberLayerBackdrop 以页面底色为采样层，
+                    // 让 GlassCardColumn 走官方 glassPanel 真玻璃（33+），低版本自动降级模拟卡。
                     val pageBackground = MiuixTheme.colorScheme.surface
-                    val cardBackdrop = rememberCanvasBackdrop { drawRect(pageBackground) }
+                    val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
                     // 全局移除点按波纹/指示气泡：Miuix 组件读取 LocalIndication.current，
                     // 在内层主题内提供 NoIndication，让底栏与界面的点按反馈更纯净，贴近 c001apk。
                     CompositionLocalProvider(
