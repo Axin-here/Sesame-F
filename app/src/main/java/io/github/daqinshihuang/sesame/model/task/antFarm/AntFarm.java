@@ -5122,43 +5122,6 @@ public class AntFarm extends ModelTask {
         }
     }
 
-    /**
-     * 时间差格式化
-     */
-    private String formatDuration(long diffMillis) {
-        long absSeconds = Math.abs(diffMillis) / 1000;
-
-        long value;
-        String unit;
-        if (absSeconds < 60) {
-            value = absSeconds;
-            unit = "秒";
-        } else if (absSeconds < 3600) {
-            value = absSeconds / 60;
-            unit = "分钟";
-        } else if (absSeconds < 86400) {
-            value = absSeconds / 3600;
-            unit = "小时";
-        } else if (absSeconds < 2592000) {
-            value = absSeconds / 86400;
-            unit = "天";
-        } else if (absSeconds < 31536000) {
-            value = absSeconds / 2592000;
-            unit = "个月";
-        } else {
-            value = absSeconds / 31536000;
-            unit = "年";
-        }
-
-        if (absSeconds < 1) {
-            return "刚刚";
-        } else if (diffMillis > 0) {
-            return value + unit + "后";
-        } else {
-            return value + unit + "前";
-        }
-    }
-
     private String getFamilyGroupId(String userId) {
         try {
             JSONObject jo = new JSONObject(AntFarmRpcCall.queryLoveCabin(userId));
