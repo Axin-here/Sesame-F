@@ -207,8 +207,12 @@ public class MerchantService {
             JSONObject jo = new JSONObject(MerchantServiceRpcCall.KMDKQueryActivity());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
                 return;
-            } if (Objects.equals("SIGN_IN_ENABLE", jo.getString("signInStatus"))) {
-                String activityNo = jo.getString("activityNo");
+            } if (Objects.equals("SIGN_IN_ENABLE", jo.optString("signInStatus", ""))) {
+                // 接口结构会变：部分账号/活动期不返回 activityNo，按缺省跳过，不抛异常刷屏
+                String activityNo = jo.optString("activityNo", "");
+                if (activityNo.isEmpty()) {
+                    return;
+                }
                 jo = new JSONObject(MerchantServiceRpcCall.KMDKSignIn(activityNo));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     Log.other("商家服务🏪[开门打卡签到成功]");
@@ -227,13 +231,18 @@ public class MerchantService {
                 JSONObject jo = new JSONObject(MerchantServiceRpcCall.KMDKQueryActivity());
                 if (!MessageUtil.checkSuccess(TAG, jo)) {
                     continue;
-                } String activityNo = jo.getString("activityNo");
-                if (!Log.getFormatDate().replace("-", "").equals(activityNo.split("_")[2])) {
+                } String activityNo = jo.optString("activityNo", "");
+                // 字段缺失或格式变化（如没有 "日期" 段）时直接结束，避免 IndexOutOfBounds / JSONException
+                String[] activityParts = activityNo.split("_");
+                if (activityParts.length < 3) {
                     break;
-                } else if (Objects.equals("SIGN_UP", jo.getString("signUpStatus"))) {
+                }
+                if (!Log.getFormatDate().replace("-", "").equals(activityParts[2])) {
+                    break;
+                } else if (Objects.equals("SIGN_UP", jo.optString("signUpStatus", ""))) {
                     Log.record("开门打卡今日已报名！"); hasSignUp = true; break;
-                } else if (Objects.equals("UN_SIGN_UP", jo.getString("signUpStatus"))) {
-                    String activityPeriodName = jo.getString("activityPeriodName");
+                } else if (Objects.equals("UN_SIGN_UP", jo.optString("signUpStatus", ""))) {
+                    String activityPeriodName = jo.optString("activityPeriodName", "开门打卡");
                     jo = new JSONObject(MerchantServiceRpcCall.KMDKSignUp(activityNo));
                     if (MessageUtil.checkSuccess(TAG, jo)) {
                         Log.other("商家服务🏪报名[" + activityPeriodName + "开门打卡]");
