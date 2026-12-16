@@ -4842,14 +4842,17 @@ public class AntFarm extends ModelTask {
                 String title = task.optString("title", task.optString("bizKey", ""));
                 String taskId = task.optString("taskId", "");
                 String bizKey = task.optString("bizKey", taskId);
+                // 这些任务必须真实完成动作，不能走 doFarmTask 免动作通道
+                boolean needRealAction = "TREAT".equals(bizKey) || "FAMILY_TREAD_MALL".equals(bizKey)
+                        || "HELP_FEED_PRIZE".equals(bizKey);
                 try {
                     // 服务端明确「不支持 rpc 调用，不可重试」的单子当天不再重试：
                     // 否则每轮都会对它再试 2 次并各等 3 秒，日志里一天能刷出上百条
                     if (Status.hasFlagToday("farm::familyTaskTerminal::" + bizKey)) {
                         continue;
                     }
-                    if ("TODO".equals(status) && !StringUtil.isEmpty(bizKey)) {
-                        // 多档任务（如 TREAT 请客 3 次、FAMILY_TREAD_MALL 2 次）需要按 rightsTimesLimit 循环完成
+                    if ("TODO".equals(status) && !StringUtil.isEmpty(bizKey) && !needRealAction) {
+                        // 多档任务按 rightsTimesLimit 循环完成
                         int rightsTimes = task.optInt("rightsTimes");
                         int rightsTimesLimit = task.optInt("rightsTimesLimit");
                         int times = TaskAlternative.rightsTimesToDo(rightsTimes, rightsTimesLimit);
@@ -4901,7 +4904,8 @@ public class AntFarm extends ModelTask {
                         if (allOk && !StringUtil.isEmpty(taskId) && familyTaskAward(taskId, title, awardCount)) {
                             done++;
                         }
-                    } else if ("FINISHED".equals(status) && !StringUtil.isEmpty(taskId)) {
+                    } else if ("FINISHED".equals(status) && !StringUtil.isEmpty(taskId)
+                            && !"HELP_FEED_PRIZE".equals(bizKey)) {
                         if (familyTaskAward(taskId, title, task.optInt("awardCount", task.optInt("canReceiveAwardCount")))) {
                             done++;
                         }

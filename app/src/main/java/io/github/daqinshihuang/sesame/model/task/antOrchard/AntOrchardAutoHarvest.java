@@ -62,8 +62,7 @@ public class AntOrchardAutoHarvest {
             }
 
             if (!ok) {
-                Log.record(LOG_TAG + "静默失败，跳转前台页面...");
-                Log.record(LOG_TAG + "静默失败，跳转前台页面...");
+                Log.farm(LOG_TAG + "静默失败[跳转前台页面]");
                 openUrl(FIXED_EXCHANGE_URL);
                 TimeUtil.sleep(getRandomDelay());
             }
@@ -110,8 +109,8 @@ public class AntOrchardAutoHarvest {
                 Toast.show("芭芭农场已种植: " + seedName);
                 return true;
             } else {
-                Log.record(LOG_TAG + "种植" + seedName + "失败: " + jo.optString("resultDesc", "未知错误"));
-                Log.record(LOG_TAG + "种植" + seedName + "失败: " + jo.optString("resultDesc", "未知错误"));
+                Log.farm(LOG_TAG + "失败[" + seedName + "]["
+                        + jo.optString("resultDesc", "未知错误") + "]");
                 return false;
             }
         } catch (Throwable t) {
@@ -183,16 +182,13 @@ public class AntOrchardAutoHarvest {
             JSONObject jo = new JSONObject(resp);
             JSONObject data = jo.optJSONObject("data");
             if (data == null || !"OK".equals(data.optString("code"))) {
-                Log.record(LOG_TAG + "兑换列表获取失败: code=" + (data == null ? "null" : data.optString("code"))
-                        + " desc=" + (data == null ? "" : data.optString("resultDesc")));
-                Log.record(LOG_TAG + "兑换列表获取失败: code=" + (data == null ? "null" : data.optString("code"))
-                        + " desc=" + (data == null ? "" : data.optString("resultDesc")));
+                Log.record(LOG_TAG + "获取失败[code=" + (data == null ? "null" : data.optString("code"))
+                        + "][desc=" + (data == null ? "" : data.optString("resultDesc")) + "]");
                 return false;
             }
             JSONObject model = data.optJSONObject("model");
             if (model == null) {
-                Log.record(LOG_TAG + "兑换列表获取失败: 无 model");
-                Log.record(LOG_TAG + "兑换列表获取失败: 无 model");
+                Log.record(LOG_TAG + "获取失败[无 model]");
                 return false;
             }
             JSONObject acc = model.optJSONObject("accumulateTimes");
@@ -218,8 +214,7 @@ public class AntOrchardAutoHarvest {
             if (records != null) {
                 return true;
             }
-            Log.record(LOG_TAG + "兑换列表获取失败: 无 grownUpRecords");
-            Log.record(LOG_TAG + "兑换列表获取失败: 无 grownUpRecords");
+            Log.record(LOG_TAG + "获取失败[无种成记录]");
             return false;
         } catch (Throwable t) {
             Log.i(TAG, "reportExchange err: " + t);

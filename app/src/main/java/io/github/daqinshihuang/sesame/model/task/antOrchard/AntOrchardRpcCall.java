@@ -161,7 +161,7 @@ public class AntOrchardRpcCall {
     }
 
     /**
-     * 领取回访奖励
+     * 领取回访奖励（旧参数，保留兼容；实际领奖走 {@link #queryOrchardVisitAward()} 探测后按需领取）
      */
     public static String receiveOrchardVisitAward() {
         // 2026-09-22 抓包（logs/chk_orchard 14:20:10）：官方报文带 diversionSource=DEFAULT；

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.type.TypeFactory;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -269,6 +270,57 @@ public class JsonUtil {
             return MAPPER.readValue(body, TYPE_FACTORY.constructCollectionType(ArrayList.class, clazz));
         } catch (Exception e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * 合并磁盘配置与内存序列化结果：新增字段以内存为准，当前版本不认识的旧模型/字段保留。
+     * 字段内部不递归合并，避免名单里已删除的项被磁盘旧值回填。
+     */
+    public static String mergeKeepingSourceKeys(String sourceJson, String rewrittenJson) {
+        try {
+            JsonNode source = MAPPER.readTree(sourceJson);
+            JsonNode rewritten = MAPPER.readTree(rewrittenJson);
+            if (rewritten == null) {
+                return sourceJson;
+            }
+            JsonNode merged = mergeNode(source, rewritten, 0);
+            return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(merged);
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            return null;
+        }
+    }
+
+    /** 只合并到「模型 → 字段」层级，字段值整份采用内存版本。 */
+    private static JsonNode mergeNode(JsonNode source, JsonNode rewritten, int depth) {
+        if (depth >= 3) {
+            return rewritten;
+        }
+        if (source != null && source.isObject() && rewritten != null && rewritten.isObject()) {
+            ObjectNode merged = ((ObjectNode) rewritten).deepCopy();
+            Iterator<Map.Entry<String, JsonNode>> it = source.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> entry = it.next();
+                JsonNode rewrittenValue = merged.get(entry.getKey());
+                if (rewrittenValue == null) {
+                    merged.set(entry.getKey(), entry.getValue().deepCopy());
+                } else {
+                    merged.set(entry.getKey(), mergeNode(entry.getValue(), rewrittenValue, depth + 1));
+                }
+            }
+            return merged;
+        }
+        return rewritten;
+    }
+
+    /** 忽略格式化差异，比较两份 JSON 的实际数据。 */
+    public static boolean isSameData(String jsonA, String jsonB) {
+        try {
+            return MAPPER.readTree(jsonA).equals(MAPPER.readTree(jsonB));
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            return false;
         }
     }
 
