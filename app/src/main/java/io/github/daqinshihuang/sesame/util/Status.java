@@ -55,6 +55,8 @@ public class Status {
     private final Map<String, Integer> vitality_ExchangeBenefitLogList = new HashMap<>();
     private final Map<Integer, Integer> exchangeReserveLogList = new HashMap<>();
     private final Set<String> ancientTreeCityCodeList = new HashSet<>();
+    /** 好友能量罩到期时间（本地毫秒时间戳）：保护罩期间跳过重复扫描，跨启动生效、跨天清空 */
+    private final Map<String, Long> friendShieldUntilLogList = new HashMap<>();
     
     private int doubleTimes = 0;
     
@@ -107,6 +109,23 @@ public class Status {
     /** 游戏任务提交次数 +1 并落盘 */
     public static synchronized void incrGameTaskSubmitToday(String key) {
         INSTANCE.gameTaskSubmitLogList.put(key, getGameTaskSubmitCountToday(key) + 1);
+        save();
+    }
+
+    public static synchronized long getFriendShieldUntil(String userId) {
+        ensureLoadedForCurrentUid();
+        Long until = INSTANCE.friendShieldUntilLogList.get(userId);
+        return until == null ? 0L : until;
+    }
+
+    public static synchronized void setFriendShieldUntil(String userId, long until) {
+        ensureLoadedForCurrentUid();
+        Long old = INSTANCE.friendShieldUntilLogList.get(userId);
+        // 已有更晚的到期时间就不重复落盘
+        if (old != null && old >= until) {
+            return;
+        }
+        INSTANCE.friendShieldUntilLogList.put(userId, until);
         save();
     }
 

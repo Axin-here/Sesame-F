@@ -132,6 +132,8 @@ public class AntFarm extends ModelTask {
      * 没到上限时只跳过当前这一个任务，继续处理下一个。
      */
     private int farmTaskBusyCount = 0;
+    /** 本轮已因 102 计过数的任务：同一任务多次撞限流只算一次，不占其他任务的领奖额度 */
+    private final Set<String> busyAwardTaskIdsThisRun = new HashSet<>();
     /** 单轮容忍的领奖限流次数：再高基本就是整段被风控，继续刷也只是白打接口 */
     private static final int MAX_FARM_BUSY_PER_RUN = 3;
     /**
@@ -337,6 +339,7 @@ public class AntFarm extends ModelTask {
                 return;
             }
             farmTaskBusyCount = 0;
+            busyAwardTaskIdsThisRun.clear();
             feedTroughFullThisRun = false;
             awardTroughFullThisRun = false;
             if (enterFarm() == null) {
@@ -643,13 +646,36 @@ public class AntFarm extends ModelTask {
             //初始化AntFarmDrawMachineTaskListMap
             AntFarmDrawMachineTaskListMap.load();
             // 注：游戏/开宝箱类不再预置拉黑，交由自动拉黑机制判定；
-            // "伸出援手，点亮希望"（需真实捐赠）与"消耗饲料换机会"（需消耗资源）保留
+            // "伸出援手，点亮希望"（需真实捐赠）保留；消耗饲料换机会改为自动完成
             blackList = MessageUtil.presetBlackList("AntFarm", "AntFarmDrawMachineTaskList");
 
             whiteList = new HashSet<>();// 从黑名单中移除该任务
-            //whiteList.add("逛一逛树");
+            whiteList.add("消耗饲料换机会");
+            whiteList.add("【限时】去玩打个螺丝");
             for (String task : blackList) {
                 AntFarmDrawMachineTaskListMap.add(task, task);
+            }
+
+            // 清理旧版本预置/误拉黑的持久化条目，避免老账号升级后仍被跳过
+            try {
+                ModelFields modelFields = ConfigV2.INSTANCE.getModelFieldsMap().get("AntFarm");
+                SelectModelField drawMachineBlackList = modelFields == null ? null :
+                        (SelectModelField) modelFields.get("AntFarmDrawMachineTaskList");
+                if (drawMachineBlackList != null && drawMachineBlackList.getValue() != null) {
+                    boolean removed = false;
+                    for (String legacy : new String[]{"消耗饲料换机会", "【限时】去玩打个螺丝"}) {
+                        if (drawMachineBlackList.getValue().contains(legacy)) {
+                            drawMachineBlackList.remove(legacy);
+                            removed = true;
+                            Log.record("黑白名单🧹庄园装扮抽抽乐黑名单移除旧项[" + legacy + "]");
+                        }
+                    }
+                    if (removed && !ConfigV2.save(UserIdMap.getCurrentUid(), false)) {
+                        Log.record("庄园装扮抽抽乐黑名单清理保存失败");
+                    }
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "remove legacy drawMachine preset blacklist err:", t);
             }
 
             if (drawMachine) {
@@ -1963,10 +1989,7 @@ public class AntFarm extends ModelTask {
             }
             JSONArray ja = jo.getJSONArray("farmTaskList");
             for (int i = 0; i < ja.length(); i++) {
-                // 本轮领奖累计被限流到上限：再请求也只会继续 102，留到下一轮
-                if (farmTaskBusyCount >= MAX_FARM_BUSY_PER_RUN) {
-                    break;
-                }
+                // 领奖限流到上限只停「领」：领奖动作自己会跳过，不能拖停整列待做任务
                 // 槽已满只影响「领」，不影响「做」：TODO 趟继续往下走，
                 // 否则一个满仓状态就会把待做任务整列停掉
                 if (awardTroughFullThisRun && Mode == TaskStatus.FINISHED) {
@@ -2045,6 +2068,10 @@ public class AntFarm extends ModelTask {
                         .taskSceneCode(jo.optString("sceneCode", "ANTFARM"))
                         .scene(jo.optString("sceneCode", "ANTFARM"), "ANTFARM"))) {
                     if (receiveFarmTaskAward(jo)) {
+                        changed++;
+                    } else if (!TaskAlternative.isTransactionTask(bizKey)
+                            && !TaskAttemptPolicy.isDone(probeFarmStatus(bizKey)) && doFarmTask(jo)) {
+                        // 链接模拟不负责普通饲料任务申报；未完成时走通用静默申报并复核列表
                         changed++;
                     }
                     TimeUtil.sleep(1000);
@@ -2273,7 +2300,7 @@ public class AntFarm extends ModelTask {
             if (bizKey.contains("multistage_gametask")) {
                 Log.debug("庄园多阶段游戏任务🎮[" + title + "]#bizKey=" + bizKey);
             }
-            if (bizKey.contains("HEART_DONAT") || bizKey.equals("BAIDUJS_202512")) {
+            if (bizKey.contains("HEART_DONAT")) {
                 return false;
             }
             // 按稳定 taskId 分派（2026-09-22 抓包实测）：
@@ -2315,10 +2342,15 @@ public class AntFarm extends ModelTask {
     private Boolean receiveFarmTaskAward(JSONObject task) {
         try {
             String taskId = task.getString("taskId");
+            // 本轮领奖限流已达上限：不再打接口，只留到下一轮；待做任务不受影响
+            if (farmTaskBusyCount >= MAX_FARM_BUSY_PER_RUN || busyAwardTaskIdsThisRun.contains(taskId)) {
+                return false;
+            }
             String awardType = task.optString("awardType", "");
-            int awardCount = task.optInt("awardCount", 0);
+            // 部分任务奖励量已从 awardCount 迁移到 canReceiveAwardCount
+            int awardCount = task.optInt("canReceiveAwardCount", task.optInt("awardCount", 0));
             if (Objects.equals(awardType, "ALLPURPOSE")) {
-                if (awardCount + foodStock > foodStockLimit) {
+                if (foodStock >= foodStockLimit || awardCount + foodStock > foodStockLimit) {
                     unReceiveTaskAward++;
                     return false;
                 }
@@ -2338,6 +2370,7 @@ public class AntFarm extends ModelTask {
                 // 以前的写法是置一个布尔旗标然后 break 整列，一个任务被限流就会把
                 // 同一列表里能领的奖励、能做的任务全部带走。
                 if (MessageUtil.isServerBusy(jo)) {
+                    busyAwardTaskIdsThisRun.add(taskId);
                     farmTaskBusyCount++;
                     Log.i(TAG, "领奖限流(102)[taskId=" + taskId + ", resultCode="
                             + jo.optString("resultCode") + ", memo="
@@ -2347,7 +2380,7 @@ public class AntFarm extends ModelTask {
                                 + "]#跳过该任务，继续领后面的");
                     }
                     if (farmTaskBusyCount >= MAX_FARM_BUSY_PER_RUN) {
-                        Log.record("领奖已连续限流" + farmTaskBusyCount + "次，本轮先不再领，留到下一轮");
+                        Log.record("领奖已连续限流" + farmTaskBusyCount + "次，本轮先不再领，待做任务照常跑");
                     }
                     return false;
                 }
@@ -3750,6 +3783,65 @@ public class AntFarm extends ModelTask {
                         continue;
                     }
                     boolean matched = false;
+                    String bizKey = jo.optString("bizKey");
+                    String desc = jo.optString("desc", "");
+                    String targetUrl = jo.optString("targetUrl",
+                            jo.optString("taskJumpUrl", jo.optString("link", "")));
+
+                    // 游戏类任务走链接模拟与厂商上报，不用会触发 1009 风控的通用申报
+                    boolean drawGameTask = !targetUrl.isEmpty() && targetUrl.contains("appId=")
+                            && !TaskAlternative.isTransactionTask(bizKey)
+                            && (bizKey.startsWith("cclyx") || title.contains("去玩")
+                            || title.contains("玩游戏") || desc.contains("玩"));
+                    if (drawGameTask) {
+                        boolean delegated = LinkTaskAlternative.handleGameTask(new LinkTaskAlternative.GameTask(
+                                "AntFarmDrawMachineTaskList", title, desc, targetUrl, taskStatus)
+                                .bizKey(bizKey)
+                                .rights(rightsTimes, rightsTimesLimit)
+                                .taskMode(jo.optString("taskMode", ""))
+                                .taskPlayType(jo.optString("taskPlayType",
+                                        jo.optString("taskProdPlayType", "")))
+                                .taskSceneCode(taskSceneCode)
+                                .scene("ANTFARM", "H5"));
+                        if (delegated) {
+                            TimeUtil.sleep(2000);
+                            boolean gameFinished = false;
+                            JSONObject listAfter = new JSONObject(AntFarmRpcCall.listFarmDrawTask(taskSceneCode));
+                            if (MessageUtil.checkMemo(TAG, listAfter)) {
+                                JSONArray afterTasks = listAfter.optJSONArray("farmTaskList");
+                                if (afterTasks != null) {
+                                    for (int k = 0; k < afterTasks.length(); k++) {
+                                        JSONObject afterTask = afterTasks.optJSONObject(k);
+                                        if (afterTask == null || !taskId.equals(afterTask.optString("taskId"))) {
+                                            continue;
+                                        }
+                                        String afterStatus = afterTask.optString("taskStatus");
+                                        gameFinished = TaskStatus.FINISHED.name().equals(afterStatus)
+                                                || TaskStatus.RECEIVED.name().equals(afterStatus);
+                                        if (TaskStatus.FINISHED.name().equals(afterStatus)) {
+                                            receiveFarmDrawTaskAward(taskId, title,
+                                                    afterTask.optString("awardType", jo.optString("awardType")),
+                                                    taskSceneCode);
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                            if (gameFinished) {
+                                todoDone++;
+                                TaskAlternative.markVerifiedToday(taskId);
+                                Log.farm("抽抽乐🧾完成[" + title + "]");
+                            } else {
+                                todoSkipped++;
+                                Log.farm("抽抽乐⏳待复核[" + title + "]");
+                            }
+                        } else {
+                            todoSkipped++;
+                            Log.farm("抽抽乐⏳游戏任务未上报[" + title + "]#留待下轮重试");
+                        }
+                        TimeUtil.sleep(2000);
+                        continue;
+                    }
 
                     if (taskId.contains("EXCHANGE") || taskId.contains("FKDWChuodong") || taskId.contains("GYG2") || taskId.equals("jiatingdongrirongrongwu")) {
                         boolean allSent = remain > 0;
@@ -3771,7 +3863,6 @@ public class AntFarm extends ModelTask {
                     // 不再按 title/desc 关键字分派：服务端文案一改就会整类任务不执行（列表拿到了却没有任何动作），
                     // 这里改为全部尝试，确实做不了的交给自动拉黑机制剔除
                     if (!matched) {
-                        String bizKey = jo.optString("bizKey");
                         // 交易/履约类：finishTask 与 doFarmTask 都会被服务端判风险，直接不申报并交自动黑名单
                         // （本路径不经 TaskAttemptPolicy.handle，拉黑只能在这里做）
                         if (TaskAlternative.isTransactionTask(bizKey)) {

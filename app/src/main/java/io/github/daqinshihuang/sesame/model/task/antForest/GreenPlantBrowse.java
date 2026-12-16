@@ -119,6 +119,30 @@ public class GreenPlantBrowse {
         }
     }
 
+    /**
+     * 给绿植浇一次水（森林活力值任务「每日浇水免费拿绿植」的真实完成动作）。
+     * <p>依据 2026-11-20 抓包：进绿植页先拉第 1 页商品流（页面初始化请求），随后
+     * {@code plantAward(awardType=WATER, awardSpeed=ten)} 即那次浇水本身——响应成功的那一秒，
+     * 森林任务列表里该任务随即翻成 FINISHED（finishedTime 与浇水时间一致），返回森林点领取
+     * 得 30g 能量。与「给好友浇水」不是一回事，不能走 transferEnergy。
+     *
+     * @return 浇水接口是否回成功；任务是否真完成仍由调用方按森林任务列表探针确认
+     */
+    public static boolean waterOnce() {
+        rpc("com.alipay.ugshopping.biz.service.rpc.plant.PlantFacade.queryPlantFeedsItemList",
+                "[{\"bizType\":\"forestMemberCorp\",\"blackItemIds\":[],\"chInfo\":\"forestWater\","
+                        + "\"pageNum\":1,\"pageSize\":" + PAGE_SIZE + ","
+                        + "\"sessionId\":\"forestWater\",\"version\":\"forest_oasis_v2\"}]");
+        JSONObject jo = parse(rpc("com.alipay.ugshopping.biz.service.rpc.plant.PlantFacade.plantAward",
+                "[{\"awardSpeed\":\"ten\",\"awardType\":\"WATER\",\"source\":\"forestWater\"}]"));
+        if (jo != null && (jo.optBoolean("success") || "SUCCESS".equals(jo.optString("resultCode")))) {
+            Log.forest("绿植浇水💧已浇水#awardWater[" + jo.optString("awardWater", "?") + "]");
+            return true;
+        }
+        Log.forest("绿植浇水⚠️浇水未成功#下次重试");
+        return false;
+    }
+
     /** 领奖：{@code awardType} 传任务类型，响应里的 {@code awardResult} 即本次奖励数 */
     private static boolean receiveAward() {
         JSONObject jo = parse(rpc("com.alipay.ugshopping.biz.service.rpc.plant.PlantFacade.plantAward",

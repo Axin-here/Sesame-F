@@ -349,6 +349,10 @@ final class AntForestEnergy {
         if (Status.hasFlagToday("forest::notFriend::" + userId)) {
             return null;
         }
+        // 能量罩未过期：当日已看过该好友主页，跳过重复请求，等保护罩到期后再收
+        if (Status.getFriendShieldUntil(userId) > System.currentTimeMillis()) {
+            return null;
+        }
         try {
             JSONObject userHomeObject = queryFriendHome(userId);
             if (userHomeObject != null) {
@@ -416,7 +420,11 @@ final class AntForestEnergy {
                         JSONObject joProp = jaProps.getJSONObject(i);
                         if (Objects.equals("shield", joProp.getString("propGroup"))) {
                             if (joProp.getLong("endTime") > serverTime) {
-                                Log.record("[" + userName + "]能量罩保护到[" + TimeUtil.getCommonDateS(joProp.getLong("endTime")) + "]");
+                                long shieldRemain = joProp.getLong("endTime") - serverTime;
+                                long localShieldUntil = System.currentTimeMillis() + shieldRemain;
+                                Status.setFriendShieldUntil(userId, localShieldUntil);
+                                Log.record("[" + userName + "]能量罩保护到[" + TimeUtil.getCommonDateS(joProp.getLong("endTime"))
+                                        + "]#到期前不再重复扫描");
                                 isCollectEnergy = false;
                                 JSONArray jaBubbles = userHomeObject.getJSONArray("bubbles");
                                 for (int ii = 0; ii < jaBubbles.length(); ii++) {
@@ -579,6 +587,10 @@ final class AntForestEnergy {
                     JSONObject friendObject = jaFriendRanking.getJSONObject(i);
                     String userId = friendObject.getString("userId");
                     if (Objects.equals(userId, host.selfId)) {
+                        continue;
+                    }
+                    // 好友能量罩未过期：整段跳过（含帮收保护/礼盒），避免每次启动重复进主页
+                    if (Status.getFriendShieldUntil(userId) > System.currentTimeMillis()) {
                         continue;
                     }
                     JSONObject userHomeObject = null;

@@ -23,6 +23,7 @@ import io.github.daqinshihuang.sesame.data.task.TaskAward;
 import io.github.daqinshihuang.sesame.entity.AlipayAntForestVitalityTaskList;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
+import io.github.daqinshihuang.sesame.model.task.antGame.LinkTaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -531,8 +532,11 @@ final class AntForestTask {
                         doubleCheck = true;
                     }
                 } else if (TaskStatus.TODO.name().equals(taskStatus)) {
+                    // 浏览/看一眼类即使曾在旧黑名单里也重新尝试；真实交易/履约与邀请类不在此列
+                    boolean browsableTakeLook = isTakeLookVitalityTask(taskType, taskTitle, bizInfo)
+                            && !isNonAutomatableVitalityTask(taskTitle);
                     //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
-                    if (getVitalityTaskBlackList().contains(taskTitle)) {
+                    if (getVitalityTaskBlackList().contains(taskTitle) && !browsableTakeLook) {
                         TaskAlternative.handleGameTask(new GameTask("AntForestVitalityTaskList",
                                 taskTitle, TaskAlternative.firstNonEmpty(bizInfo.optString("desc"),
                                         bizInfo.optString("taskDesc")),
@@ -552,7 +556,7 @@ final class AntForestTask {
                         continue;
                     }
                     // 周期/持续型任务：由真实行为推进、常驻列表且无 RPC 可完成，跳过（不尝试、不拉黑）
-                    if (TaskAttemptPolicy.isCyclicTask(taskBaseInfo)) {
+                    if (!browsableTakeLook && TaskAttemptPolicy.isCyclicTask(taskBaseInfo)) {
                         // 周期任务常驻列表、由真实行为推进，每轮结果相同；静默跳过
                         continue;
                     }
@@ -590,22 +594,34 @@ final class AntForestTask {
     private static TaskAttemptPolicy.Forge forestVitalityForge(String taskType, String sceneCode, String taskTitle,
                                                                JSONObject bizInfo, BooleanSupplier canWaterFriend,
                                                                Runnable waterFriendEnergy) {
-        // 「进页面看一眼」类（EFFECTIVE_TASK）：完成条件就是这个上报动作本身，
-        // 不消耗能量也不依赖好友列表，故优先且无条件尝试
-        if (isTakeLookVitalityTask(taskType, taskTitle, bizInfo)) {
+        // 绿植浇水必须排在 takeLook 前：完成条件是绿植页 plantAward(WATER)，不是好友浇水或看一眼
+        if (isPlantWateringTask(taskType, taskTitle, bizInfo)) {
             return () -> {
-                if (bizInfo != null && !bizInfo.optString("taskJumpUrl").isEmpty()) {
-                    Log.forest("森林任务🧭[" + taskTitle + "]#外跳类，按'看一眼'上报");
-                }
-                AntForestRpcCall.takeLookEnd();
+                GreenPlantBrowse.waterOnce();
                 return probeVitalityDone(sceneCode, taskType);
             };
         }
-        // 真需要浇水的才走浇水，且要有可浇的对象：配置为"不浇水"或没选好友时浇不动，
-        // 此时不伪造（否则等于谎报做过），留给下一轮
+        // 普通好友浇水：配置为"不浇水"或没选好友时不伪造，留给下一轮
         if (isWaterVitalityTask(taskType, taskTitle) && canWaterFriend.getAsBoolean()) {
             return () -> {
                 waterFriendEnergy.run();
+                return probeVitalityDone(sceneCode, taskType);
+            };
+        }
+        // 外跳链接先尝试第三方任务上报，再兜底「看一眼」
+        if (isTakeLookVitalityTask(taskType, taskTitle, bizInfo)) {
+            return () -> {
+                String jumpUrl = bizInfo == null ? "" : bizInfo.optString("taskJumpUrl", "");
+                if (!jumpUrl.isEmpty()) {
+                    Log.forest("森林任务🧭[" + taskTitle + "]#外跳类，尝试第三方任务上报");
+                    boolean sent = LinkTaskAlternative.completeThirdPartyJump(
+                            new LinkTaskAlternative.GameTask("AntForestVitalityTaskList", taskTitle,
+                                    bizInfo.optString("taskDesc"), jumpUrl, "TODO"));
+                    if (sent && probeVitalityDone(sceneCode, taskType)) {
+                        return true;
+                    }
+                }
+                AntForestRpcCall.takeLookEnd();
                 return probeVitalityDone(sceneCode, taskType);
             };
         }
@@ -657,6 +673,31 @@ final class AntForestTask {
         }
         Log.forest("森林任务⏳[" + taskType + "]#行为已发但列表未确认，下次运行重试");
         return false;
+    }
+
+    /** 绿植浇水任务：类型含 jiaoshui，且标题带「绿植」或跳转指向绿植页。 */
+    private static boolean isPlantWateringTask(String taskType, String taskTitle, JSONObject bizInfo) {
+        String type = taskType == null ? "" : taskType.toLowerCase();
+        if (!type.contains("jiaoshui")) {
+            return false;
+        }
+        if (taskTitle != null && taskTitle.contains("绿植")) {
+            return true;
+        }
+        return bizInfo != null && bizInfo.optString("taskJumpUrl").contains("forestWater");
+    }
+
+    /** 真实交易/履约/组件/邀请类：即便带“看一眼”标记，也不能靠 takeLookEnd 完成 */
+    private static boolean isNonAutomatableVitalityTask(String taskTitle) {
+        if (taskTitle == null) {
+            return false;
+        }
+        return taskTitle.contains("下单") || taskTitle.contains("回收") || taskTitle.contains("保障")
+                || taskTitle.contains("组件") || taskTitle.contains("邀请") || taskTitle.contains("助力")
+                || taskTitle.contains("支付") || taskTitle.contains("缴费") || taskTitle.contains("购买")
+                || taskTitle.contains("充值") || taskTitle.contains("捐款") || taskTitle.contains("筹款")
+                || taskTitle.contains("打车") || taskTitle.contains("出行") || taskTitle.contains("租赁")
+                || taskTitle.contains("挂号") || taskTitle.contains("买药") || taskTitle.contains("订酒店");
     }
 
     /** 浇水类：{@code ZHRW_HUIYUANjiaoshui_202608}、一键浇水等 */

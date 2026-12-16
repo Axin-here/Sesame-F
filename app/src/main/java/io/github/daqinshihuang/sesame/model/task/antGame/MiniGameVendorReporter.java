@@ -1203,21 +1203,48 @@ public final class MiniGameVendorReporter {
                                           Map<String, String> headers) throws Exception {
         String loginUrl = tableUrl(appId, "login", 0, "https://zf.haligame.com/ajax/get_openid.php");
         String submitUrl = tableUrl(appId, "submit", 0, "https://zf.haligame.com/ajax/user_action_submit.php");
-        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
-        jsonHeaders.put("content-type", "application/json; charset=utf-8");
-        String openIdResp = post(loginUrl, haligameLoginBody(authCode), jsonHeaders);
+        // get_openid.php 只认 query 里的 auth_code，POST JSON 会回「缺少参数」
+        String sep = loginUrl.contains("?") ? "&" : "?";
+        String openIdResp = get(loginUrl + sep + "auth_code="
+                + URLEncoder.encode(authCode, "UTF-8"), headers);
         String openId = findString(openIdResp, "open_id", "openid", "openId");
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#haligame 未取到 open_id，响应=" + openIdResp);
             return false;
         }
-        Map<String, String> formHeaders = new LinkedHashMap<>(headers);
-        formHeaders.put("content-type", "application/x-www-form-urlencoded");
-        String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, openId, false), formHeaders);
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("action_code", action);
+        form.put("action_finish_channel", meta.channel);
+        form.put("open_id", openId);
+        String resp = postForm(submitUrl, form, headers);
         // 成功格式 {"code":"10000","msg":"Success"}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"10000\"");
-        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
+        Log.i("游戏任务💥厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+                + (ok ? "" : "，响应=" + resp));
+        if (ok) {
+            haligameEnterCalls(meta, openId, headers);
+        }
         return ok;
+    }
+
+    /** haligame 启动会话：上报成功后补发真实进游戏的三个 GET，触发厂商向支付宝同步进度。 */
+    private static void haligameEnterCalls(Meta meta, String openId, Map<String, String> headers) {
+        try {
+            String uid = URLEncoder.encode(openId, "UTF-8");
+            String[] enterUrls = {
+                    "https://server8.haligame.com:39110/get_user_data?uid=" + uid,
+                    "https://zfbu2.haligame.com:39003/player_return?uid=" + uid,
+                    "https://zfbgift.haligame.com:39667/get_alipay_gift_data?uid=" + uid
+            };
+            for (String url : enterUrls) {
+                String resp = get(url, headers);
+                Log.i("游戏任务💥[" + meta.name + "]haligame 启动会话 "
+                        + url.substring(url.indexOf('/', 8)) + " → " + resp);
+                Thread.sleep(400);
+            }
+        } catch (Throwable t) {
+            Log.i("游戏任务💥[" + meta.name + "]haligame 启动会话异常: " + t);
+        }
     }
 
     /** dianwanshidai：user/login → ZfbSop/behavior。 */
