@@ -170,7 +170,7 @@ public class ApplicationHook {
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "manualTask", "status", "openProfile", "forestQuery", "walkPath",
-            "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList", "deleteFriend"));
+            "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList", "deleteFriend", "pushConfig"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -2828,6 +2828,10 @@ public class ApplicationHook {
             case "reloadConfig":
                 reloadAppConfig();
                 return null;
+            case "pushConfig":
+                // 模块界面把共享目录里的配置整体推过来：Android 17 上宿主读不到共享目录时，
+                // 由 App 侧代读、宿主写进自己当前可用的目录（可能是私有目录），任务配置不再丢
+                return applyPushedConfig(data);
             case "execute":
                 // 与 restart 同理：带 userId 时只在切到该账号后才跑，避免切号后旧账号的请求跑新账号任务
                 if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
@@ -2928,6 +2932,45 @@ public class ApplicationHook {
                 return null;
             default:
                 return "unknown op";
+        }
+    }
+
+    /**
+     * 接收模块界面推送的配置：{@code {"files":{"config/config_common.json":"<原文>", ...}}}。
+     * <p>Android 17 上宿主可能完全读写不了共享目录，App 侧（有「所有文件访问」）代读配置后
+     * 走广播推过来，由宿主写进自己当前可用的目录，任务配置不再因为存储受限而丢失。
+     */
+    private static String applyPushedConfig(String data) {
+        if (StringUtil.isEmpty(data)) {
+            return "missing data";
+        }
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(data);
+            org.json.JSONObject files = root.optJSONObject("files");
+            if (files == null) {
+                return "missing files";
+            }
+            int written = 0;
+            java.util.Iterator<String> keys = files.keys();
+            while (keys.hasNext()) {
+                String rel = keys.next();
+                String content = files.optString(rel, "");
+                // 只允许写当前目录下的相对路径，挡住越权与超大载荷
+                if (StringUtil.isEmpty(rel) || rel.startsWith("/") || rel.contains("..")
+                        || content.length() > 256 * 1024) {
+                    continue;
+                }
+                java.io.File target = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, rel);
+                if (FileUtil.write2File(content, target)) {
+                    written++;
+                }
+            }
+            reloadAppConfig();
+            Log.record("已接收界面推送的配置#" + written + "个文件");
+            return null;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + " applyPushedConfig", t);
+            return "bad payload";
         }
     }
 

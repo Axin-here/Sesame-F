@@ -146,6 +146,76 @@ public final class HostBridge {
         controlBroadcast(app, op, userId, group, data, exec, token);
     }
 
+    /** 配置推送最小间隔：连点保存时避免连续发大广播 */
+    private static volatile long lastConfigPushAt = 0L;
+    private static final long CONFIG_PUSH_MIN_INTERVAL_MS = 3000L;
+
+    /**
+     * 把共享目录里的配置文件整包推给宿主。
+     * <p>Android 17 上宿主进程可能完全读写不了 {@code Android/media/<宿主>/sesame-F}
+     * （议题 #7），本 App 有「所有文件访问」可以正常读，这里代读后经广播交给宿主，
+     * 由宿主写进自己当前可用的目录，配置不再因为存储受限而丢失。
+     */
+    public static void pushConfig(Context context) {
+        if (context == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastConfigPushAt < CONFIG_PUSH_MIN_INTERVAL_MS) {
+            return;
+        }
+        lastConfigPushAt = now;
+        try {
+            org.json.JSONObject files = new org.json.JSONObject();
+            int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
+            if (total == 0) {
+                return;
+            }
+            org.json.JSONObject root = new org.json.JSONObject();
+            root.put("files", files);
+            send(context, "pushConfig", null, null, root.toString(), false);
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "push config failed", t);
+        }
+    }
+
+    /** 收集配置 json：跳过 log/bak 与超大文件，最多三层目录 */
+    private static int collectConfig(java.io.File dir, String prefix, org.json.JSONObject out, int depth) {
+        if (dir == null || depth > 2) {
+            return 0;
+        }
+        java.io.File[] list = dir.listFiles();
+        if (list == null) {
+            return 0;
+        }
+        int count = 0;
+        for (java.io.File f : list) {
+            String name = f.getName();
+            if (f.isDirectory()) {
+                if ("log".equals(name) || "bak".equals(name)) {
+                    continue;
+                }
+                count += collectConfig(f, prefix + name + "/", out, depth + 1);
+            } else if (name.endsWith(".json")) {
+                long len = f.length();
+                if (len <= 0 || len > 256 * 1024) {
+                    continue;
+                }
+                String content = io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(f);
+                if (content == null || content.isEmpty()) {
+                    continue;
+                }
+                try {
+                    out.put(prefix + name, content);
+                } catch (org.json.JSONException e) {
+                    continue;
+                }
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static boolean controlBroadcast(Context app, String op, String userId, String group,
                                            String data, boolean exec, String token) {
         try {
