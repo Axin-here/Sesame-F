@@ -77,6 +77,10 @@ import top.yukonga.miuix.kmp.basic.TextFieldColors
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.EdgeStroke
+import top.yukonga.miuix.kmp.material.EdgeStrokes
+import top.yukonga.miuix.kmp.material.GlassMaterial
+import top.yukonga.miuix.kmp.material.GlassMaterials
 import top.yukonga.miuix.kmp.material.GlassRefract
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
@@ -278,6 +282,28 @@ internal fun liquidGlassStyle(dark: Boolean): GlassStyle {
     return base.copy(refract = GlassRefract(ior = ior))
 }
 
+/** 卡片/底栏玻璃体材质：官方色层（SoftLight/HardLight 提亮去雾），避免「雾蒙蒙」 */
+internal fun liquidGlassMaterial(dark: Boolean): GlassMaterial =
+    if (dark) GlassMaterials.PuredThinGlassDark else GlassMaterials.PuredThinGlassLight
+
+/** 边缘光描边：增强卡片与页面的分界 */
+internal fun liquidGlassStroke(dark: Boolean, big: Boolean = true): EdgeStroke = when {
+    dark && big -> EdgeStrokes.BigDark
+    dark -> EdgeStrokes.MiddleDark
+    big -> EdgeStrokes.BigLight
+    else -> EdgeStrokes.MiddleLight
+}
+
+/** 液滴运动样式：官方为动画优化的低开销变体，折射强度仍跟随档位 */
+internal fun liquidGlassMotionStyle(dark: Boolean): GlassStyle {
+    val ior = when (LiquidGlass.refraction) {
+        GlassRefraction.WEAK -> 1.2f
+        GlassRefraction.MEDIUM -> 1.45f
+        GlassRefraction.STRONG -> 1.8f
+    }
+    return GlassStyles.BionicMediumNormalMotion.copy(refract = GlassRefract(ior = ior))
+}
+
 /**
  * 统一的卡片容器。所有页面经由 [CardColumn] 走到这里，因此开关一处生效、全局一致。
  */
@@ -309,6 +335,8 @@ fun GlassCardColumn(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 24.dp),
             style = liquidGlassStyle(dark),
+            material = liquidGlassMaterial(dark),
+            stroke = liquidGlassStroke(dark),
             shading = level == GlassLevel.ENHANCED,
             shadow = if (showShadow) GlassShadows.Regular else null
         )
@@ -530,6 +558,8 @@ fun FloatingGlassNavBar(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 32.dp),
             style = liquidGlassStyle(darkGlass),
+            material = liquidGlassMaterial(darkGlass),
+            stroke = liquidGlassStroke(darkGlass, big = false),
             shading = false,
             shadow = GlassShadows.Regular
         )
@@ -817,10 +847,13 @@ private fun DropletOverlay(
 
     val dropletModifier = if (realGlass) {
         // 官方管线：折射集中在液滴边缘（shading=canRefract），静止时也有完整玻璃面。
+        // 液滴用官方 Motion 样式（动画低开销），折射跟随档位；材质与整栏一致
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 32.dp),
-            style = liquidGlassStyle(darkGlass),
+            style = liquidGlassMotionStyle(darkGlass),
+            material = liquidGlassMaterial(darkGlass),
+            stroke = liquidGlassStroke(darkGlass, big = false),
             alpha = capsuleAlpha,
             shading = canRefract,
             shadow = GlassShadows.Regular
@@ -927,6 +960,8 @@ fun GlassCapsule(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 24.dp),
             style = liquidGlassStyle(dark),
+            material = liquidGlassMaterial(dark),
+            stroke = liquidGlassStroke(dark, big = false),
             shading = canRefract,
             shadow = null
         )
