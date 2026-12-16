@@ -494,7 +494,12 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         }
     }
     // 每个文件一个增量读取器:只在文件真有新增时解析新增部分,避免运行日志每秒整份重读重解析
-    val readers = remember(currentTab) { currentTab.types.associateWith { LogTailReader() } }
+    // 抓包/异常/运行页按精简模式解析（保留短的接口名，去掉报文、路径与长英文）；
+    // 其余记录页只保留中文与数字，英文技术信息一律不展示。
+    val compactLog = currentTab == LogTab.DEBUG || currentTab == LogTab.ERROR || currentTab == LogTab.RUNTIME
+    val readers = remember(currentTab) {
+        currentTab.types.associateWith { LogTailReader(compact = compactLog) }
+    }
     // 首帧只留空列表:整份日志在组合之后的 IO 线程读取,解析压在组合阶段会卡住首帧
     var entries by remember(currentTab) { mutableStateOf<List<LogEntry>>(emptyList()) }
     var loaded by remember(currentTab) { mutableStateOf(false) }
@@ -813,7 +818,9 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         }
                     } else {
                         LogTopBar(
-                            title = if (currentTab == LogTab.TOTAL) currentTab.label else currentTab.label + "记录",
+                            // 标题不再重复当前分类名（分类条上已有选中态），条数并到标题里，
+                            // 省掉原来常驻的第二行文字，页面更干净。
+                            title = "日志 · 共 $maxLogEntries 条",
                             statusBars = !embedded,
                             transparentBackground = true,
                             actions = {
@@ -1021,34 +1028,35 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                 }
                             }
                         }
-                        // 拖动时提示松手保存，平时仍只保留原条数说明。
-                        Text(
-                            text = if (draggingTab == null) "共 $maxLogEntries 条" else "拖动分类排序，松手保存",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp)
-                        )
+                        // 条数已并入顶栏标题，这里平时不再占一行；只在拖动分类时提示松手保存。
+                        if (draggingTab != null) {
+                            Text(
+                                text = "拖动分类排序，松手保存",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp)
+                            )
+                        }
                     }
                 }
             }
             // 不在底部时显示「回到底部」，滑回底部自动隐藏；点击即跳到最新一条
+            // 只留一个悬浮箭头：不再画白色圆形底，和底栏一样直接“浮”在内容上
             if (!atBottom && displayList.isNotEmpty()) {
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = listBottomPad + 14.dp)
-                        .clip(CircleShape)
-                        .background(MiuixTheme.colorScheme.surface)
+                        .padding(end = 6.dp, bottom = listBottomPad + 22.dp)
                         .clickable {
                             scope.launch { listState.scrollToItem(0) }
                         }
-                        .padding(10.dp)
+                        .padding(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "回到底部",
                         tint = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
@@ -1360,17 +1368,121 @@ private const val TAIL_BYTES_CEILING = 8 * 1024 * 1024L
 private val maxLogEntries: Int
     get() = (AppConfig.INSTANCE.logMaxEntries ?: 500).coerceAtLeast(1)
 
-/**
- * 单条日志正文最多保留的字符数。
- * 抓包/运行日志里偶有整行几百 KB 甚至 MB 级的原始报文，按原文交给 Compose 排版会直接
- * OOM/ANR（切换分类时最明显），这里截断并显式标注，保证任何一条日志都不再拖垮页面。
- */
-private const val MAX_ENTRY_BODY_CHARS = 8 * 1024
+// ── 日志正文精简（只作用于展示层，磁盘上的原始日志不动，导出/分享仍拿到全文）──
+// 解析时就把整行报文/堆栈压成一句话，正文再也不会出现几百 KB 的原始报文，
+// 因此不再需要按 8KB 截断正文。
 
-private fun capEntryBody(body: String): String =
-    if (body.length <= MAX_ENTRY_BODY_CHARS) body
-    else body.take(MAX_ENTRY_BODY_CHARS) +
-        "…（已截断 " + (body.length - MAX_ENTRY_BODY_CHARS) + " 字符）"
+/** 精简后单条正文上限：够读完一句话，又不会被长英文撑成豆腐块。 */
+private const val SIMPLIFIED_BODY_MAX = 140
+
+private fun Char.isCjkChar(): Boolean = this in '\u4e00'..'\u9fa5'
+
+/** 报文里带中文结论的字段，例如 {"desc":"非法用户"}。 */
+private val LOG_JSON_CN_MESSAGE = Regex(
+    "\"(?:desc|errorMsg|resultDesc|resultDetail|memo|errorMessage|resultMessage|tips|message)\"\\s*:\\s*\"([^\"]{1,80})\""
+)
+private val LOG_URL = Regex("(?:https?|alipays?)://[^\\s\"'）)]+")
+private val LOG_UUID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+/** 追踪号/哈希：16 位以上的连续十六进制串。 */
+private val LOG_TRACE = Regex("(?<![0-9A-Za-z])[0-9a-fA-F]{16,}(?![0-9A-Za-z])")
+/** 包名 / 带点的类名：精简模式只留最后一段，记录页整段去掉。 */
+private val LOG_PACKAGE = Regex("[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)+")
+private val LOG_LONG_TOKEN = Regex("[\\w$+/=.:-]{24,}")
+/** 10 个字母以上的驼峰标识（ApplicationHook、CaptchaProcessBar 之类），对用户没有意义。 */
+private val LOG_CAMEL_LONG = Regex("[A-Za-z_$][\\w$]{9,}")
+/** 英文键名，如 module=、host=、tips:、TextView：，只去掉键、保留值。 */
+private val LOG_ASCII_LABEL = Regex("[A-Za-z][A-Za-z0-9_]{1,11}\\s*[=:：]\\s*")
+/** 纯英文的括号内容（[qr, move, ...]、(EATING/HOME)）；含中文的括号（[账号1]）与短括号（(6354g)）保留。 */
+private val LOG_ASCII_BRACKET = Regex("\\[[^\\[\\]\\u4e00-\\u9fa5]{10,300}]|\\([^()\\u4e00-\\u9fa5]{10,200}\\)")
+/** 英文单词/缩写：记录页只删除技术性英文，保留 VS、PK、VPN、NPC 等短缩写。 */
+private val LOG_LATIN_TOKEN = Regex("[A-Za-z][A-Za-z0-9_'’.-]*")
+/** 去掉英文单词后残留的逗号/分号（前面不是汉字时才是残留，中文里的逗号不动）。 */
+private val LOG_ASCII_SEPARATOR = Regex("(?<![\\u4e00-\\u9fa5])\\s*[,;]\\s*")
+/** ===== / ---- 之类的分隔装饰线。 */
+private val LOG_FILLER_LINE = Regex("[=\\-—*_~]{3,}")
+private val LOG_MULTI_SPACE = Regex("[ \\t]{2,}")
+/** 删掉英文后中文标点前会留下空格，收掉更整齐。 */
+private val LOG_SPACE_BEFORE_PUNCT = Regex("\\s+([，。；：、）】」])")
+private val LOG_EMPTY_BRACKET = Regex("\\(\\s*\\)|（\\s*）|\\[\\s*]|【\\s*】")
+private val LOG_EDGE_JUNK = Regex("^[\\s|,，;；:：、\\-—]+|[\\s|,，;；:：、\\-—]+$")
+private val LOG_RPC_METHOD = Regex("方法[:：]\\s*([\\w.$]+)")
+private val LOG_MTOP_API = Regex("api=([\\w.$]+)")
+
+/**
+ * 把一行日志压成短小的中文摘要。
+ *
+ * @param compact true=抓包/异常/运行页：保留短的接口名，去掉报文、路径与长英文；
+ *                false=记录页：只去掉技术性英文，保留 VS、PK 等有含义的短缩写。
+ * @return 精简后的正文；没有任何中文内容时返回空串，由调用方直接丢弃该条。
+ */
+private fun simplifyLogBody(raw: String, compact: Boolean): String {
+    var text = raw
+
+    // 报文（JSON）不展示：先捞出其中的中文结论，再在首个 { 处截断。
+    // 抓包日志里一整份报文动辄几十 KB，直接排版会把页面撑成一片英文。
+    val conclusions = if (text.indexOf('{') >= 0) {
+        LOG_JSON_CN_MESSAGE.findAll(text)
+            .map { it.groupValues[1].trim() }
+            .filter { v -> v.any { it.isCjkChar() } }
+            .distinct()
+            .toList()
+    } else {
+        emptyList()
+    }
+    val brace = text.indexOf('{')
+    if (brace >= 0) text = text.substring(0, brace)
+
+    // 抓包页的「方法: com.alipay.xxx.rpc.querySign」压成「接口 querySign」
+    val apiName = if (compact) {
+        LOG_RPC_METHOD.find(text)?.groupValues?.getOrNull(1)?.substringAfterLast('.')
+            ?.takeIf { it.isNotEmpty() }
+            ?: LOG_MTOP_API.find(text)?.groupValues?.getOrNull(1)
+                ?.split('.')?.takeLast(2)?.joinToString(".")
+                ?.takeIf { it.isNotEmpty() }
+    } else {
+        null
+    }
+
+    text = LOG_PACKAGE.replace(text) { if (compact) it.value.substringAfterLast('.') else " " }
+    text = LOG_URL.replace(text, " ")
+    text = LOG_UUID.replace(text, " ")
+    text = LOG_TRACE.replace(text, " ")
+    text = LOG_LONG_TOKEN.replace(text, " ")
+    text = LOG_CAMEL_LONG.replace(text, " ")
+    text = LOG_ASCII_LABEL.replace(text, " ")
+    text = LOG_ASCII_BRACKET.replace(text, " ")
+    text = LOG_FILLER_LINE.replace(text, " ")
+    text = LOG_ASCII_SEPARATOR.replace(text, " ")
+    if (!compact) {
+        // 只删技术性英文：VS、PK、VPN、NPC 等短缩写，以及 1v1 里的 v1、1000ms 的单位都保留
+        text = LOG_LATIN_TOKEN.replace(text) { m ->
+            val word = m.value
+            val keep = word.length <= 1 ||
+                (word.length <= 4 && (word.none { it in 'a'..'z' } || word.any { it.isDigit() }))
+            if (keep) word else " "
+        }
+    }
+    text = text.replace("|", " ")
+    text = LOG_EMPTY_BRACKET.replace(text, " ")
+    text = LOG_SPACE_BEFORE_PUNCT.replace(text, "$1")
+    text = LOG_MULTI_SPACE.replace(text, " ")
+    text = LOG_EDGE_JUNK.replace(text.trim(), "")
+
+    val extra = conclusions.joinToString("，")
+    val body = when {
+        apiName != null -> if (extra.isEmpty()) "接口 $apiName" else "接口 $apiName：$extra"
+        extra.isEmpty() -> text
+        text.isEmpty() || text.contains(extra.take(4)) -> text.ifEmpty { extra }
+        else -> "$text $extra"
+    }.trim()
+
+    // 只剩英文/符号的条目对用户没有信息量，直接不展示
+    if (body.isEmpty() || body.none { it.isCjkChar() }) {
+        return ""
+    }
+    return if (body.length <= SIMPLIFIED_BODY_MAX) body
+    else body.take(SIMPLIFIED_BODY_MAX) + "…"
+}
 
 /**
  * 按当前显示条数估算需要读取的尾部字节数(每条按 1KB 估)。
@@ -1419,7 +1531,7 @@ private val TIME_REGEX = Regex("^(\\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+(?:(\\w+):\\
  *
  * <p>文件被清空或轮转(长度回退)时自动退回整份重读。
  */
-private class LogTailReader {
+private class LogTailReader(private val compact: Boolean = false) {
     private val entries = ArrayDeque<LogEntry>()
 
     /** 每个分段已解析到的偏移，下次从这里继续读 */
@@ -1430,6 +1542,10 @@ private class LogTailReader {
     private var lineNumber = 0
     private var currentFiles: List<File> = emptyList()
     private var snapshot: List<LogEntry> = emptyList()
+
+    /** 同一条日志常被两个 Hook 各写一遍：记住上一条的精简正文与秒数，同秒重复只留一条。 */
+    private var lastBody = ""
+    private var lastBodySecond = ""
 
     /** 读取新增内容并返回条目快照;无新增时返回上一次的同一个实例 */
     fun poll(targets: List<File>): List<LogEntry> {
@@ -1483,6 +1599,8 @@ private class LogTailReader {
         consumedByFile.clear()
         pending = ""
         lineNumber = 0
+        lastBody = ""
+        lastBodySecond = ""
     }
 
     private fun publish(): List<LogEntry> {
@@ -1572,25 +1690,43 @@ private class LogTailReader {
         val count = if (lines.last().isEmpty()) lines.size - 1 else lines.size
         for (i in 0 until count) {
             val line = lines[i].removeSuffix("\r")
-            lineNumber++
             val match = TIME_REGEX.find(line)
             if (match != null) {
+                lineNumber++
+                val time = match.groupValues[1]
+                // 展示层精简：去掉报文、路径、长英文；抓包页额外把方法名压成「接口 xxx」
+                val body = simplifyLogBody(match.groupValues[3], compact)
+                if (body.isEmpty()) {
+                    continue
+                }
+                // 同一条日志常被两个 Hook 在同一秒各写一遍，重复的直接跳过
+                val second = time.take(8)
+                if (body == lastBody && second == lastBodySecond) {
+                    continue
+                }
+                lastBody = body
+                lastBodySecond = second
                 entries.addLast(
                     LogEntry(
                         lineNumber = lineNumber,
-                        time = match.groupValues[1],
+                        time = time,
                         tag = match.groupValues[2].takeIf { it.isNotEmpty() },
-                        body = capEntryBody(match.groupValues[3])
+                        body = body
                     )
                 )
             } else if (entries.isNotEmpty()) {
+                // 续行（报文/堆栈）同样只保留精简结果，避免 n² 拼接与内存膨胀
                 val last = entries.removeLast()
-                // 续行同样要封顶：超长报文被截断后不再继续拼接，避免 n² 复制与内存膨胀
-                val merged = if (last.body.length >= MAX_ENTRY_BODY_CHARS) last.body
-                else capEntryBody(last.body + "\n" + line)
+                val merged = if (last.body.length >= SIMPLIFIED_BODY_MAX) last.body
+                else simplifyLogBody(last.body + "\n" + line, compact).ifEmpty { last.body }
                 entries.addLast(last.copy(body = merged))
             } else {
-                entries.addLast(LogEntry(lineNumber, null, null, capEntryBody(line)))
+                lineNumber++
+                val body = simplifyLogBody(line, compact)
+                if (body.isEmpty()) {
+                    continue
+                }
+                entries.addLast(LogEntry(lineNumber, null, null, body))
             }
             // 超出上限时丢弃最早的条目,保证内存占用可控
             while (entries.size > maxLogEntries) {
