@@ -157,10 +157,10 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:5.5.1'
 
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.json:json:20250517'
+    testImplementation 'org.json:json:20261213'
 
-    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-core', version: '2.23.0'
-    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-databind', version: '2.23.0'
+    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-core', version: '2.23.1'
+    implementation group: 'com.fasterxml.jackson.core', name: 'jackson-databind', version: '2.23.1'
     // annotations 使用独立版本线，不假设与 core/databind 的三段版本号完全对齐
     implementation group: 'com.fasterxml.jackson.core', name: 'jackson-annotations', version: '2.23'
 
@@ -170,8 +170,8 @@ dependencies {
     // Kotlin + Compose（miuix UI 重构基础）
     implementation "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}"
     implementation "androidx.activity:activity-compose:1.13.0"
-    implementation "top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc05"
-    implementation "top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc05"
+    implementation "top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc06"
+    implementation "top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc06"
     implementation "androidx.compose.material:material-icons-extended:1.7.8"
     // 真液态玻璃：背景采样、磨砂、边缘折射、高光与柔和投影
     implementation "io.github.kyant0:backdrop:2.0.2"
