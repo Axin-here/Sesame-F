@@ -161,50 +161,35 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
             }
     }
 
+    // 搜索默认收起，只在右上角留图标；展开后顶栏整体换成「返回 + 搜索框」，与日志页一致
+    var searchExpanded by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
-            LogTopBar(
-                title = "好友统计",
-                onBack = { activity.finish() }
-            )
-        },
-        containerColor = MiuixTheme.colorScheme.surface
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // ── 搜索框 ──────────────────────────────────────────────
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiquidGlassSearchField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            Text(
-                                "×",
-                                fontSize = 16.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier
-                                    .padding(end = 12.dp)
-                                    .clickable { query = "" }
+            if (searchExpanded) {
+                SearchTopBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                    onCollapse = { searchExpanded = false }
+                )
+            } else {
+                LogTopBar(
+                    title = "好友统计",
+                    onBack = { activity.finish() },
+                    actions = {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "展开搜索",
+                                tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
                     }
                 )
             }
-
+        },
+        containerColor = MiuixTheme.colorScheme.surface
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
             // ── 排序 ────────────────────────────────────────────────
             // 再点一次当前字段切升/降序；换字段时回到降序（默认想看收得多的）
             Row(

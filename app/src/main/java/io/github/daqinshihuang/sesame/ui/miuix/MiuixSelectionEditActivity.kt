@@ -277,14 +277,31 @@ fun SelectionEditContent(
         activity.saveHandler = { if (dirty) applyAndSave() }
     }
 
+    // 搜索默认收起，只在右上角留图标；展开后顶栏整体换成「返回 + 搜索框」，与日志页一致
+    var searchExpanded by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
+            if (searchExpanded) {
+                SearchTopBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onCollapse = { searchExpanded = false }
+                )
+            } else {
             LogTopBar(
                 title = field.name ?: "",
                 // 无改动时静默退出，不再提示"没有未保存的更改"
                 onBack = { activity.saveAndFinish() },
                 actions = {
                     if (!single) {
+                        // 多选列表才有搜索意义：单选页保持原样，避免顶栏过挤
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "展开搜索",
+                                tint = MiuixTheme.colorScheme.onBackground
+                            )
+                        }
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = {
                             val added = filteredOptions.map { it.id }.filter { it !in sel }
                             sel = sel + added
@@ -336,6 +353,7 @@ fun SelectionEditContent(
                     }
                 }
             )
+            }
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
@@ -346,38 +364,6 @@ fun SelectionEditContent(
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            if (!single) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LiquidGlassSearchField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.weight(1f),
-                        leadingIcon = {
-                            top.yukonga.miuix.kmp.basic.Icon(
-                                imageVector = androidx.compose.material.icons.Icons.Filled.Search,
-                                contentDescription = "搜索",
-                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 12.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                top.yukonga.miuix.kmp.basic.Text(
-                                    "×",
-                                    fontSize = 16.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
-                                )
-                            }
-                        }
-                    )
-                }
-            }
             // 合种列表的候选项来自宿主进程查到的合种数据（App 进程发不了这类 RPC），
             // 首次使用 / 新增合种时列表是空的，这里给一个主动刷新的入口。
             if (isCooperateList) {

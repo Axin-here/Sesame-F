@@ -233,26 +233,49 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     }
 
     // ============ 二级:分组目录 ============
+    // 全局字段搜索：搜到任意分组下的配置项，直接跳到可编辑处，
+    // 免去「进分组→进三级页→再搜一次」的来回切换（如清理各模块黑名单）
+    var searchQuery by remember { mutableStateOf("") }
+    val query = searchQuery.trim()
+    // 命中项连同归属一起攒好，用于结果行显示与跳转
+    val hits = remember(query) {
+        if (query.isEmpty()) emptyList() else buildFieldHits(query)
+    }
+    // 搜索默认收起，只在右上角留图标；展开后顶栏整体换成「返回 + 搜索框」，与日志页一致
+    var searchExpanded by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
-            LogTopBar(
-                title = if (ConfigV2.isGlobalPage(userId)) "全局配置" else "配置设置",
-                onBack = { activity.saveAndFinish() },
-                onImport = { importLauncher.launch("*/*") },
-                onExport = { exportLauncher.launch(configExportFileName(context, userId)) },
-                onClear = { showDeleteDialog = true }
-            )
+            if (searchExpanded) {
+                SearchTopBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    // 这里是「分组目录」，收起搜索就该回到完整目录，不像列表页那样保留过滤
+                    onCollapse = {
+                        searchExpanded = false
+                        searchQuery = ""
+                    }
+                )
+            } else {
+                LogTopBar(
+                    title = if (ConfigV2.isGlobalPage(userId)) "全局配置" else "配置设置",
+                    onBack = { activity.saveAndFinish() },
+                    onImport = { importLauncher.launch("*/*") },
+                    onExport = { exportLauncher.launch(configExportFileName(context, userId)) },
+                    onClear = { showDeleteDialog = true },
+                    actions = {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "展开搜索",
+                                tint = MiuixTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                )
+            }
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        // 全局字段搜索：搜到任意分组下的配置项，直接跳到可编辑处，
-        // 免去「进分组→进三级页→再搜一次」的来回切换（如清理各模块黑名单）
-        var searchQuery by remember { mutableStateOf("") }
-        val query = searchQuery.trim()
-        // 命中项连同归属一起攒好，用于结果行显示与跳转
-        val hits = remember(query) {
-            if (query.isEmpty()) emptyList() else buildFieldHits(query)
-        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -260,38 +283,6 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            // 搜索框：与三级/四级页同款
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiquidGlassSearchField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.weight(1f),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            Text(
-                                "×",
-                                fontSize = 16.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
-                            )
-                        }
-                    }
-                )
-            }
-
             if (query.isNotEmpty()) {
                 // ============ 搜索结果 ============
                 if (hits.isEmpty()) {

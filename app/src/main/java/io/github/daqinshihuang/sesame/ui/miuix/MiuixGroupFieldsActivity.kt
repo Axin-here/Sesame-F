@@ -273,19 +273,37 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         }
     }
 
+    // 搜索框：与四级页一致，按字段名/编码/描述过滤，并隐藏无匹配的分区
+    // 带 initialQuery 进来时（二级页搜索结果跳转）直接以它为初始值，进页面即过滤并展开
+    var searchQuery by remember { mutableStateOf(initialQuery ?: "") }
+    var searchExpanded by remember { mutableStateOf(!initialQuery.isNullOrEmpty()) }
     Scaffold(
         topBar = {
-            LogTopBar(
-                title = group.getName(),
-                onBack = { activity.saveAndFinish() },
-                onExecute = onExecute
-            )
+            if (searchExpanded) {
+                SearchTopBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onCollapse = { searchExpanded = false }
+                )
+            } else {
+                LogTopBar(
+                    title = group.getName(),
+                    onBack = { activity.saveAndFinish() },
+                    onExecute = onExecute,
+                    actions = {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "展开搜索",
+                                tint = MiuixTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                )
+            }
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        // 搜索框：与四级页一致，按字段名/编码/描述过滤，并隐藏无匹配的分区
-        // 带 initialQuery 进来时（二级页搜索结果跳转）直接以它为初始值，进页面即过滤
-        var searchQuery by remember { mutableStateOf(initialQuery ?: "") }
         // 按分区（Header）归组：一个分组 = 一张 CardColumn（四角 16dp 圆角、行无缝），
         // 与一级页「一张卡里排多行」完全一致；行作为 Card 的子项，背景/裁剪/按压观感都由它负责。
         // 注意：必须在这里算（@Composable 上下文），不能放进 LazyColumn 的 content lambda
@@ -325,37 +343,6 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // 搜索框（与四级页 MiuixSelectionEditActivity 一致）
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiquidGlassSearchField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.weight(1f),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            Text(
-                                "×",
-                                fontSize = 16.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
-                            )
-                        }
-                    }
-                )
-            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()

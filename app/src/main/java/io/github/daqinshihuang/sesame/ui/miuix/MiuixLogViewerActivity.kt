@@ -1361,6 +1361,64 @@ fun LogTopBar(
     }
 }
 
+/**
+ * 顶栏搜索展开态：与日志页一致，整条顶栏替换为「返回 + 搜索框」。
+ * <p>返回只收拢搜索、不退出页面；收起后各页仍按自己的顶栏渲染。
+ */
+@Composable
+fun SearchTopBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onCollapse: () -> Unit,
+    statusBars: Boolean = true,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(if (statusBars) Modifier.statusBarsPadding() else Modifier)
+            .background(MiuixTheme.colorScheme.surface)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onCollapse) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "收拢搜索",
+                    tint = MiuixTheme.colorScheme.onBackground
+                )
+            }
+            LiquidGlassSearchField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "搜索",
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 12.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        Text(
+                            "×",
+                            fontSize = 16.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(end = 12.dp).clickable { onQueryChange("") }
+                        )
+                    }
+                }
+            )
+        }
+    }
+}
+
 /** 日志查看时默认从文件尾部读取的字节数(避免大文件全量加载导致卡顿) */
 private const val MAX_TAIL_BYTES = 1024 * 1024L
 
