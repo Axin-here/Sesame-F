@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -661,6 +663,8 @@ fun FloatingGlassNavBar(
 
     Box(
         modifier = modifier
+            // 先夹住上限再 fillMaxWidth：手机不变，平板/横屏下胶囊不会被拉到整屏宽
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
             .height(64.dp)
             // 按压/滑动时整栏做轻微跟随膨胀（约 2%），选中胶囊再放大得更多。
@@ -709,6 +713,8 @@ fun FloatingGlassNavBar(
         var rowSize by remember { mutableStateOf(IntSize.Zero) }
         var rowPosInBar by remember { mutableStateOf(Offset.Zero) }
         var dragIndex by remember { mutableStateOf<Int?>(null) }
+        // 交互光斑的横向位置（栏内像素）；NaN 表示当前没有按压，光斑落回胶囊中心
+        var highlightX by remember { mutableFloatStateOf(Float.NaN) }
         val activeIndex = dragIndex ?: selectedIndex
 
         // 外部选中变化驱动液滴：首帧吸附，之后动画；拖动中忽略，避免被页面切换拽走
@@ -730,6 +736,7 @@ fun FloatingGlassNavBar(
                 surfaceTint = scheme.surface,
                 backdrop = if (realGlass) backdrop else null,
                 canRefract = canRefract,
+                highlightX = highlightX.takeIf { !it.isNaN() },
             )
         }
 
@@ -788,6 +795,7 @@ fun FloatingGlassNavBar(
                                     val downIndex = (downX / tabWidth)
                                         .toInt().coerceIn(0, items.size - 1)
                                     dropletState.onPress(dropletScope, downIndex)
+                                    highlightX = downX
                                     var dragging = false
                                     var lastX = downX
                                     var lastT = down.uptimeMillis
@@ -796,6 +804,7 @@ fun FloatingGlassNavBar(
                                         val change = event.changes.firstOrNull() ?: break
                                         if (event.type == PointerEventType.Move) {
                                             val x = change.position.x
+                                            highlightX = x
                                             val dx = x - downX
                                             val dy = change.position.y - downY
                                             if (!dragging) {
@@ -805,6 +814,7 @@ fun FloatingGlassNavBar(
                                                     }
                                                     abs(dy) > touchSlop -> {
                                                         // 纵向交给页面滚动，不抢占、不切页
+                                                        highlightX = Float.NaN
                                                         dropletState.onReleaseTap(dropletScope)
                                                         return@awaitPointerEventScope
                                                     }
@@ -827,6 +837,7 @@ fun FloatingGlassNavBar(
                                             }
                                         } else {
                                             // Release / Cancel：结束本次手势
+                                            highlightX = Float.NaN
                                             if (dragging) {
                                                 val nearest = (dragIndex
                                                     ?: dropletState.position.roundToInt())
@@ -864,7 +875,7 @@ fun FloatingGlassNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(vertical = 7.dp)
+                        .padding(vertical = 4.dp)
                 ) {
                     Column(
                         modifier = Modifier.matchParentSize(),
@@ -909,6 +920,7 @@ private fun DropletOverlay(
     surfaceTint: Color,
     backdrop: Backdrop?,
     canRefract: Boolean,
+    highlightX: Float?,
 ) {
     val density = LocalDensity.current
     val darkGlass = surfaceTint.luminance() < 0.35f
@@ -920,6 +932,10 @@ private fun DropletOverlay(
     val dropletW = tabWidth - hInset * 2f
     val dropletH = rowSize.height.toFloat() - vInset * 2f
     val realGlass = glass && backdrop != null && LiquidGlass.supported
+    // 交互光斑：把栏内的手指位置换算成胶囊内的横向坐标；无按压时落在胶囊中心
+    val highlightLocalX = highlightX?.let { x ->
+        x - (rowPosInBar.x + tabWidth * (state.position + 0.5f) - dropletW / 2f)
+    } ?: (dropletW / 2f)
 
     val dropletModifier = if (realGlass) {
         // 液滴只保留轻量折射，不叠官方 Motion 材质与投影，避免浅色主题整片混成黑圈
@@ -964,6 +980,17 @@ private fun DropletOverlay(
                             ),
                             startY = 0f,
                             endY = size.height * 0.55f
+                        )
+                    )
+                    // 低版本补光：没有着色器时用跟随手指位置的径向白光代替真实光斑
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.30f * p * highlightFactor),
+                                Color.Transparent
+                            ),
+                            center = Offset(highlightLocalX, size.height * 0.5f),
+                            radius = size.height * 1.5f
                         )
                     )
                 }
@@ -1026,8 +1053,16 @@ private fun DropletOverlay(
                             cornerRadius = corner
                         )
                         if (p > 0f) {
+                            // 真实玻璃面也叠一层跟随手指的径向光斑；放在浅亮面之上才看得出位置
                             drawRoundRect(
-                                brush = SolidColor(Color.White.copy(alpha = 0.10f * p * highlightFactor)),
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.34f * p * highlightFactor),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(highlightLocalX, size.height * 0.5f),
+                                    radius = size.height * 1.5f
+                                ),
                                 cornerRadius = corner
                             )
                         }
