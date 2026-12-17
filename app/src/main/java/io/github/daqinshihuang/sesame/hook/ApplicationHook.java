@@ -2893,9 +2893,22 @@ public class ApplicationHook {
                 reloadAppConfig();
                 return null;
             case "pushConfig":
-                // 模块界面把共享目录里的配置整体推过来：Android 17 上宿主读不到共享目录时，
-                // 由 App 侧代读、宿主写进自己当前可用的目录（可能是私有目录），任务配置不再丢
-                return applyPushedConfig(data);
+                /*
+                 * 模块界面把共享目录里的配置整体推过来：Android 17 上宿主读不到共享目录时，
+                 * 由 App 侧代读、宿主写进自己当前可用的目录（可能是私有目录），任务配置不再丢。
+                 *
+                 * 必须放到后台线程：广播接收器跑在主线程，写几十个 json + 重载配置在
+                 * Android 17 的受限存储上可能耗到广播超时，系统会直接杀掉进程且留不下堆栈
+                 * （现象就是「打开账号配置后支付宝闪退、日志里搜不到」）。
+                 */
+                final String payload = data;
+                new Thread(() -> {
+                    String rejected = applyPushedConfig(payload);
+                    if (rejected != null) {
+                        Log.record("受控通道拒绝#pushConfig:" + rejected);
+                    }
+                }, "Sesame-PushConfig").start();
+                return null;
             case "execute":
                 // 与 restart 同理：带 userId 时只在切到该账号后才跑，避免切号后旧账号的请求跑新账号任务
                 if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
@@ -3025,7 +3038,9 @@ public class ApplicationHook {
                     continue;
                 }
                 java.io.File target = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, rel);
-                if (FileUtil.write2File(content, target)) {
+                // 内容一致就不重写：主界面每次 onPause 都会整包推送，重复写盘点会成倍放大 IO
+                String existing = target.isFile() ? FileUtil.readFromFile(target) : null;
+                if (!content.equals(existing) && FileUtil.write2File(content, target)) {
                     written++;
                 }
             }

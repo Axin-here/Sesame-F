@@ -150,6 +150,9 @@ public final class HostBridge {
     private static volatile long lastConfigPushAt = 0L;
     private static final long CONFIG_PUSH_MIN_INTERVAL_MS = 3000L;
 
+    /** 载荷上限：广播 extras 走 Binder，超过 1MB 会抛 TransactionTooLargeException 把模块自己带崩 */
+    private static final int CONFIG_PUSH_MAX_CHARS = 700_000;
+
     /**
      * 把共享目录里的配置文件整包推给宿主。
      * <p>Android 17 上宿主进程可能完全读写不了 {@code Android/media/<宿主>/sesame-F}
@@ -165,18 +168,29 @@ public final class HostBridge {
             return;
         }
         lastConfigPushAt = now;
-        try {
-            org.json.JSONObject files = new org.json.JSONObject();
-            int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
-            if (total == 0) {
-                return;
+        final Context app = context.getApplicationContext();
+        // 收集与发送都放后台：打开账号配置页会让主界面 onPause 触发这里，
+        // 主线程逐个读几十个 json（Android/media 上可能很慢）会卡住界面甚至 ANR。
+        new Thread(() -> {
+            try {
+                org.json.JSONObject files = new org.json.JSONObject();
+                int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
+                if (total == 0) {
+                    return;
+                }
+                String payload = files.toString();
+                if (payload.length() > CONFIG_PUSH_MAX_CHARS) {
+                    // 配置太多时宁可不推：宿主继续用自己目录里的旧配置，也不让广播超限
+                    android.util.Log.w(TAG, "push config skipped, payload too large: " + payload.length());
+                    return;
+                }
+                org.json.JSONObject root = new org.json.JSONObject();
+                root.put("files", files);
+                send(app, "pushConfig", null, null, root.toString(), false);
+            } catch (Throwable t) {
+                android.util.Log.w(TAG, "push config failed", t);
             }
-            org.json.JSONObject root = new org.json.JSONObject();
-            root.put("files", files);
-            send(context, "pushConfig", null, null, root.toString(), false);
-        } catch (Throwable t) {
-            android.util.Log.w(TAG, "push config failed", t);
-        }
+        }, "Sesame-PushConfig").start();
     }
 
     /** 收集配置 json：跳过 log/bak 与超大文件，最多三层目录 */
