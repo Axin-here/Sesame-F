@@ -125,6 +125,45 @@ enum class GlassRefraction(val code: Int, val dp: Int, val label: String) {
     }
 }
 
+/**
+ * 首页内置渐变背景（试点）。
+ * - 只作用于首页：日志/配置/设置保持纯色，长列表阅读不受背景干扰；
+ * - 使用大面积低频色块，而不是插画或纹理——模糊半径内的细节会被抹平，只有色块能留下来；
+ * - [NONE] 退回纯色底，观感与试点前一致。
+ */
+enum class HomeBackdrop(val code: Int, val label: String, val summary: String) {
+    NONE(0, "关闭", "纯色页面背景"),
+    MIST(1, "晨雾", "蓝绿冷调，最接近原生的清爽感"),
+    AURORA(2, "极光", "紫青渐变，玻璃边缘的色边最明显"),
+    DUSK(3, "暮色", "暖橘粉调，浅色主题下更柔和");
+
+    companion object {
+        fun fromCode(code: Int): HomeBackdrop = entries.firstOrNull { it.code == code } ?: MIST
+    }
+}
+
+/** 首页背景配色：base 为底色，blobs 为三处柔和色块，深浅主题各一套 */
+internal data class HomeBackdropPalette(val base: Color, val blobs: List<Color>)
+
+internal fun HomeBackdrop.palette(dark: Boolean): HomeBackdropPalette = when (this) {
+    HomeBackdrop.NONE -> HomeBackdropPalette(Color.Transparent, emptyList())
+    HomeBackdrop.MIST -> if (dark) {
+        HomeBackdropPalette(Color(0xFF11171C), listOf(Color(0xFF16303F), Color(0xFF16301F), Color(0xFF241E33)))
+    } else {
+        HomeBackdropPalette(Color(0xFFF4F8FB), listOf(Color(0xFFCBE5F4), Color(0xFFDCEDDD), Color(0xFFE8E4F8)))
+    }
+    HomeBackdrop.AURORA -> if (dark) {
+        HomeBackdropPalette(Color(0xFF14121C), listOf(Color(0xFF2A2450), Color(0xFF123240), Color(0xFF3A1F31)))
+    } else {
+        HomeBackdropPalette(Color(0xFFF6F4FB), listOf(Color(0xFFDCD6F7), Color(0xFFCFE9F2), Color(0xFFF3DAE6)))
+    }
+    HomeBackdrop.DUSK -> if (dark) {
+        HomeBackdropPalette(Color(0xFF191411), listOf(Color(0xFF3A2418), Color(0xFF3A1F28), Color(0xFF332B16)))
+    } else {
+        HomeBackdropPalette(Color(0xFFFBF5F1), listOf(Color(0xFFF7DCC8), Color(0xFFF2D6DF), Color(0xFFF8E9C9)))
+    }
+}
+
 /** 降级卡片的视觉参数；所有页面共用同一套来源，避免观感漂移 */
 internal data class GlassSpec(
     val surfaceTop: Float,
@@ -148,6 +187,7 @@ object LiquidGlass {
     private const val KEY_ENABLED = "liquid_glass_enabled"
     private const val KEY_MONET = "monet_enabled"
     private const val KEY_FLOATING_NAV = "floating_nav_enabled"
+    private const val KEY_HOME_BACKDROP = "home_backdrop_style"
 
     private var loaded = false
 
@@ -179,6 +219,10 @@ object LiquidGlass {
     var floatingNavEnabled by mutableStateOf(true)
         private set
 
+    /** 首页内置渐变背景；默认晨雾，读取本地偏好后覆盖 */
+    var homeBackdrop by mutableStateOf(HomeBackdrop.MIST)
+        private set
+
     /** 官方真玻璃是否可用（miuix-blur 引擎，API 33+ 且支持 RuntimeShader） */
     val supported: Boolean by lazy {
         Build.VERSION.SDK_INT >= 33 && runCatching { isRuntimeShaderSupported() }.getOrDefault(false)
@@ -202,6 +246,7 @@ object LiquidGlass {
         monetEnabled = sp.getBoolean(KEY_MONET, true)
         refraction = GlassRefraction.fromCode(sp.getInt(KEY_REFRACTION, GlassRefraction.MEDIUM.code))
         floatingNavEnabled = sp.getBoolean(KEY_FLOATING_NAV, true)
+        homeBackdrop = HomeBackdrop.fromCode(sp.getInt(KEY_HOME_BACKDROP, HomeBackdrop.MIST.code))
         loaded = true
     }
 
@@ -227,6 +272,12 @@ object LiquidGlass {
         floatingNavEnabled = value
         loaded = true
         prefs(context).edit().putBoolean(KEY_FLOATING_NAV, value).apply()
+    }
+
+    fun setHomeBackdrop(context: Context, value: HomeBackdrop) {
+        homeBackdrop = value
+        loaded = true
+        prefs(context).edit().putInt(KEY_HOME_BACKDROP, value.code).apply()
     }
 
     private fun prefs(context: Context) =
