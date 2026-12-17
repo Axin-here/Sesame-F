@@ -155,7 +155,8 @@ public final class ServerGuard {
             return Kind.NETWORK;
         }
         if (jo.optInt("error", 0) == 1009 || "1009".equals(code) || "1009".equals(resultCode)
-                || text.contains("人气太旺") || text.contains("请稍后再试")) {
+                || text.contains("人气太旺") || text.contains("请稍后再试")
+                || text.contains("操作存在异常") || text.contains("近期操作异常")) {
             return Kind.THROTTLE;
         }
         return Kind.NONE;

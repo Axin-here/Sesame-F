@@ -527,9 +527,10 @@ final class AntForestEnergy {
                 if (host.batchRobEnergy.getValue() && (host.CollectSelfEnergyType.getValue() == AntForestV2.CollectSelfType.ALL) && !AntForestTeam.isTeam(userHomeObject)) {
                     Iterator<Long> iterator = bubbleIdList.iterator();
                     List<Long> batchBubbleIdList = new ArrayList<>();
+                    int batchLimit = Math.max(1, ForestCollectThrottle.batchLimit(host.selfId));
                     while (iterator.hasNext()) {
                         batchBubbleIdList.add(iterator.next());
-                        if (batchBubbleIdList.size() >= 6) {
+                        if (batchBubbleIdList.size() >= batchLimit) {
                             collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, batchBubbleIdList)), userName);
                             batchBubbleIdList = new ArrayList<>();
                         }
@@ -581,6 +582,11 @@ final class AntForestEnergy {
             }
             for (int i = 0, len = jaFriendRanking.length(); i < len; i++) {
                 if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
+                    break;
+                }
+                // 降档到 L2 起不再访问剩余好友：继续串门本身就是风控最敏感的行为
+                if (ForestCollectThrottle.shouldSkipRemainingFriends(host.selfId)) {
+                    Log.record("森林降档🛑 本轮跳过剩余好友，已收能量不受影响");
                     break;
                 }
                 try {
@@ -734,6 +740,22 @@ final class AntForestEnergy {
         }
     }
 
+    /**
+     * L3 降档：结束本轮收能量并冷却。
+     * <p>服务端已经在提示「操作异常」，继续点只会把账号推向验证码甚至临时限制，
+     * 这里复用已有的异常暂停机制收尾，等冷却结束再跑下一轮。
+     */
+    private void applyHeavyThrottle() {
+        long until = ForestCollectThrottle.heavyPauseUntil(host.selfId);
+        if (until <= System.currentTimeMillis()) {
+            until = System.currentTimeMillis() + 12 * 60_000L;
+        }
+        RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, until);
+        NotificationUtil.updateStatusText("异常");
+        AntForestV2.hasErrorWait = true;
+        Log.record("森林降档⛔ 本轮收能量已停止，冷却至 " + TimeUtil.getCommonDate(until));
+    }
+
     void collectEnergy(CollectEnergyEntity collectEnergyEntity, String username) {
         collectEnergy(collectEnergyEntity, false, username);
     }
@@ -758,6 +780,8 @@ final class AntForestEnergy {
                 if (blockForestCollectIfBanned(null)) {
                     return;
                 }
+                // 命中风控后按账号整体降档：放慢间隔并叠加抖动，避免固定节拍继续撞同一个频率模型
+                double throttleFactor = ForestCollectThrottle.intervalFactor(host.selfId);
                 synchronized (host.collectEnergyLockLimit) {
                     long sleep;
                     if (needDouble) {
@@ -770,6 +794,12 @@ final class AntForestEnergy {
                         sleep = host.collectIntervalEntity.getInterval() - System.currentTimeMillis() + host.collectEnergyLockLimit.get();
                     }
                     if (sleep > 0) {
+                        if (throttleFactor > 1.0d) {
+                            long jitter = Math.max(1L, (long) (sleep * 0.3d));
+                            sleep = (long) (sleep * throttleFactor)
+                                    + RandomUtil.nextInt((int) -jitter, (int) jitter);
+                            sleep = Math.max(1L, sleep);
+                        }
                         TimeUtil.sleep(sleep);
                     }
                     startTime = System.currentTimeMillis();
@@ -788,6 +818,15 @@ final class AntForestEnergy {
                 if (rpcEntity.getHasError()) {
                     String errorCode = (String) XHelpers.callMethod(rpcEntity.getResponseObject(), "getString", "error");
                     if (Objects.equals("1004", errorCode)) {
+                        // 1004 是服务端最高频的软拒绝：计入降档，档位够高就放弃这批气泡
+                        int throttleLevel = ForestCollectThrottle.onRiskHit(host.selfId, "collectEnergy:1004");
+                        if (throttleLevel >= ForestCollectThrottle.LEVEL_HEAVY) {
+                            applyHeavyThrottle();
+                            return;
+                        }
+                        if (throttleLevel >= ForestCollectThrottle.LEVEL_MODERATE) {
+                            return;
+                        }
                         if (BaseModel.getWaitWhenException().getValue() > 0) {
                             long waitTime = System.currentTimeMillis() + BaseModel.getWaitWhenException().getValue();
                             RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, waitTime);
@@ -798,7 +837,7 @@ final class AntForestEnergy {
                         }
                         TimeUtil.sleep(600 + RandomUtil.delay());
                     }
-                    if (tryCount < host.tryCountInt) {
+                    if (tryCount < ForestCollectThrottle.retryLimit(host.selfId, host.tryCountInt)) {
                         collectEnergyEntity.setNeedRetry();
                         collectEnergy(collectEnergyEntity, username);
                     }
@@ -812,7 +851,19 @@ final class AntForestEnergy {
                         return;
                     }
                     String resultDesc = jo.optString("resultDesc", "");
-                    if (resultDesc.contains("手速") || resultDesc.contains("太频繁") || resultDesc.contains("稍后再试")) {
+                    if (resultDesc.contains("手速") || resultDesc.contains("太频繁") || resultDesc.contains("稍后再试")
+                            || resultDesc.contains("操作异常") || resultDesc.contains("存在异常")) {
+                        int throttleLevel = ForestCollectThrottle.onRiskHit(host.selfId,
+                                "collectEnergy:" + resultCode);
+                        if (throttleLevel >= ForestCollectThrottle.LEVEL_HEAVY) {
+                            applyHeavyThrottle();
+                            return;
+                        }
+                        if (throttleLevel >= ForestCollectThrottle.LEVEL_MODERATE) {
+                            Log.forest("[" + username + "]限流[" + resultDesc
+                                    + "]#已降档L" + throttleLevel + "，这批气泡留到下一轮");
+                            return;
+                        }
                         long coolDown = TimeUtil.isEnergyPeakTime()
                                 ? 4500L + RandomUtil.nextInt(0, 3000)
                                 : 2500L + RandomUtil.nextInt(0, 2000);
@@ -820,7 +871,7 @@ final class AntForestEnergy {
                         TimeUtil.sleep(coolDown);
                     }
                     Log.forest("[" + username + "]" + resultDesc);
-                    if (tryCount < host.tryCountInt) {
+                    if (tryCount < ForestCollectThrottle.retryLimit(host.selfId, host.tryCountInt)) {
                         collectEnergyEntity.setNeedRetry();
                         collectEnergy(collectEnergyEntity, username);
                     }
