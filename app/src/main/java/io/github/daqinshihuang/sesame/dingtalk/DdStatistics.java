@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.dingtalk;
 
 import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.File;
 import java.util.Calendar;
@@ -52,7 +53,7 @@ public class DdStatistics {
             if (file.exists()) {
                 String json = FileUtil.readFromFile(file);
                 if (json != null && !json.trim().isEmpty()) {
-                    JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
+                    applyJson(json);
                 }
             } else {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new DdStatistics());
@@ -60,9 +61,13 @@ public class DdStatistics {
                 Log.system(TAG, "初始化 statistics.json");
             }
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-            // 不覆盖磁盘：保留损坏文件，内存回退默认值
-            Log.error(TAG, "统计文件格式有误，内存已重置（未覆盖磁盘）");
+            // 只在第一次失败时打完整堆栈：该文件每次任务刷新都会读，
+            // 坏文件不修就会每个轮次刷一遍同样的异常，把日志页刷满。
+            if (!formatErrorLogged) {
+                formatErrorLogged = true;
+                Log.printStackTrace(TAG, t);
+                Log.error(TAG, "统计文件格式有误，内存已重置（未覆盖磁盘）");
+            }
             try {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new DdStatistics());
             } catch (JsonMappingException e) {
@@ -71,6 +76,64 @@ public class DdStatistics {
         }
         loaded = true;
         return INSTANCE;
+    }
+
+    /** 坏文件只报一次，避免每轮刷新重复刷屏 */
+    private static volatile boolean formatErrorLogged;
+
+    /**
+     * 按字段逐个取值，不把整份 JSON 直接绑定到类型上。
+     * <p>统计文件是跨版本、跨端共享的，旧版本或多端写出的字段形状可能不一样；
+     * 交给 Jackson 直接构造对象时，遇到一处不兼容就会整份解析失败并丢失历史累计。
+     * 这里改成树遍历：认识的字段按数值读，不认识的忽略，缺字段保留内存现值。
+     */
+    private static void applyJson(String json) throws Exception {
+        JsonNode root = JsonUtil.copyMapper().readTree(json);
+        // 兼容被二次转义保存的文件（内容是 JSON 字符串而不是对象）
+        if (root != null && root.isTextual()) {
+            root = JsonUtil.copyMapper().readTree(root.asText());
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("统计文件根节点不是对象");
+        }
+        readTime(root.get("year"), INSTANCE.year);
+        readTime(root.get("month"), INSTANCE.month);
+        readTime(root.get("day"), INSTANCE.day);
+    }
+
+    private static void readTime(JsonNode node, TimeStatistics target) {
+        if (node == null || target == null) {
+            return;
+        }
+        if (node.isNumber()) {
+            // 兼容「只存时间戳」的极简写法
+            target.time = node.asInt(target.time);
+            return;
+        }
+        if (!node.isObject()) {
+            return;
+        }
+        target.time = intOf(node.get("time"), target.time);
+        target.sent = intOf(node.get("sent"), target.sent);
+        target.received = intOf(node.get("received"), target.received);
+        target.watering = intOf(node.get("watering"), target.watering);
+    }
+
+    private static int intOf(JsonNode node, int fallback) {
+        if (node == null || node.isNull()) {
+            return fallback;
+        }
+        if (node.isNumber()) {
+            return node.asInt(fallback);
+        }
+        if (node.isTextual()) {
+            try {
+                return Integer.parseInt(node.asText().trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
     }
 
     private static synchronized void ensureLoaded() {
