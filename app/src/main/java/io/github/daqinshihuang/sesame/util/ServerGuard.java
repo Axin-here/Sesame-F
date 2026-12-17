@@ -713,6 +713,32 @@ public final class ServerGuard {
         return shouldLog("risk:" + (module == null ? "" : module), VERIFY_LOG_GAP_MS);
     }
 
+    /** 账号级「访问被拒绝」的默认限停时长：这类拦截只能等风控冷却或换干净网络，继续请求只会加重风险 */
+    private static final long ACCOUNT_RESTRICT_SUSPEND_MS = 30 * 60_000L;
+
+    /**
+     * 账号级拒绝访问：「访问被拒绝」「设备可能存在风险」。
+     * <p>与滑块/拼图验证不同，这类提示是服务端直接拒绝，手动验证与自动验证都没有可通过的路径；
+     * 原先只靠接口级冷却，任务还会继续请求两分钟以上，这里改为全局限停一段时间。
+     * <p>按 {@link Kind#VERIFY} 记录：每 5 分钟放行一次探测，接口恢复后自动解除；
+     * 进程重启会清掉该状态，下次再遇到会重新判停。
+     */
+    public static void suspendForAccountRestriction(String tip) {
+        long until = System.currentTimeMillis() + ACCOUNT_RESTRICT_SUSPEND_MS;
+        if (!suspend(until, Kind.VERIFY)) {
+            // 已有更长的限停（或本次判定不更晚）就不重复提示
+            return;
+        }
+        if (shouldLogRisk("accountRestrict")) {
+            String text = "⛔账号级限制：支付宝提示[" + (tip == null || tip.isEmpty() ? "访问被拒绝" : tip)
+                    + "]，已暂停全部任务至 " + time(until)
+                    + "；请关闭代理/VPN 或切换网络后重试";
+            Log.record(text);
+            Log.other(text);
+        }
+        NotificationUtil.updateStatusText("支付宝拒绝访问，任务暂停至 " + time(until));
+    }
+
     /** 设置限停窗口；只延长、不缩短。返回是否真的延长了。 */
     private static boolean suspend(long until, Kind kind) {
         synchronized (ServerGuard.class) {

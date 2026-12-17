@@ -1342,7 +1342,9 @@ public final class PuzzleCaptchaHook {
     /**
      * 账号级验证限制兜底提示。
      * <p>支付宝直接回「访问被拒绝」「您的设备可能存在风险」时，自动验证没有可通过的路径，
-     * 后续任务必然全部失败；原先只留一条内部调试日志，用户完全无感，这里补一条可见提示（按文案去重）。
+     * 手动验证同样解除不了（这多半是出口 IP/设备被风控，例如开了代理、VPN 或加速器）。
+     * 原先提示「请手动完成验证」会把用户引到登录页的拒绝页上，看起来就是「支付宝打不开」；
+     * 这里改成可执行的提示，并把任务全局限停一段时间，避免继续请求把风险分推高。
      */
     private static void reportAccountRestrictedIfNeeded() {
         String tips = sLastCaptchaTips;
@@ -1356,8 +1358,10 @@ public final class PuzzleCaptchaHook {
             return;
         }
         sRestrictedTipsReported = tips;
-        Log.record("拼图验证⚠️ 支付宝提示[" + tips + "]，自动验证无法通过，请手动完成验证后重试");
-        Toast.show("账号被要求验证（" + tips + "），请手动完成", true);
+        Log.record("⛔账号级限制：支付宝提示[" + tips + "]，不是滑块/拼图验证，手动验证无法解除；"
+                + "请关闭代理/VPN 或切换网络，任务已暂停 30 分钟");
+        Toast.show("支付宝拒绝访问，请关闭代理/VPN 或切换网络；任务已暂停", true);
+        ServerGuard.suspendForAccountRestriction(tips);
     }
 
     private static void closeTipBar(Object target) {
