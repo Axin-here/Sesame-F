@@ -127,10 +127,16 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
         }
     }
 
-    private fun sendRestartIfNeeded() {
-        if (!StringUtil.isEmpty(userId)) {
-            HostBridge.send(this, "restart", userId, null, false)
+    internal fun sendRestartIfNeeded() {
+        if (StringUtil.isEmpty(userId)) {
+            return
         }
+        // 全局配置页没有对应账号：只让宿主重载当前账号配置（全局模式会重新叠加覆盖层）
+        if (ConfigV2.isGlobalPage(userId)) {
+            HostBridge.send(this, "reloadConfig", null, null, false)
+            return
+        }
+        HostBridge.send(this, "restart", userId, null, false)
     }
 
     /** 打开搜索命中：选择型进四级编辑页，其余进三级页并把字段名当搜索词带过去 */
@@ -230,7 +236,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     Scaffold(
         topBar = {
             LogTopBar(
-                title = "配置设置",
+                title = if (ConfigV2.isGlobalPage(userId)) "全局配置" else "配置设置",
                 onBack = { activity.saveAndFinish() },
                 onImport = { importLauncher.launch("*/*") },
                 onExport = { exportLauncher.launch(configExportFileName(context, userId)) },
@@ -304,6 +310,28 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 }
                 Spacer(Modifier.height(12.dp))
             } else {
+                // ============ 全局配置开关（仅真实账号）============
+                if (!StringUtil.isEmpty(userId) && !ConfigV2.isGlobalPage(userId)) {
+                    var globalMode by remember(userId) {
+                        mutableStateOf(io.github.daqinshihuang.sesame.data.AppConfig.isGlobalConfigMode(userId))
+                    }
+                    CardColumn {
+                        BooleanSwitch(
+                            "使用全局配置",
+                            globalMode,
+                            summary = "开启后本账号以账号配置为底，叠加全局配置里改过的项目"
+                        ) {
+                            globalMode = it
+                            io.github.daqinshihuang.sesame.data.AppConfig.setGlobalConfigMode(userId!!, it)
+                            // 重新加载：全局模式要叠加覆盖层，账号模式要恢复账号自己的值
+                            ConfigV2.load(userId)
+                            ConfigPreload.prepare(userId)
+                            activity.sendRestartIfNeeded()
+                            ToastUtil.show(context, if (it) "已切换为全局配置" else "已切换为账号配置")
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
                 // ============ 配置分组目录 ============
                 CardColumn {
                     ModelGroup.values().forEach { g ->

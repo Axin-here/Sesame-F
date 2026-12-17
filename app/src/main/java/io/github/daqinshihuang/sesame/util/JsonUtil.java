@@ -341,8 +341,19 @@ public class JsonUtil {
      * @param knownPaths 已知键路径集合；传 {@code null} 表示任何键都不许消失（严格模式）
      */
     public static boolean isRewriteLossless(String sourceJson, String rewrittenJson, Set<String> knownPaths) {
+        return isRewriteLossless(sourceJson, rewrittenJson, knownPaths, null);
+    }
+
+    /**
+     * 同上，再放行 {@code ignoredValuePaths} 里的「值必然不同」的键。
+     * <p>用于字段元数据这类由代码决定的属性（如数值的 maxLimit）：恢复别的版本配置后，
+     * 磁盘上的旧上限与当前代码上限天然不同，既不是用户数据丢失，也不该让整份配置永久拒绝回写。
+     */
+    public static boolean isRewriteLossless(String sourceJson, String rewrittenJson,
+                                            Set<String> knownPaths, Set<String> ignoredValuePaths) {
         try {
-            return dataContainedIn(MAPPER.readTree(sourceJson), MAPPER.readTree(rewrittenJson), "", knownPaths);
+            return dataContainedIn(MAPPER.readTree(sourceJson), MAPPER.readTree(rewrittenJson), "",
+                    knownPaths, ignoredValuePaths);
         } catch (Throwable t) {
             Log.printStackTrace(t);
             // 判定不了就不写
@@ -363,8 +374,15 @@ public class JsonUtil {
      * 同上，忽略 {@code knownPaths} 之外允许消失的键，好让日志报出真正的数据差异。
      */
     public static String describeRewriteDiff(String sourceJson, String rewrittenJson, Set<String> knownPaths) {
+        return describeRewriteDiff(sourceJson, rewrittenJson, knownPaths, null);
+    }
+
+    /** 同上，跳过 {@code ignoredValuePaths} 中由代码决定的元数据差异。 */
+    public static String describeRewriteDiff(String sourceJson, String rewrittenJson,
+                                             Set<String> knownPaths, Set<String> ignoredValuePaths) {
         try {
-            return describeDiff(MAPPER.readTree(sourceJson), MAPPER.readTree(rewrittenJson), "", knownPaths);
+            return describeDiff(MAPPER.readTree(sourceJson), MAPPER.readTree(rewrittenJson), "",
+                    knownPaths, ignoredValuePaths);
         } catch (Throwable t) {
             Log.printStackTrace(t);
             return "";
@@ -408,6 +426,11 @@ public class JsonUtil {
     }
 
     private static String describeDiff(JsonNode source, JsonNode rewritten, String path, Set<String> knownPaths) {
+        return describeDiff(source, rewritten, path, knownPaths, null);
+    }
+
+    private static String describeDiff(JsonNode source, JsonNode rewritten, String path, Set<String> knownPaths,
+                                       Set<String> ignoredValuePaths) {
         if (source == null || source.isNull()) {
             return "";
         }
@@ -427,7 +450,7 @@ public class JsonUtil {
                     }
                     return childPath + " : 回写后键消失";
                 }
-                String diff = describeDiff(entry.getValue(), rewrittenValue, childPath, knownPaths);
+                String diff = describeDiff(entry.getValue(), rewrittenValue, childPath, knownPaths, ignoredValuePaths);
                 if (!diff.isEmpty()) {
                     return diff;
                 }
@@ -460,11 +483,15 @@ public class JsonUtil {
                 return path + " : 数组变短，" + source.size() + " -> " + rewritten.size();
             }
             for (int i = 0; i < source.size(); i++) {
-                String diff = describeDiff(source.get(i), rewritten.get(i), path + "[" + i + "]", knownPaths);
+                String diff = describeDiff(source.get(i), rewritten.get(i), path + "[" + i + "]", knownPaths,
+                        ignoredValuePaths);
                 if (!diff.isEmpty()) {
                     return diff;
                 }
             }
+            return "";
+        }
+        if (ignoredValuePaths != null && ignoredValuePaths.contains(path)) {
             return "";
         }
         return source.equals(rewritten) ? "" : path + " : " + describeNode(source) + " -> " + describeNode(rewritten);
@@ -480,6 +507,11 @@ public class JsonUtil {
     }
 
     private static boolean dataContainedIn(JsonNode source, JsonNode rewritten, String path, Set<String> knownPaths) {
+        return dataContainedIn(source, rewritten, path, knownPaths, null);
+    }
+
+    private static boolean dataContainedIn(JsonNode source, JsonNode rewritten, String path, Set<String> knownPaths,
+                                           Set<String> ignoredValuePaths) {
         if (source == null || source.isNull()) {
             return true;
         }
@@ -499,7 +531,7 @@ public class JsonUtil {
                     }
                     return false;
                 }
-                if (!dataContainedIn(entry.getValue(), rewrittenValue, childPath, knownPaths)) {
+                if (!dataContainedIn(entry.getValue(), rewrittenValue, childPath, knownPaths, ignoredValuePaths)) {
                     return false;
                 }
             }
@@ -533,10 +565,14 @@ public class JsonUtil {
                 return false;
             }
             for (int i = 0; i < source.size(); i++) {
-                if (!dataContainedIn(source.get(i), rewritten.get(i), path + "[" + i + "]", knownPaths)) {
+                if (!dataContainedIn(source.get(i), rewritten.get(i), path + "[" + i + "]", knownPaths,
+                        ignoredValuePaths)) {
                     return false;
                 }
             }
+            return true;
+        }
+        if (ignoredValuePaths != null && ignoredValuePaths.contains(path)) {
             return true;
         }
         return source.equals(rewritten);

@@ -483,6 +483,15 @@ public class FileUtil {
     public static boolean setDefaultConfigV2File(String json) {
         return write2File(json, new File(MAIN_DIRECTORY_FILE, "config_v2.json"));
     }
+
+    /** 全局配置覆盖层：只保存全局配置页改过的字段，与各账号 config_v2.json 互不整份覆盖。 */
+    public static File getGlobalConfigV2File() {
+        return new File(MAIN_DIRECTORY_FILE, "global_config_v2.json");
+    }
+
+    public static boolean setGlobalConfigV2File(String json) {
+        return write2File(json, getGlobalConfigV2File());
+    }
     
     public static File getConfigV2File(String userId) {
         if (isSafeUserId(userId)) {

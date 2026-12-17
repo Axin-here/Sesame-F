@@ -1351,6 +1351,17 @@ fun ConfigTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "支付宝")
     CardColumn {
+        // 全局配置：只存「在这里改过」的字段，账号开启「使用全局配置」后按「账号为底 + 全局覆盖」生效
+        ArrowPreference(
+            title = "全局配置",
+            summary = "所有模块共用一份，账号切到全局模式时生效",
+            onClick = {
+                context.startActivity(
+                    Intent(context, MiuixSettingsActivity::class.java)
+                        .putExtra("userId", ConfigV2.GLOBAL_USER_ID)
+                )
+            }
+        )
         items.forEach { (userId, title, summary) ->
             val openSettings = {
                 val intent = Intent(context, MiuixSettingsActivity::class.java)
@@ -1563,13 +1574,19 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "系统")
     CardColumn {
-        // 文件权限申请引导
-        val hasFilePerm = activity.hasPermission
-        if (!hasFilePerm) {
-            ArrowPreference(
-                title = "申请文件权限",
-                summary = "模块需要文件权限才能正常运行",
-                onClick = {
+        // 文件权限：常驻显示当前授权状态，未授权时点击直接跳到系统授权页
+        val hasFilePerm = try {
+            PermissionUtil.checkFilePermissions(context)
+        } catch (e: Exception) {
+            activity.hasPermission
+        }
+        ArrowPreference(
+            title = "文件权限",
+            summary = if (hasFilePerm) "已授权：可读写共享目录与配置备份" else "未授权：配置、日志与备份无法正常读写，点此申请",
+            onClick = {
+                if (hasFilePerm) {
+                    ToastUtil.show(context, "文件权限已授权")
+                } else {
                     try {
                         PermissionUtil.checkOrRequestFilePermissions(activity)
                         activity.hasRequestedPermission = true
@@ -1577,8 +1594,8 @@ fun SettingsTab(activity: MiuixMainActivity) {
                         ToastUtil.show(context, "申请权限失败")
                     }
                 }
-            )
-        }
+            }
+        )
         var iconHidden by remember { mutableStateOf(activity.isIconHidden()) }
         BooleanSwitch("隐藏图标", iconHidden) {
             activity.toggleHideIcon()

@@ -760,6 +760,19 @@ public class ApplicationHook {
                                                 + Math.max(checkInterval, FALLBACK_INTERVAL));
                                         return;
                                     }
+                                    /*
+                                     * 启动风暴保护：恢复别的版本配置后，宿主可能被反复拉起（几秒一次）。
+                                     * 这时再叠加自动执行/保活唤醒只会让重启更快，先跳过一轮再恢复正常。
+                                     */
+                                    if (bootStormDetected) {
+                                        Log.record("启动保护：宿主 " + (BOOT_STORM_WINDOW_MS / 60_000)
+                                                + " 分钟内已启动 " + bootStormCount + " 次，本轮跳过自动执行");
+                                        bootStormDetected = false;
+                                        execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
+                                        NotificationUtil.updateIdleText(System.currentTimeMillis()
+                                                + (checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL));
+                                        return;
+                                    }
                                     updateDay();
                                     /*
                                      * 用支付宝账号服务判定登录账号，不用社交服务的 getUserId()：
@@ -1219,6 +1232,7 @@ public class ApplicationHook {
      * <p>synchronized 防止切号与首启 / 广播重启并发触发重复初始化。
      */
     private synchronized Boolean runInit(Boolean force, boolean exec) {
+        checkBootStormOnce();
         destroyHandler(force);
         // destroyHandler 只是通知旧模型线程作废，它们要到下一个检查点才真正退出。
         // 这里等它们退完再建新模型，否则新旧两代任务会同时跑 ——
@@ -3168,6 +3182,59 @@ public class ApplicationHook {
         sendStatusBroadcast(context);
     }
 
+    /** 启动风暴判定窗口：这段时间内多次进程启动视为宿主被反复拉起（常见于恢复别版本配置后） */
+    private static final long BOOT_STORM_WINDOW_MS = 3 * 60_000L;
+    /** 窗口内启动次数达到该值即判定为启动风暴 */
+    private static final int BOOT_STORM_THRESHOLD = 3;
+    private static volatile boolean bootStormChecked;
+    private static volatile boolean bootStormDetected;
+    private static volatile int bootStormCount;
+
+    /**
+     * 每个进程只统计一次：把本次启动时间追加到 {@code boot_starts.txt}，
+     * 并只保留窗口内的记录。判定结果用于跳过一轮自动执行与保活唤醒，打断「越重启越忙」的循环。
+     */
+    private static void checkBootStormOnce() {
+        if (bootStormChecked) {
+            return;
+        }
+        bootStormChecked = true;
+        try {
+            java.io.File file = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "boot_starts.txt");
+            long now = System.currentTimeMillis();
+            java.util.List<Long> stamps = new java.util.ArrayList<>();
+            if (file.exists()) {
+                String text = FileUtil.readFromFile(file);
+                if (!StringUtil.isEmpty(text)) {
+                    for (String line : text.split("\n")) {
+                        String trimmed = line.trim();
+                        if (trimmed.isEmpty()) {
+                            continue;
+                        }
+                        try {
+                            long stamp = Long.parseLong(trimmed);
+                            if (now - stamp <= BOOT_STORM_WINDOW_MS) {
+                                stamps.add(stamp);
+                            }
+                        } catch (NumberFormatException ignored) {
+                            // 脏行直接丢弃，不影响判定
+                        }
+                    }
+                }
+            }
+            stamps.add(now);
+            StringBuilder builder = new StringBuilder();
+            for (Long stamp : stamps) {
+                builder.append(stamp).append('\n');
+            }
+            FileUtil.write2File(builder.toString(), file);
+            bootStormCount = stamps.size();
+            bootStormDetected = stamps.size() >= BOOT_STORM_THRESHOLD;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#启动风暴检测", t);
+        }
+    }
+
     /**
      * 保活钉钉（com.alibaba.android.rimet）：按公共配置的开关与间隔检查并尝试拉起。
      * 与钉钉侧 DdHostEntry.startKeepAlive 互为对端，组成双向守护。仅在支付宝主进程生效。
@@ -3176,6 +3243,11 @@ public class ApplicationHook {
         try {
             if (context == null || processName == null
                     || !processName.equals(context.getPackageName())) {
+                return;
+            }
+            // 启动风暴期间不主动拉起对端：对端被拉起又会唤醒本进程，只会让重启更频繁
+            if (bootStormDetected) {
+                Log.record("KeepAlive Rimet 启动风暴保护中，暂缓唤醒对端");
                 return;
             }
             java.io.File ownHeartbeat =

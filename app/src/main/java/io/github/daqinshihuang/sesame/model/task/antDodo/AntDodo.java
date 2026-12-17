@@ -553,6 +553,7 @@ public class AntDodo extends ModelTask {
                                 int taskRemain, String taskDesc) {
         //第1步：黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
         if (AntDodoTaskList.getValue().contains(taskTitle)) {
+            Log.forest("神奇物种🦕跳过[" + taskTitle + "]#已在任务黑名单，可在配置里取消勾选");
             TaskAlternative.handleGameTask(new GameTask("AntDodoTaskList",
                     taskTitle, taskDesc, targetUrl, "TODO")
                     .bizKey(taskType)
@@ -572,7 +573,27 @@ public class AntDodo extends ModelTask {
                         (k) -> probeDodoStatus(sceneCode, taskType))
                         // 本家值：任务场景 + af-biodiversity
                         .withScene(sceneCode).withSource("af-biodiversity"));
-        return outcome == Outcome.DONE || outcome == Outcome.TRIGGERED;
+        if (outcome == Outcome.DONE || outcome == Outcome.TRIGGERED) {
+            return true;
+        }
+        // 新任务/改版任务：RPC 完成不了但带真实跳转链接时，补一次链接模拟兜底
+        if (outcome == Outcome.UNABLE && targetUrl != null && !targetUrl.isEmpty()) {
+            boolean triggered = TaskAlternative.handleGameTask(new GameTask("AntDodoTaskList",
+                    taskTitle, taskDesc, targetUrl, "TODO")
+                    .bizKey(taskType)
+                    .rights(rightsTimes, rightsTimesLimit)
+                    .taskRemain(taskRemain)
+                    .taskPlayType(taskPlayType)
+                    .taskMode(taskMode)
+                    .taskSceneCode(sceneCode)
+                    .scene(sceneCode, "af-biodiversity")
+                    .version(AntDodoRpcCall.VERSION));
+            if (triggered) {
+                Log.forest("神奇物种🦕链接模拟[" + taskTitle + "]");
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 完成上报：做不了只记一行、不拉黑；物种暂无游戏类任务，TaskAlternative 属同型兜底 */

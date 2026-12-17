@@ -303,6 +303,45 @@ public class AppConfig {
         return FileUtil.write2File(toSaveStr(), new File(APP_CONFIG_DIRECTORY_FILE, "appConfig.json"));
     }
 
+    /**
+     * 各账号的配置模式：值为 "global" 表示该账号使用全局配置（账号配置 + 全局覆盖层）。
+     * <p>没记录的账号沿用账号独立配置，行为与之前一致。
+     */
+    private java.util.Map<String, String> accountConfigModes = new java.util.HashMap<>();
+
+    public java.util.Map<String, String> getAccountConfigModes() { return accountConfigModes; }
+    public void setAccountConfigModes(java.util.Map<String, String> value) { accountConfigModes = value; }
+
+    /** 该账号是否启用全局配置模式；空 userId（默认模板）不参与判定 */
+    public static boolean isGlobalConfigMode(String userId) {
+        try {
+            if (userId == null || userId.isEmpty()) {
+                return false;
+            }
+            java.util.Map<String, String> modes = INSTANCE.getAccountConfigModes();
+            return modes != null && "global".equalsIgnoreCase(modes.get(userId));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void setGlobalConfigMode(String userId, boolean global) {
+        if (userId == null || userId.isEmpty()) {
+            return;
+        }
+        java.util.Map<String, String> modes = INSTANCE.getAccountConfigModes();
+        if (modes == null) {
+            modes = new java.util.HashMap<>();
+            INSTANCE.setAccountConfigModes(modes);
+        }
+        if (global) {
+            modes.put(userId, "global");
+        } else {
+            modes.remove(userId);
+        }
+        save();
+    }
+
     /** 上次 load 是否解析失败；调用方据此判断能否走 {@link #forceSave()} */
     public static boolean isLoadFailed() {
         return loadFailed;

@@ -179,9 +179,13 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         }
 
     private fun sendRestartIfNeeded() {
-        if (!StringUtil.isEmpty(userId)) {
-            HostBridge.send(this, "restart", userId, null, false)
+        if (StringUtil.isEmpty(userId)) return
+        // 全局配置页没有对应账号：只让宿主重载当前账号配置（全局模式会重新叠加覆盖层）
+        if (ConfigV2.isGlobalPage(userId)) {
+            HostBridge.send(this, "reloadConfig", null, null, false)
+            return
         }
+        HostBridge.send(this, "restart", userId, null, false)
     }
 }
 
