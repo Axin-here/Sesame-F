@@ -512,6 +512,10 @@ public final class AccountSwitchController {
             if (!config.isAccountSwitchEnabled()) {
                 // 开关已经关掉，这次定时切号不再需要
                 clearPersistedScheduledSwitch();
+            } else if (!AccountSwitchConfig.isSwitchWindowActive()) {
+                // 锁定时段外不该再切号：丢掉这次未完成的定时切号，保持当前账号
+                clearPersistedScheduledSwitch();
+                Log.record("自动切号🔄️ 不在切号锁定时段内，丢弃未完成的定时切号");
             } else if (now - persistedScheduledSwitchAt > SCHEDULED_SWITCH_MAX_AGE_MILLIS) {
                 // 隔太久才再打开支付宝，昨天的定时切号早该作废了
                 clearPersistedScheduledSwitch();
@@ -1138,7 +1142,14 @@ public final class AccountSwitchController {
             // 用磁盘上的最新配置，避免切号过程中用户在设置里改了账号/顺序仍按旧快照执行
             config = AccountSwitchConfig.readFresh();
             if (!config.isAccountSwitchEnabled()) {
-                Log.record("自动切号🔄️ 自动切换登录账号已关闭，取消本次切号");
+                Log.record("自动切号🔄️ 自动切号登录已关闭，取消本次切号");
+                return;
+            }
+            if (!AccountSwitchConfig.isSwitchWindowActive()) {
+                // 锁定时段外只保持当前账号：不切号，也不打断正在跑的任务
+                Log.record("自动切号🔄️ 当前不在切号锁定时段 "
+                        + AccountSwitchConfig.getAccountSwitchLockWindow() + " 内，保持当前账号");
+                nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
             }
             if (scheduledSwitchAt > 0) {
@@ -1532,7 +1543,14 @@ public final class AccountSwitchController {
             // 等待期间配置可能已变，按磁盘最新内容确认开关与登录记录
             AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
             if (!config.isAccountSwitchEnabled()) {
-                Log.record("自动切号🔄️ 自动切换登录账号已关闭，取消本次切号");
+                Log.record("自动切号🔄️ 自动切号登录已关闭，取消本次切号");
+                return;
+            }
+            if (!AccountSwitchConfig.isSwitchWindowActive()) {
+                // 锁定时段外只保持当前账号：不切号，也不打断正在跑的任务
+                Log.record("自动切号🔄️ 当前不在切号锁定时段 "
+                        + AccountSwitchConfig.getAccountSwitchLockWindow() + " 内，保持当前账号");
+                nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
             }
             if (scheduledSwitchAt > 0) {
@@ -2148,6 +2166,10 @@ public final class AccountSwitchController {
         if (times.isEmpty() || previous <= 0 || now <= previous) {
             return false;
         }
+        if (!AccountSwitchConfig.isSwitchWindowActive()) {
+            // 锁定时段外不触发定时切号，保持当前账号继续跑
+            return false;
+        }
         long todayStart = TimeUtil.getToday().getTimeInMillis();
         if (todayStart != scheduleDayStart) {
             scheduleDayStart = todayStart;
@@ -2184,7 +2206,12 @@ public final class AccountSwitchController {
             }
             AccountSwitchConfig.Snapshot config = AccountSwitchConfig.readFresh();
             if (!config.isAccountSwitchEnabled()) {
-                Log.record("自动切号🔄️ 自动切换登录账号已关闭，取消定时切号");
+                Log.record("自动切号🔄️ 自动切号登录已关闭，取消定时切号");
+                return;
+            }
+            if (!AccountSwitchConfig.isSwitchWindowActive()) {
+                // 等待的 20 秒里跨出了锁定时段：这次定时切号作废，保持当前账号
+                Log.record("自动切号🔄️ 不在切号锁定时段内，取消本次定时切号");
                 return;
             }
             String currentUid = AlipayAccountSwitchBridge.currentUid();

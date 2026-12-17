@@ -1310,7 +1310,7 @@ public class ApplicationHook {
                 updateDay();
                 BaseModel.initData();
                 BaseModel.initRpcRequest();
-                Log.record("自动切换登录账号：" + (AccountSwitchConfig.isAccountSwitchEnabled() ? "已开启" : "已关闭")
+                Log.record("自动切号登录：" + (AccountSwitchConfig.isAccountSwitchEnabled() ? "已开启" : "已关闭")
                         + "，切号间隔：" + AccountSwitchConfig.getAccountSwitchIntervalMinutes() + " 分钟"
                         + "，轮次间隔：" + AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes() + " 分钟"
                         + "，账号数：" + AccountSwitchConfig.getAccountSwitchAccounts().size());

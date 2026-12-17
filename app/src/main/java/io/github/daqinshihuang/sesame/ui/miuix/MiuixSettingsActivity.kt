@@ -505,7 +505,9 @@ private fun FieldItemBody(
             }
             ArrowPreference(
                 title = field.name ?: "",
-                summary = field.configValue,
+                // 锁定时段留空代表「不限时段」，直接显示空串会让人以为是没读到配置
+                summary = field.configValue?.takeIf { it.isNotBlank() }
+                    ?: if (field.code == "accountSwitchLockWindow") "未设置（全天可切号）" else "",
                 onClick = {
                     expanded = !expanded
                     expandedFieldKey = fieldKey

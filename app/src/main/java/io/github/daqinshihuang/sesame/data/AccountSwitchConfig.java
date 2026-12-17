@@ -5,8 +5,10 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -22,6 +24,7 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
  * accountSwitchAccounts             账号列表，顺序即切号顺序，循环执行
  * accountSwitchFinalAccountUid      常态保持账号(一轮走完后切入该账号，本轮跑完再等轮次间隔)
  * accountSwitchScheduleTimes        切换账号定时执行时间点，如 ["0800","2000"]
+ * accountSwitchLockWindow           切号锁定时段，如 "2200-0600"；空表示全天都可切号
  * autoSlideCaptchaEnabled           自动处理滑动/拼图验证
  * unlockAccountLimitEnabled         解除登录账号数量限制
  * accountSwitchRoundFinishedAt      本轮所有账号跑完的时刻(毫秒时间戳，0=本轮未走完)
@@ -154,6 +157,103 @@ public final class AccountSwitchConfig {
         }
     }
 
+    /** 切号锁定时段，形如 {@code 2200-0600}；空字符串表示全天都可切号 */
+    public static String getAccountSwitchLockWindow() {
+        try {
+            return read().getAccountSwitchLockWindow();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * 当前时刻是否在允许切号的时段内。
+     * <p>未设置时段、起止相同或格式非法时一律视为「全天可切」，
+     * 避免配置写坏之后把切号永久锁死。
+     */
+    public static boolean isSwitchWindowActive() {
+        return isWithinSwitchWindow(Calendar.getInstance());
+    }
+
+    /** 判断指定时刻是否落在锁定时段内；支持跨零点，如 2200-0600 */
+    public static boolean isWithinSwitchWindow(Calendar now) {
+        int[] window = parseLockWindow(getAccountSwitchLockWindow());
+        if (window == null || window[0] == window[1] || now == null) {
+            return true;
+        }
+        int minuteOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        int start = window[0];
+        int end = window[1];
+        if (start < end) {
+            return minuteOfDay >= start && minuteOfDay < end;
+        }
+        // 跨零点：如 22:00-06:00，满足「晚于起点」或「早于终点」
+        return minuteOfDay >= start || minuteOfDay < end;
+    }
+
+    /** 把 "2200-0600" / "22:00-06:00" / "22-6" 统一成 "2200-0600"；非法输入返回空串 */
+    public static String normalizeLockWindow(String raw) {
+        int[] window = parseLockWindow(raw);
+        if (window == null) {
+            return "";
+        }
+        return String.format(Locale.ROOT, "%02d%02d-%02d%02d",
+                window[0] / 60, window[0] % 60, window[1] / 60, window[1] % 60);
+    }
+
+    /** 解析锁定时段为 [起始分钟, 结束分钟]，格式非法返回 null */
+    private static int[] parseLockWindow(String raw) {
+        if (StringUtil.isEmpty(raw)) {
+            return null;
+        }
+        String text = raw.trim();
+        int separator = text.indexOf('-');
+        if (separator < 0) {
+            separator = text.indexOf('~');
+        }
+        if (separator <= 0 || separator >= text.length() - 1) {
+            return null;
+        }
+        int start = parseMinuteOfDay(text.substring(0, separator));
+        int end = parseMinuteOfDay(text.substring(separator + 1));
+        if (start < 0 || end < 0) {
+            return null;
+        }
+        return new int[]{start, end};
+    }
+
+    /** 解析 HH / HHmm / HH:mm 为当天分钟数；非法返回 -1 */
+    private static int parseMinuteOfDay(String raw) {
+        if (StringUtil.isEmpty(raw)) {
+            return -1;
+        }
+        String text = raw.trim().replace(":", "").replace("：", "");
+        if (text.isEmpty() || text.length() > 4) {
+            return -1;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            if (!Character.isDigit(text.charAt(i))) {
+                return -1;
+            }
+        }
+        int hour;
+        int minute;
+        if (text.length() <= 2) {
+            hour = Integer.parseInt(text);
+            minute = 0;
+        } else if (text.length() == 3) {
+            hour = Integer.parseInt(text.substring(0, 1));
+            minute = Integer.parseInt(text.substring(1));
+        } else {
+            hour = Integer.parseInt(text.substring(0, 2));
+            minute = Integer.parseInt(text.substring(2));
+        }
+        if (hour > 23 || minute > 59) {
+            return -1;
+        }
+        return hour * 60 + minute;
+    }
+
     public static synchronized boolean setAccountSwitchEnabled(boolean enabled) {
         return mutateAndWrite(Field.ENABLED, s -> s.setAccountSwitchEnabled(enabled));
     }
@@ -181,6 +281,12 @@ public final class AccountSwitchConfig {
     public static synchronized boolean setAccountSwitchScheduleTimes(List<String> times) {
         List<String> normalized = normalizeScheduleTimes(times);
         return mutateAndWrite(Field.SCHEDULE_TIMES, s -> s.setAccountSwitchScheduleTimes(normalized));
+    }
+
+    /** 保存切号锁定时段；非法输入按「不限时段」保存（空串） */
+    public static synchronized boolean setAccountSwitchLockWindow(String window) {
+        String normalized = normalizeLockWindow(window);
+        return mutateAndWrite(Field.LOCK_WINDOW, s -> s.setAccountSwitchLockWindow(normalized));
     }
 
     /**
@@ -357,6 +463,13 @@ public final class AccountSwitchConfig {
             @Override
             void applyTo(Snapshot target, Snapshot source) {
                 target.setAccountSwitchScheduleTimes(source.getAccountSwitchScheduleTimes());
+            }
+        },
+        /** 切号锁定时段与定时时间点是两项独立设置，分开写避免互相覆盖 */
+        LOCK_WINDOW {
+            @Override
+            void applyTo(Snapshot target, Snapshot source) {
+                target.setAccountSwitchLockWindow(source.getAccountSwitchLockWindow());
             }
         },
         /**
@@ -568,6 +681,8 @@ public final class AccountSwitchConfig {
                 }
             }
             snapshot.setAccountSwitchScheduleTimes(scheduleTimes);
+            snapshot.setAccountSwitchLockWindow(
+                    normalizeLockWindow(json.optString("accountSwitchLockWindow", "")));
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
             snapshot.setKeepAliveRimetEnabled(json.optBoolean("keepAliveRimetEnabled", true));
@@ -665,6 +780,7 @@ public final class AccountSwitchConfig {
                 scheduleArray.put(time);
             }
             json.put("accountSwitchScheduleTimes", scheduleArray);
+            json.put("accountSwitchLockWindow", snapshot.getAccountSwitchLockWindow());
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
             json.put("keepAliveRimetEnabled", snapshot.isKeepAliveRimetEnabled());
@@ -918,6 +1034,8 @@ public final class AccountSwitchConfig {
         private int accountSwitchRoundIntervalMinutes;
         private String accountSwitchFinalAccountUid = "";
         private List<String> accountSwitchScheduleTimes = new ArrayList<>();
+        /** 切号锁定时段，如 2200-0600；空表示全天都可切号 */
+        private String accountSwitchLockWindow = "";
         private List<Account> accountSwitchAccounts = new ArrayList<>();
         /** 自动处理滑动/拼图验证，默认开启 */
         private boolean autoSlideCaptchaEnabled = true;
@@ -1023,6 +1141,15 @@ public final class AccountSwitchConfig {
                     ? new ArrayList<>() : accountSwitchScheduleTimes;
         }
 
+        public String getAccountSwitchLockWindow() {
+            return accountSwitchLockWindow;
+        }
+
+        public void setAccountSwitchLockWindow(String accountSwitchLockWindow) {
+            this.accountSwitchLockWindow = accountSwitchLockWindow == null
+                    ? "" : accountSwitchLockWindow.trim();
+        }
+
         public long getAccountSwitchRoundFinishedAt() {
             return accountSwitchRoundFinishedAt;
         }
@@ -1080,6 +1207,7 @@ public final class AccountSwitchConfig {
             copy.accountSwitchRoundIntervalMinutes = accountSwitchRoundIntervalMinutes;
             copy.accountSwitchFinalAccountUid = accountSwitchFinalAccountUid;
             copy.accountSwitchScheduleTimes = new ArrayList<>(accountSwitchScheduleTimes);
+            copy.accountSwitchLockWindow = accountSwitchLockWindow;
             List<Account> list = new ArrayList<>();
             for (Account account : accountSwitchAccounts) {
                 if (account != null) {
