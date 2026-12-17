@@ -180,6 +180,7 @@ dependencies {
 
 // 构建产物归档：每次 assembleNormalDebug / assembleNormalRelease 后复制到项目根目录的 dist/<当前分支>/，
 // 方便按分支安装验证；dist/ 已写入 .gitignore。分支名中的 / 会保留为子目录层级。
+// Debug 包按「版本号 + 出包次数」命名（Sesame-F-Normal-v<版本>-DevN.apk），同一版本仅 APK 内容变化时 N 递增。
 def distBranch = providers.exec {
     commandLine 'git', 'rev-parse', '--abbrev-ref', 'HEAD'
     ignoreExitValue = true
@@ -187,21 +188,56 @@ def distBranch = providers.exec {
     def branch = text.trim()
     branch.isEmpty() ? 'unknown' : branch
 }
+def distVersion = project.ext.has('appVersion') ? project.ext.appVersion.toString() : '1.0.0'
+def sha256Hex = { File file ->
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    file.withInputStream { input ->
+        byte[] buffer = new byte[16 * 1024]
+        int read
+        while ((read = input.read(buffer)) != -1) {
+            digest.update(buffer, 0, read)
+        }
+    }
+    digest.digest().encodeHex().toString()
+}
 
 def copyApksToDist = tasks.register('copyApksToDist') {
     group = 'verification'
     description = '复制构建出的 APK 到 dist/<分支名>/ 便于验证'
     doLast {
-        def branch = distBranch.get().replace('..', '_').replaceAll('[\\\\:*?"<>|]', '_')
+        def branch = distBranch.get().replace('..', '_').replaceAll('[\\:*?"<>|]', '_')
+        def version = distVersion.replaceAll('[\\/:*?"<>|\\s]', '_')
         def distDir = rootProject.layout.projectDirectory.dir("dist/${branch}").asFile
         if (!distDir.exists() && !distDir.mkdirs()) {
             throw new GradleException("无法创建 dist 目录: ${distDir}")
         }
+        def counterFile = rootProject.layout.projectDirectory.file('.gradle/sesame-dist-build-count.properties').asFile
+        def props = new java.util.Properties()
+        if (counterFile.isFile()) {
+            counterFile.withInputStream { input -> props.load(input) }
+        }
+        def counterChanged = false
         ['debug', 'release'].each { buildType ->
             def srcDir = layout.buildDirectory.dir("outputs/apk/normal/${buildType}").get().asFile
             if (srcDir.isDirectory()) {
                 srcDir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.apk') }?.each { apk ->
-                    def target = new File(distDir, apk.name)
+                    String fileName
+                    if (buildType == 'debug') {
+                        def key = "${branch}|${version}"
+                        def hash = sha256Hex(apk)
+                        def previousHash = props.getProperty("${key}.hash")
+                        int count = props.getProperty("${key}.n")?.toInteger() ?: 0
+                        if (previousHash != hash) {
+                            count = count + 1
+                            props.setProperty("${key}.n", count.toString())
+                            props.setProperty("${key}.hash", hash)
+                            counterChanged = true
+                        }
+                        fileName = "Sesame-F-Normal-v${version}-Dev${count}.apk"
+                    } else {
+                        fileName = apk.name
+                    }
+                    def target = new File(distDir, fileName)
                     java.nio.file.Files.copy(
                             apk.toPath(),
                             target.toPath(),
@@ -209,6 +245,12 @@ def copyApksToDist = tasks.register('copyApksToDist') {
                     )
                     logger.lifecycle("APK 已复制到: ${target}")
                 }
+            }
+        }
+        if (counterChanged) {
+            counterFile.parentFile.mkdirs()
+            counterFile.withOutputStream { output ->
+                props.store(output, 'Sesame-F dist build counter (auto generated, gitignored)')
             }
         }
     }
