@@ -148,19 +148,19 @@ internal data class HomeBackdropPalette(val base: Color, val blobs: List<Color>)
 internal fun HomeBackdrop.palette(dark: Boolean): HomeBackdropPalette = when (this) {
     HomeBackdrop.NONE -> HomeBackdropPalette(Color.Transparent, emptyList())
     HomeBackdrop.MIST -> if (dark) {
-        HomeBackdropPalette(Color(0xFF11171C), listOf(Color(0xFF16303F), Color(0xFF16301F), Color(0xFF241E33)))
+        HomeBackdropPalette(Color(0xFF0D151B), listOf(Color(0xFF1D4A61), Color(0xFF1B4A2D), Color(0xFF332752)))
     } else {
-        HomeBackdropPalette(Color(0xFFF4F8FB), listOf(Color(0xFFCBE5F4), Color(0xFFDCEDDD), Color(0xFFE8E4F8)))
+        HomeBackdropPalette(Color(0xFFE6F1F8), listOf(Color(0xFF7FC4E8), Color(0xFF9FD8AC), Color(0xFFB9A8E6)))
     }
     HomeBackdrop.AURORA -> if (dark) {
-        HomeBackdropPalette(Color(0xFF14121C), listOf(Color(0xFF2A2450), Color(0xFF123240), Color(0xFF3A1F31)))
+        HomeBackdropPalette(Color(0xFF110F18), listOf(Color(0xFF372B66), Color(0xFF154357), Color(0xFF4C213C)))
     } else {
-        HomeBackdropPalette(Color(0xFFF6F4FB), listOf(Color(0xFFDCD6F7), Color(0xFFCFE9F2), Color(0xFFF3DAE6)))
+        HomeBackdropPalette(Color(0xFFF0ECFA), listOf(Color(0xFFA99BEA), Color(0xFF7FCDE0), Color(0xFFE8A6C4)))
     }
     HomeBackdrop.DUSK -> if (dark) {
-        HomeBackdropPalette(Color(0xFF191411), listOf(Color(0xFF3A2418), Color(0xFF3A1F28), Color(0xFF332B16)))
+        HomeBackdropPalette(Color(0xFF161110), listOf(Color(0xFF4E2D19), Color(0xFF4C2132), Color(0xFF463716)))
     } else {
-        HomeBackdropPalette(Color(0xFFFBF5F1), listOf(Color(0xFFF7DCC8), Color(0xFFF2D6DF), Color(0xFFF8E9C9)))
+        HomeBackdropPalette(Color(0xFFFBF0E6), listOf(Color(0xFFF0A972), Color(0xFFEA9DB4), Color(0xFFEBC77E)))
     }
 }
 
@@ -359,6 +359,8 @@ fun GlassCardColumn(
      * 试点页面按需开启后再视观感推广。
      */
     specular: Boolean = false,
+    /** 浅亮玻璃面的强度；有彩色背景时调低，避免白面把背景色洗掉 */
+    specularStrength: Float = 1f,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
@@ -491,19 +493,20 @@ fun GlassCardColumn(
                 Modifier.matchParentSize().drawBehind {
                     val radius = with(density) { 24.dp.toPx() }
                     val corner = CornerRadius(radius)
+                    val s = specularStrength.coerceIn(0f, 1f)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             if (dark) {
                                 listOf(
-                                    Color.White.copy(alpha = 0.14f),
-                                    scheme.primary.copy(alpha = 0.05f),
-                                    Color.White.copy(alpha = 0.10f)
+                                    Color.White.copy(alpha = 0.14f * s),
+                                    scheme.primary.copy(alpha = 0.05f * s),
+                                    Color.White.copy(alpha = 0.10f * s)
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = 0.52f),
-                                    scheme.primary.copy(alpha = 0.03f),
-                                    Color.White.copy(alpha = 0.44f)
+                                    Color.White.copy(alpha = 0.52f * s),
+                                    scheme.primary.copy(alpha = 0.03f * s),
+                                    Color.White.copy(alpha = 0.44f * s)
                                 )
                             }
                         ),
@@ -513,7 +516,7 @@ fun GlassCardColumn(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
+                                Color.White.copy(alpha = if (dark) 0.10f * s else 0.34f * s),
                                 Color.Transparent
                             ),
                             startY = 0f,

@@ -714,34 +714,36 @@ private fun DrawScope.drawHomeBackdrop(
     if (palette.blobs.size < 3) {
         return
     }
-    // 用柔和色块而不是插画/纹理：模糊半径内的细节会被抹平，只有低频色彩能留下来
-    val alpha = if (dark) 0.85f else 0.90f
+    // 用柔和色块而不是插画/纹理：模糊半径内的细节会被抹平，只有低频色彩能留下来。
+    // 圆心刻意落在卡片列上而不是屏幕角落——玻璃只能透出它下面那部分背景，
+    // 色块全在留白区时，卡片底下仍是一块近白底色，看起来就只是「页面染了色」。
+    val alpha = if (dark) 0.95f else 1f
     drawRect(
         Brush.radialGradient(
             colors = listOf(palette.blobs[0].copy(alpha = alpha), Color.Transparent),
-            center = Offset(size.width * 0.92f, -size.height * 0.05f),
-            radius = size.width * 0.95f
-        )
-    )
-    drawRect(
-        Brush.radialGradient(
-            colors = listOf(palette.blobs[1].copy(alpha = alpha), Color.Transparent),
-            center = Offset(-size.width * 0.10f, size.height * 0.48f),
+            center = Offset(size.width * 0.12f, size.height * 0.26f),
             radius = size.width * 0.85f
         )
     )
     drawRect(
         Brush.radialGradient(
+            colors = listOf(palette.blobs[1].copy(alpha = alpha), Color.Transparent),
+            center = Offset(size.width * 0.95f, size.height * 0.55f),
+            radius = size.width * 0.95f
+        )
+    )
+    drawRect(
+        Brush.radialGradient(
             colors = listOf(palette.blobs[2].copy(alpha = alpha), Color.Transparent),
-            center = Offset(size.width * 0.55f, size.height * 1.02f),
-            radius = size.width * 0.90f
+            center = Offset(size.width * 0.45f, size.height * 0.95f),
+            radius = size.width * 0.95f
         )
     )
     // 底部收回一层底色：末张卡片与底栏区域不会被色块顶得发花
     drawRect(
         Brush.verticalGradient(
-            listOf(Color.Transparent, palette.base.copy(alpha = 0.55f)),
-            startY = size.height * 0.72f,
+            listOf(Color.Transparent, palette.base.copy(alpha = 0.45f)),
+            startY = size.height * 0.75f,
             endY = size.height
         )
     )
@@ -762,7 +764,9 @@ fun HomeTab(activity: MiuixMainActivity) {
     GlassCardColumn(
         modifier = Modifier.fillMaxWidth(),
         // 首页试点：叠加底栏胶囊同款浅亮玻璃面，卡片才有「玻璃浮在背景上」的凸面感
-        specular = true
+        specular = true,
+        // 有彩色背景时压低白色玻璃面：整片高光会把背景色洗回白卡，只剩边角一点颜色
+        specularStrength = if (LiquidGlass.homeBackdrop == HomeBackdrop.NONE) 1f else 0.45f
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             // 标题与状态分居两端；「有新版」放在正中间，检测到更新才出现。
