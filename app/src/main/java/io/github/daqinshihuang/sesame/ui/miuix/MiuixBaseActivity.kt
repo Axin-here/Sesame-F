@@ -12,21 +12,36 @@ import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.core.view.WindowCompat
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
+import io.github.daqinshihuang.sesame.ui.theme.StatusBarIconMode
+import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
+import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundSampler
+import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
+import io.github.daqinshihuang.sesame.ui.theme.applyThemeColors
 import io.github.daqinshihuang.sesame.util.LanguageUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -41,6 +56,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ViewAppInfo.init(applicationContext)
+        ThemePrefs.ensureLoaded(applicationContext)
         setupSystemBars()
     }
 
@@ -51,6 +67,8 @@ open class MiuixBaseActivity : AppCompatActivity() {
         setContent {
             // 外观偏好：Monet 动态取色（Android 12+，跟随系统壁纸）
             LaunchedEffect(Unit) { LiquidGlass.ensureLoaded(this@MiuixBaseActivity) }
+            val theme = ThemePrefs.activeTheme
+            val fontScale = ThemePrefs.fontScale
             val monet = LiquidGlass.monetEnabled && LiquidGlass.monetSupported
             val colorSchemeMode = when {
                 AppConfig.INSTANCE.followSystem != false ->
@@ -78,10 +96,50 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 } else {
                     colors
                 }
+                val colorOverrides = theme.colors(darkTheme)
+                val themedColors = if (colorOverrides.isEmpty()) {
+                    adaptedColors
+                } else {
+                    applyThemeColors(adaptedColors, colorOverrides)
+                }
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
-                MiuixTheme(adaptedColors) {
-                    val systemBarColor = MiuixTheme.colorScheme.surface.toArgb()
-                    LaunchedEffect(systemBarColor, darkTheme) {
+                MiuixTheme(themedColors) {
+                    val scheme = MiuixTheme.colorScheme
+                    val themeBgPath = remember(theme, darkTheme) {
+                        theme.backgroundFile(darkTheme)?.absolutePath
+                    }
+                    val overlay = if (darkTheme) theme.style.overlayDark else theme.style.overlayLight
+                    val statusMode = theme.style.statusBarIcons
+                    val autoDarkIcons by produceState(
+                        initialValue = !darkTheme,
+                        statusMode,
+                        darkTheme,
+                        themeBgPath
+                    ) {
+                        value = when {
+                            darkTheme -> false
+                            statusMode == StatusBarIconMode.LIGHT -> false
+                            statusMode == StatusBarIconMode.DARK -> true
+                            themeBgPath == null -> true
+                            else -> withContext(Dispatchers.IO) {
+                                ThemeBackgroundSampler.shouldUseDarkIcons(themeBgPath)
+                            }
+                        }
+                    }
+                    val appearanceLightBars = when (statusMode) {
+                        StatusBarIconMode.LIGHT -> false
+                        StatusBarIconMode.DARK -> true
+                        StatusBarIconMode.AUTO -> if (darkTheme) false else autoDarkIcons
+                    }
+                    val barSurface = scheme.surface
+                    val systemBarColor = (
+                        if (barSurface.alpha < 1f) {
+                            barSurface.compositeOver(if (darkTheme) ComposeColor.Black else ComposeColor.White)
+                        } else {
+                            barSurface
+                        }
+                        ).toArgb()
+                    LaunchedEffect(systemBarColor, darkTheme, appearanceLightBars) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
                         // 先补一遍 legacy 沉浸标志，避免主题重建后标志被系统还原。
@@ -93,21 +151,42 @@ open class MiuixBaseActivity : AppCompatActivity() {
                             window.navigationBarDividerColor = Color.TRANSPARENT
                         }
                         WindowCompat.getInsetsController(window, window.decorView).apply {
-                            isAppearanceLightStatusBars = !darkTheme
-                            isAppearanceLightNavigationBars = !darkTheme
+                            isAppearanceLightStatusBars = appearanceLightBars
+                            isAppearanceLightNavigationBars = appearanceLightBars
                         }
                     }
                     // 子页面与首页同源：官方 rememberLayerBackdrop 以页面底色为采样层，
                     // 让 GlassCardColumn 走官方 glassPanel 真玻璃（33+），低版本自动降级模拟卡。
-                    val pageBackground = MiuixTheme.colorScheme.surface
+                    val pageBackground = scheme.surface
                     val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
+                    val density = LocalDensity.current
+                    val scaledDensity = remember(density, fontScale) {
+                        // 全局字体比例：首页、日志、设置项与弹窗统一跟随主题包/主题设置里的百分比
+                        Density(density.density, density.fontScale * fontScale)
+                    }
                     // 全局移除点按波纹/指示气泡：Miuix 组件读取 LocalIndication.current，
                     // 在内层主题内提供 NoIndication，让底栏与界面的点按反馈更纯净，贴近 c001apk。
                     CompositionLocalProvider(
+                        LocalDensity provides scaledDensity,
                         LocalLiquidGlassBackdrop provides cardBackdrop,
                         LocalIndication provides NoIndication
                     ) {
-                        content()
+                        Box(Modifier.fillMaxSize()) {
+                            if (themeBgPath != null) {
+                                // 主题包的全局背景图铺在所有界面下方；页面浅色/深色底与卡片由主题 colors 控制透明度
+                                ThemeBackgroundImage(
+                                    filePath = themeBgPath,
+                                    modifier = Modifier.fillMaxSize(),
+                                    fallbackColor = scheme.background
+                                )
+                                if (overlay != null && overlay.alpha > 0f) {
+                                    Box(Modifier.fillMaxSize().background(overlay))
+                                }
+                            }
+                            Box(Modifier.fillMaxSize()) {
+                                content()
+                            }
+                        }
                     }
                 }
             }
