@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame;
 import android.app.Application;
 import android.content.Context;
 
+import io.github.daqinshihuang.sesame.util.CloudBackupScheduler;
 import io.github.daqinshihuang.sesame.util.Log;
 
 import io.github.libxposed.service.XposedService;
@@ -32,6 +33,8 @@ public class SesameApplication extends Application implements XposedServiceHelpe
         XposedServiceHelper.registerListener(this);
         // 首次启动先配对：此时宿主多半没在跑，进前台时 MiuixMainActivity 会再试一次
         HostBridge.ensurePaired(this);
+        // 云备份：闹钟不随进程存活，进程每次启动都按当前配置补排一次（开机由接收器补）
+        CloudBackupScheduler.reschedule(this);
     }
 
     /**

@@ -88,16 +88,6 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            SmallTitle(text = "助手")
-            CardColumn {
-                ArrowPreference(
-                    title = "AI 助手",
-                    summary = "自然语言问答、功能开关控制与能量总结",
-                    onClick = { context.startActivity(Intent(context, MiuixAIChatActivity::class.java)) }
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-
             SmallTitle(text = "森林查询")
             CardColumn {
                 val forestButtons = listOf(
@@ -130,6 +120,16 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                 ArrowPreference(
                     title = "设置自定义走路路径(queue)",
                     onClick = { inputMode = "queue"; inputText = "" }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
+            SmallTitle(text = "助手")
+            CardColumn {
+                ArrowPreference(
+                    title = "AI 助手",
+                    summary = "自然语言问答、功能开关控制与能量总结",
+                    onClick = { context.startActivity(Intent(context, MiuixAIChatActivity::class.java)) }
                 )
             }
             Spacer(Modifier.height(12.dp))

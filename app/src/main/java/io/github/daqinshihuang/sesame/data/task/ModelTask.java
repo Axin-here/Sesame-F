@@ -165,6 +165,8 @@ public abstract class ModelTask extends Model {
                 MAIN_TASK_MAP.remove(task, run);
                 task.running.set(false);
                 NotificationUtil.trackTaskEnd(task.getName());
+                // 云备份：本轮任务全部跑完后自动补一次备份（内部会再等 90 秒确认真的空闲）
+                io.github.daqinshihuang.sesame.hook.ApplicationHook.scheduleCloudBackupAfterTasks();
                 Log.unbindThreadAccountLabel();
             }
         }

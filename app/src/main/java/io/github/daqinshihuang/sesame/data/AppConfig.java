@@ -87,6 +87,29 @@ public class AppConfig {
      */
     private Boolean wakeScreenOnNetworkFail = false;
 
+    // ===== 云备份（WebDAV）=====
+    /** 总开关：关闭后每日定时与任务结束触发都不再上传。 */
+    private Boolean cloudBackupEnabled = false;
+    /** WebDAV 目录地址，例：https://dav.jianguoyun.com/dav/ */
+    private String cloudBackupUrl = "";
+    private String cloudBackupUsername = "";
+    /** WebDAV 应用密码；与其它本机配置同存 appConfig.json（不加密，仅本机使用） */
+    private String cloudBackupPassword = "";
+    /** 远端子目录（相对 WebDAV 根）；空表示直接放在根目录 */
+    private String cloudBackupRemoteDir = "sesame-backup";
+    /** 每日自动备份时间，24 小时制 HH:mm */
+    private String cloudBackupDailyTime = "23:30";
+    /** 任务执行完成后是否自动补一次备份（同一天覆盖同一个文件） */
+    private Boolean cloudBackupAfterTask = true;
+    /** 备份内容：任务配置 / 能量统计 / 趋势历史 */
+    private Boolean cloudBackupTaskConfig = true;
+    private Boolean cloudBackupStatistics = true;
+    private Boolean cloudBackupTrend = true;
+    /** 最近一次备份结果，只用于界面展示 */
+    private Long cloudBackupLastAt = 0L;
+    private Boolean cloudBackupLastSuccess = false;
+    private String cloudBackupLastMessage = "";
+
     /**
      * 定时唤醒执行时是否申请 WiFi 锁保持 WiFi 连接。
      * <p>深睡唤醒只保证 CPU 醒，WiFi 射频可能还在重连；申请 WiFi 锁可避免
@@ -293,6 +316,46 @@ public class AppConfig {
 
     public Boolean getWakeScreenOnNetworkFail() { return wakeScreenOnNetworkFail; }
     public void setWakeScreenOnNetworkFail(Boolean value) { wakeScreenOnNetworkFail = value; }
+
+    // 云备份字段的显式访问器：Kotlin 侧看不到 Lombok 生成的方法，界面读写必须走这里
+    public Boolean getCloudBackupEnabled() { return cloudBackupEnabled; }
+    public void setCloudBackupEnabled(Boolean value) { cloudBackupEnabled = value; }
+
+    public Boolean getCloudBackupAfterTask() { return cloudBackupAfterTask; }
+    public void setCloudBackupAfterTask(Boolean value) { cloudBackupAfterTask = value; }
+
+    public String getCloudBackupUrl() { return cloudBackupUrl; }
+    public void setCloudBackupUrl(String value) { cloudBackupUrl = value; }
+
+    public String getCloudBackupUsername() { return cloudBackupUsername; }
+    public void setCloudBackupUsername(String value) { cloudBackupUsername = value; }
+
+    public String getCloudBackupPassword() { return cloudBackupPassword; }
+    public void setCloudBackupPassword(String value) { cloudBackupPassword = value; }
+
+    public String getCloudBackupRemoteDir() { return cloudBackupRemoteDir; }
+    public void setCloudBackupRemoteDir(String value) { cloudBackupRemoteDir = value; }
+
+    public String getCloudBackupDailyTime() { return cloudBackupDailyTime; }
+    public void setCloudBackupDailyTime(String value) { cloudBackupDailyTime = value; }
+
+    public Boolean getCloudBackupTaskConfig() { return cloudBackupTaskConfig; }
+    public void setCloudBackupTaskConfig(Boolean value) { cloudBackupTaskConfig = value; }
+
+    public Boolean getCloudBackupStatistics() { return cloudBackupStatistics; }
+    public void setCloudBackupStatistics(Boolean value) { cloudBackupStatistics = value; }
+
+    public Boolean getCloudBackupTrend() { return cloudBackupTrend; }
+    public void setCloudBackupTrend(Boolean value) { cloudBackupTrend = value; }
+
+    public Long getCloudBackupLastAt() { return cloudBackupLastAt; }
+    public void setCloudBackupLastAt(Long value) { cloudBackupLastAt = value; }
+
+    public Boolean getCloudBackupLastSuccess() { return cloudBackupLastSuccess; }
+    public void setCloudBackupLastSuccess(Boolean value) { cloudBackupLastSuccess = value; }
+
+    public String getCloudBackupLastMessage() { return cloudBackupLastMessage; }
+    public void setCloudBackupLastMessage(String value) { cloudBackupLastMessage = value; }
 
     public static Boolean save() {
         if (loadFailed) {

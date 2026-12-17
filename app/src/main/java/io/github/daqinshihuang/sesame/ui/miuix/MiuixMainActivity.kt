@@ -1632,6 +1632,11 @@ fun SettingsTab(activity: MiuixMainActivity) {
             onClick = { context.startActivity(Intent(context, MiuixExtensionsActivity::class.java)) }
         )
         ArrowPreference(
+            title = "配置云备份",
+            summary = "WebDAV 每日自动备份任务配置、能量统计、趋势历史到自己的网盘",
+            onClick = { context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java)) }
+        )
+        ArrowPreference(
             title = "日志开关",
             onClick = { context.startActivity(Intent(context, MiuixLogSettingsActivity::class.java)) }
         )

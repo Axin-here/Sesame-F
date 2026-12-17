@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 钉钉保活：开机后拉起钉钉 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 云备份：后台上传期间持短时 WakeLock，避免屏幕熄灭后上传被打断 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!--
       配置写在 /sdcard/Android/media/<宿主包名>/ 下：
       · Android 11+ 只需要 MANAGE_EXTERNAL_STORAGE（PermissionUtil 也只检查 isExternalStorageManager）
@@ -115,6 +117,23 @@
             android:exported="false"
             android:resizeableActivity="true"
             tools:targetApi="n" />
+
+        <activity
+            android:name=".ui.miuix.MiuixCloudBackupActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            tools:targetApi="n" />
+
+        <!-- 云备份触发：每日闹钟（本地令牌校验）、宿主任务结束请求（配对令牌校验）、开机补排 -->
+        <receiver
+            android:name=".ui.CloudBackupReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.daqinshihuang.sesame.cloudbackup.request" />
+                <action android:name="io.github.daqinshihuang.sesame.cloudbackup.daily" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <activity
             android:name=".ui.miuix.MiuixLogViewerActivity"

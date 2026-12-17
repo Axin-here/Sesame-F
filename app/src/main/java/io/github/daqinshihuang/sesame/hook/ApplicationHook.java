@@ -3394,6 +3394,111 @@ public class ApplicationHook {
         }
     }
 
+    // ===== 云备份：任务执行完成后自动触发 =====
+    /** 「整轮结束检查」是否已排期：模型逐个收尾，只保留一次待办即可 */
+    private static final java.util.concurrent.atomic.AtomicBoolean cloudBackupCheckPending =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** 上次通知模块备份的时刻：两轮任务间隔很短时不必反复上传 */
+    private static final java.util.concurrent.atomic.AtomicLong lastCloudBackupRequestAt =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    /** 收尾后静默观察多久：模块之间本来就有短暂空窗，立即判断会把「中场」当成「整轮结束」 */
+    private static final long CLOUD_BACKUP_AFTER_TASK_DELAY_MS = 90_000L;
+    /** 自动触发的硬性最小间隔，与模块侧 30 分钟的兜底保持一致 */
+    private static final long CLOUD_BACKUP_REQUEST_MIN_INTERVAL_MS = 30 * 60_000L;
+
+    /**
+     * 模型任务收尾时调用：延迟检查整轮是否真的跑完，再通知模块 App 执行云备份。
+     * <p>只发触发广播，上传由模块进程完成 —— 宿主进程不该在跑完任务后再挂着一条大流量请求。
+     */
+    public static void scheduleCloudBackupAfterTasks() {
+        try {
+            AppConfig config = AppConfig.INSTANCE;
+            if (!Boolean.TRUE.equals(config.getCloudBackupEnabled())
+                    || !Boolean.TRUE.equals(config.getCloudBackupAfterTask())
+                    || StringUtil.isEmpty(config.getCloudBackupUrl())) {
+                return;
+            }
+            if (!cloudBackupCheckPending.compareAndSet(false, true)) {
+                return;
+            }
+            Handler handler = mainHandler;
+            if (handler == null) {
+                cloudBackupCheckPending.set(false);
+                return;
+            }
+            handler.postDelayed(() -> {
+                cloudBackupCheckPending.set(false);
+                try {
+                    if (io.github.daqinshihuang.sesame.data.task.ModelTask.isAnyTaskRunning()) {
+                        // 还有模块在跑（例如同步任务刚结束又来一轮），交给最后一次收尾重新排期
+                        return;
+                    }
+                    requestCloudBackup("任务执行完成");
+                } catch (Throwable t) {
+                    Log.printStackTrace(TAG + "#云备份检查", t);
+                }
+            }, CLOUD_BACKUP_AFTER_TASK_DELAY_MS);
+        } catch (Throwable t) {
+            cloudBackupCheckPending.set(false);
+            Log.printStackTrace(TAG + "#云备份排期", t);
+        }
+    }
+
+    /** 定向通知模块 App 执行上传；令牌与 App 侧共享目录里的副本比对通过才会被受理 */
+    private static void requestCloudBackup(String reason) {
+        Context ctx = context;
+        if (ctx == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long last = lastCloudBackupRequestAt.get();
+        if (last > 0 && now - last < CLOUD_BACKUP_REQUEST_MIN_INTERVAL_MS) {
+            return;
+        }
+        // 模块 App 在共享目录里维护的云备份令牌；没有时退回本进程的 HTTP 令牌
+        String token = readCloudBackupToken();
+        if (token == null || token.isEmpty()) {
+            if (httpToken == null) {
+                resolveHttpToken();
+            }
+            token = httpToken;
+        }
+        if (token == null || token.isEmpty()) {
+            Log.record("云备份：令牌不可用，已跳过本次触发");
+            return;
+        }
+        if (!lastCloudBackupRequestAt.compareAndSet(last, now)) {
+            return;
+        }
+        try {
+            Intent intent = new Intent(
+                    io.github.daqinshihuang.sesame.util.CloudBackupManager.ACTION_REQUEST);
+            // 必须定向：令牌不能投给任意注册了同名 action 的应用
+            intent.setPackage(MODULE_PACKAGE_NAME);
+            intent.putExtra(io.github.daqinshihuang.sesame.util.CloudBackupManager.EXTRA_TOKEN, token);
+            intent.putExtra(io.github.daqinshihuang.sesame.util.CloudBackupManager.EXTRA_REASON, reason);
+            ctx.sendBroadcast(intent);
+            Log.record("云备份：已通知模块执行备份（" + reason + "）");
+        } catch (Throwable t) {
+            Log.err(TAG, "云备份触发失败:", t);
+        }
+    }
+
+    /** 读取模块 App 写在共享目录里的云备份触发令牌 */
+    private static String readCloudBackupToken() {
+        try {
+            java.io.File file = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE,
+                    io.github.daqinshihuang.sesame.util.CloudBackupScheduler.SHARED_TOKEN_FILE_NAME);
+            if (!file.exists()) {
+                return null;
+            }
+            String token = FileUtil.readFromFile(file);
+            return token == null ? null : token.trim();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /**
      * 账号列表同步结果回包：界面点「刷新账号列表」后，宿主同步完成时定向回一条结果。
      * <p>没有这条回包时，界面只能靠「列表内容有没有变」判断同步是否成功：
