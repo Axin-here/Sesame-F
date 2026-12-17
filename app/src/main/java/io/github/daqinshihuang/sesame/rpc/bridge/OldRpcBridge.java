@@ -12,6 +12,7 @@ import io.github.daqinshihuang.sesame.util.*;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.concurrent.TimeoutException;
 
 public class OldRpcBridge implements RpcBridge {
 
@@ -112,12 +113,18 @@ public class OldRpcBridge implements RpcBridge {
                 try {
                     RpcIntervalLimit.enterIntervalLimit(method);
                     if (rpcCallMethod.getParameterTypes().length == 12) {
-                        resp = rpcCallMethod.invoke(
+                        resp = RpcCallTimeout.invoke(rpcCallMethod,
                                 null, method, args, "", true, null, null, false, curH5PageImpl, 0, "", false, -1);
                     } else {
-                        resp = rpcCallMethod.invoke(
+                        resp = RpcCallTimeout.invoke(rpcCallMethod,
                                 null, method, args, "", true, null, null, false, curH5PageImpl, 0, "", false, -1, "");
                     }
+                } catch (TimeoutException e) {
+                    Log.record("RPC 请求超时（30秒），跳过本次：" + method);
+                    return null;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
                 } catch (Throwable t) {
                     rpcEntity.setError();
                     Log.error("old rpc request | id: " + id + " | method: " + method + " err:");

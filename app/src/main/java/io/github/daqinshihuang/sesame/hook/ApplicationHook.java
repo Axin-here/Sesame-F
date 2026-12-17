@@ -813,7 +813,8 @@ public class ApplicationHook {
                                         // 网络恢复过来了：网络类重试计数清零，下次再断网从头计
                                         networkUnavailableRetryCount = 0;
                                         networkReadyRetryCount = 0;
-                                        // 探活重试时可能申请过 WiFi 锁：任务起跑后延时释放，覆盖整轮执行窗口
+                                        // 普通轮次也要持有 WiFi 锁；仍有模块运行时释放任务会自动续期
+                                        acquireWifiLock();
                                         releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
                                     } catch (InterruptedException | ExecutionException e) {
                                         // 切号/重载会中断本线程（stopTask 里 old.interrupt()），
@@ -1985,8 +1986,12 @@ public class ApplicationHook {
         }
     }
 
-    /** 释放 WiFi 锁（重载时调用，避免旧锁泄漏） */
+    /** 释放 WiFi 锁（重载时调用，避免旧锁泄漏），同时撤销旧的延时释放任务。 */
     private static synchronized void releaseWifiLock() {
+        Handler handler = mainHandler;
+        if (handler != null) {
+            handler.removeCallbacks(WIFI_LOCK_RELEASE);
+        }
         try {
             if (wifiLock != null) {
                 if (wifiLock.isHeld()) {
@@ -1999,10 +2004,20 @@ public class ApplicationHook {
         }
     }
 
+    private static final Runnable WIFI_LOCK_RELEASE = ApplicationHook::releaseWifiLockIfIdle;
+
+    /** 到点时仍有模块运行就续期；只在任务结束后的空闲窗口真正释放。 */
+    private static synchronized void releaseWifiLockIfIdle() {
+        if (ModelTask.isAnyTaskRunning()) {
+            releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
+            return;
+        }
+        releaseWifiLock();
+    }
+
     /**
-     * 延时释放 WiFi 锁：覆盖整轮任务执行窗口后再放。
-     * <p>任务线程是异步起的，执行组的耗时不可预知，故用固定时长兜底；
-     * 期间若发生重载，{@link #destroyHandler} 会先释放一次，这里再放一次是幂等的。
+     * 延时释放 WiFi 锁：到点仍有任务则续期，全部结束后才释放。
+     * <p>所有调用共用一个 Runnable，重新排期会撤销旧释放任务，避免旧定时器误放新申请的锁。
      */
     private static void releaseWifiLockLater(long holdMillis) {
         try {
@@ -2011,7 +2026,8 @@ public class ApplicationHook {
                 releaseWifiLock();
                 return;
             }
-            handler.postDelayed(ApplicationHook::releaseWifiLock, holdMillis);
+            handler.removeCallbacks(WIFI_LOCK_RELEASE);
+            handler.postDelayed(WIFI_LOCK_RELEASE, holdMillis);
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
             releaseWifiLock();
@@ -2293,10 +2309,7 @@ public class ApplicationHook {
      */
     private static final long WAKEUP_NETWORK_WAIT_MS = 30_000L;
 
-    /**
-     * 唤醒后 WiFi 锁的持有时长（毫秒）。
-     * <p>覆盖「等网络 + 跑一轮任务」的执行窗口，跑完自动释放，避免 WiFi 长期进不了省电模式。
-     */
+    /** WiFi 锁的空闲释放延迟；到点仍有模块运行会自动续期，不再把长轮次截断在 10 分钟。 */
     private static final long WAKEUP_WIFI_LOCK_HOLD_MS = 10 * 60_000L;
 
     /**
@@ -2445,6 +2458,7 @@ public class ApplicationHook {
         // 一并清掉待发 tick：否则重载后新周期第一轮会误判「已排期」而跳过续排，下一跳由上一周期的时刻决定
         mainHandler.removeCallbacks(MAIN_TICK);
         mainHandler.removeCallbacks(MAIN_RETRY);
+        mainHandler.removeCallbacks(WIFI_LOCK_RELEASE);
         tickScheduled = false;
         scheduledExecAt = 0;
     }
@@ -2555,43 +2569,61 @@ public class ApplicationHook {
         rpcBridge = bridge;
     }
 
-    /** 运行中途网络恢复互斥：一次断网只亮屏恢复一次 */
+    /** 运行中途网络恢复互斥：同一断网窗口只恢复一次，冷却回放不会触发连续亮屏。 */
     private static final Object NETWORK_RECOVERY_LOCK = new Object();
+    private static final long NETWORK_RECOVERY_MIN_INTERVAL_MS = 60_000L;
     private static boolean networkRecoveryInProgress = false;
+    private static long lastNetworkRecoveryAt = 0L;
 
-    /**
-     * 运行中途网络恢复：断网被探测到时亮屏一次 + 等网络就绪，就绪后重试本次请求。
-     * <p>夜间长轮次里链路被深度休眠掐断时，原本只能整轮失败；现在把网络拉回来接着跑。
-     * 一次断网只恢复一次（{@link #networkRecoveryInProgress} 互斥），避免每个失败请求都亮屏。
-     */
-    private static String requestStringWithRecovery(String method, String data, String relation,
-                                                    int tryCount, int retryInterval,
-                                                    boolean allowRecovery) {
-        String response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
-        if (allowRecovery && isNetworkUnavailableResponse(response)) {
-            synchronized (NETWORK_RECOVERY_LOCK) {
-                if (networkRecoveryInProgress) {
-                    return response;
-                }
-                networkRecoveryInProgress = true;
-                try {
-                    Log.record("运行中途网络不可达#亮屏并等待网络就绪");
+    /** @return true=网络已确认就绪，可以解除短冷却又重试一次 */
+    private static boolean recoverNetworkDuringRun(String method) {
+        synchronized (NETWORK_RECOVERY_LOCK) {
+            long now = System.currentTimeMillis();
+            if (networkRecoveryInProgress || now - lastNetworkRecoveryAt < NETWORK_RECOVERY_MIN_INTERVAL_MS) {
+                return false;
+            }
+            networkRecoveryInProgress = true;
+            lastNetworkRecoveryAt = now;
+            try {
+                Log.record("运行中途网络不可达#主动唤醒网络并等待就绪");
+                acquireWifiLock();
+                // 系统状态可能误报已就绪，宿主却已返回 error 48，因此不能只在判未就绪时才唤醒。
+                NetworkUtil.wakeNetwork();
+                if (Boolean.TRUE.equals(AppConfig.INSTANCE.getWakeScreenOnNetworkFail())) {
                     NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
-                    acquireWifiLock();
-                    boolean ready = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
-                    if (!ready) {
-                        Log.record("网络仍未就绪，放弃本次重试");
-                        return response;
-                    }
-                    Log.record("网络已恢复，重试请求：" + method);
-                    return rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
-                } finally {
-                    networkRecoveryInProgress = false;
-                    releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
                 }
+                if (!awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS)) {
+                    Log.record("网络仍未就绪，放弃本次重试");
+                    return false;
+                }
+                io.github.daqinshihuang.sesame.util.ServerGuard.clearNetworkCooldown(method);
+                Log.record("网络已恢复，重试请求：" + method);
+                return true;
+            } finally {
+                networkRecoveryInProgress = false;
+                releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
             }
         }
+    }
+
+    private static String requestStringWithRecovery(String method, String data, String relation,
+                                                    int tryCount, int retryInterval) {
+        String response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
+            return rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        }
         return response;
+    }
+
+    private static RpcEntity requestObjectWithRecovery(RpcEntity request, int tryCount, int retryInterval) {
+        RpcEntity entity = rpcBridge.requestObject(request, tryCount, retryInterval);
+        if (entity != null && isNetworkUnavailableResponse(entity.getResponseString())
+                && recoverNetworkDuringRun(request.getRequestMethod())) {
+            // 使用新实体重试，避免首次失败的 hasError/response 残留污染成功结果。
+            return rpcBridge.requestObject(request.getRequestMethod(), request.getRequestData(),
+                    request.getRequestRelation(), tryCount, retryInterval);
+        }
+        return entity;
     }
 
     /** 响应里是否带「网络不可用」信号（与探活同一套判据） */
@@ -2608,75 +2640,52 @@ public class ApplicationHook {
     }
 
     public static String requestString(RpcEntity rpcEntity) {
-        return rpcBridge.requestString(rpcEntity, 3, -1);
+        return requestString(rpcEntity, 3, -1);
     }
 
     public static String requestString(RpcEntity rpcEntity, int tryCount, int retryInterval) {
-        return rpcBridge.requestString(rpcEntity, tryCount, retryInterval);
+        return requestStringWithRecovery(rpcEntity.getRequestMethod(), rpcEntity.getRequestData(),
+                rpcEntity.getRequestRelation(), tryCount, retryInterval);
     }
 
     public static String requestString(String method, String data) {
-        return rpcBridge.requestString(method, data);
+        return requestString(method, data, null, 3, -1);
     }
 
     public static String requestString(String method, String data, String relation) {
-        return rpcBridge.requestString(method, data, relation);
+        return requestString(method, data, relation, 3, -1);
     }
 
     public static String requestString(String method, String data, int tryCount, int retryInterval) {
-        return rpcBridge.requestString(method, data, tryCount, retryInterval);
+        return requestString(method, data, null, tryCount, retryInterval);
     }
 
     public static String requestString(String method, String data, String relation, int tryCount, int retryInterval) {
-        return requestStringWithRecovery(method, data, relation, tryCount, retryInterval, true);
+        return requestStringWithRecovery(method, data, relation, tryCount, retryInterval);
     }
 
     public static RpcEntity requestObject(RpcEntity rpcEntity) {
-        return rpcBridge.requestObject(rpcEntity, 3, -1);
+        return requestObject(rpcEntity, 3, -1);
     }
 
     public static RpcEntity requestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
-        return rpcBridge.requestObject(rpcEntity, tryCount, retryInterval);
+        return requestObjectWithRecovery(rpcEntity, tryCount, retryInterval);
     }
 
     public static RpcEntity requestObject(String method, String data) {
-        return rpcBridge.requestObject(method, data);
+        return requestObject(new RpcEntity(method, data), 3, -1);
     }
 
     public static RpcEntity requestObject(String method, String data, String relation) {
-        return rpcBridge.requestObject(method, data, relation);
+        return requestObject(new RpcEntity(method, data, relation), 3, -1);
     }
 
     public static RpcEntity requestObject(String method, String data, int tryCount, int retryInterval) {
-        return rpcBridge.requestObject(method, data, tryCount, retryInterval);
+        return requestObject(new RpcEntity(method, data), tryCount, retryInterval);
     }
 
     public static RpcEntity requestObject(String method, String data, String relation, int tryCount, int retryInterval) {
-        RpcEntity entity = rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
-        if (entity != null && isNetworkUnavailableResponse(entity.getResponseString())) {
-            synchronized (NETWORK_RECOVERY_LOCK) {
-                if (networkRecoveryInProgress) {
-                    return entity;
-                }
-                networkRecoveryInProgress = true;
-                try {
-                    Log.record("运行中途网络不可达#亮屏并等待网络就绪");
-                    NetworkUtil.wakeScreen(WAKEUP_NETWORK_WAIT_MS);
-                    acquireWifiLock();
-                    boolean ready = awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
-                    if (!ready) {
-                        Log.record("网络仍未就绪，放弃本次重试");
-                        return entity;
-                    }
-                    Log.record("网络已恢复，重试请求：" + method);
-                    return rpcBridge.requestObject(method, data, relation, tryCount, retryInterval);
-                } finally {
-                    networkRecoveryInProgress = false;
-                    releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
-                }
-            }
-        }
-        return entity;
+        return requestObject(new RpcEntity(method, data, relation), tryCount, retryInterval);
     }
 
     /**
@@ -2684,7 +2693,11 @@ public class ApplicationHook {
      * <p>当前桥接实现不支持时返回 null，调用方自行回落完整信封。
      */
     public static String requestRawEnvelope(String method, String envelopeJson) {
-        return rpcBridge.requestRawEnvelope(method, envelopeJson);
+        String response = rpcBridge.requestRawEnvelope(method, envelopeJson);
+        if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
+            return rpcBridge.requestRawEnvelope(method, envelopeJson);
+        }
+        return response;
     }
 
     /**
@@ -3443,8 +3456,7 @@ public class ApplicationHook {
                             acquireWifiLock();
                             awaitNetworkBeforeExec(WAKEUP_NETWORK_WAIT_MS);
                             executeGroup(null);
-                            // executeGroup 是异步起线程的，这里不能立刻放锁：
-                            // 任务还在跑就放掉等于白申请。改为延时释放，覆盖整轮执行窗口。
+                            // executeGroup 是异步起线程的，这里不能立刻放锁；到点仍在运行会自动续期。
                             releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
                             NetworkUtil.releaseWakeRequest();
                         } catch (Throwable th) {

@@ -479,6 +479,23 @@ public final class ServerGuard {
         return Math.min(value, max);
     }
 
+    /** 网络恢复后解除该接口的短冷却，确保紧接着的重试真正发到宿主，而不是回放 error 48。 */
+    public static void clearNetworkCooldown(String method) {
+        loadPersistedInterfaces();
+        String name = normalize(method);
+        synchronized (ServerGuard.class) {
+            if (classify(INTERFACE_BODY.get(name)) != Kind.NETWORK) {
+                return;
+            }
+            boolean changed = INTERFACE_UNTIL.remove(name) != null;
+            changed = INTERFACE_BODY.remove(name) != null || changed;
+            changed = INTERFACE_STREAK.remove(name) != null || changed;
+            if (changed) {
+                persistInterfaces();
+            }
+        }
+    }
+
     /** 接口恢复：清掉冷却、缓存应答与连击计数。 */
     private static void clearInterface(String method) {
         String name = normalize(method);
