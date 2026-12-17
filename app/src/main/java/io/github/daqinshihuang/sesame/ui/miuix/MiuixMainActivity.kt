@@ -71,8 +71,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -548,6 +551,7 @@ fun MainScreen(activity: MiuixMainActivity) {
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pageBackground = MiuixTheme.colorScheme.surface
+    val pageAccent = MiuixTheme.colorScheme.primary
     // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
     val contentBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
@@ -589,6 +593,23 @@ fun MainScreen(activity: MiuixMainActivity) {
     ) { padding ->
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
             Box(Modifier.fillMaxSize().padding(padding)) {
+                if (useGlassBackdrop) {
+                    // 卡片不能采样自己所在的图层，之前 cardBackdrop 只带底色，
+                    // 卡片实际「模糊的是一块纯色」，所以看起来永远是磨砂白卡。
+                    // 这里单独铺一层可采样的底：页面底色 + 首页光带，让卡片也有真实背景可透。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .layerBackdrop(cardBackdrop)
+                            .drawBehind {
+                                drawGlassBackdropBands(
+                                    active = selectedTab == 0,
+                                    pageBackground = pageBackground,
+                                    accent = pageAccent
+                                )
+                            }
+                    )
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -597,6 +618,20 @@ fun MainScreen(activity: MiuixMainActivity) {
                             else Modifier.background(pageBackground)
                         )
                 ) {
+                    if (useGlassBackdrop && selectedTab == 0) {
+                        // 与卡片采样层同款光带：让首页真正「有东西可透」，否则透明玻璃在纯色底上等于白块
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    drawGlassBackdropBands(
+                                        active = true,
+                                        pageBackground = pageBackground,
+                                        accent = pageAccent
+                                    )
+                                }
+                        )
+                    }
                     if (selectedTab == 1) {
                         // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
                         // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
@@ -651,6 +686,38 @@ fun MainScreen(activity: MiuixMainActivity) {
     }
 }
 
+/**
+ * 首页玻璃采样底：顶部一层极淡白雾 + 底部主题色冷雾。
+ * <p>玻璃必须「有东西可透」，纯色底上再透明也只是白块；这两道光带同时画给卡片采样层与实际内容层，
+ * 保证卡片折射到的背景和用户看到的一致。
+ */
+private fun DrawScope.drawGlassBackdropBands(active: Boolean, pageBackground: Color, accent: Color) {
+    if (!active) {
+        return
+    }
+    val dark = pageBackground.luminance() < 0.35f
+    drawRect(
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (dark) 0.05f else 0.55f),
+                Color.Transparent
+            ),
+            startY = 0f,
+            endY = size.height * 0.42f
+        )
+    )
+    drawRect(
+        Brush.verticalGradient(
+            listOf(
+                Color.Transparent,
+                accent.copy(alpha = if (dark) 0.08f else 0.05f)
+            ),
+            startY = size.height * 0.55f,
+            endY = size.height
+        )
+    )
+}
+
 @Composable
 fun HomeTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
@@ -664,7 +731,9 @@ fun HomeTab(activity: MiuixMainActivity) {
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
     GlassCardColumn(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
+        // 首页试点：叠加底栏胶囊同款浅亮玻璃面，卡片才有「玻璃浮在背景上」的凸面感
+        specular = true
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             // 标题与状态分居两端；「有新版」放在正中间，检测到更新才出现。
@@ -746,7 +815,7 @@ fun HomeTab(activity: MiuixMainActivity) {
     Spacer(Modifier.height(16.dp))
 
     SmallTitle(text = "运行环境")
-    CardColumn {
+    CardColumn(specular = true) {
         // 不再放「模块状态」「版本」两行：顶部绿色 banner 已经显示激活状态与版本，重复
         StatusRow("SDK API", Build.VERSION.SDK_INT.toString())
         StatusRow("设备", MiuixMainActivity.getDeviceDisplayName())
@@ -780,7 +849,7 @@ fun HomeTab(activity: MiuixMainActivity) {
     Spacer(Modifier.height(16.dp))
 
     SmallTitle(text = "数据统计")
-    CardColumn {
+    CardColumn(specular = true) {
         StatisticsTable(activity)
     }
     Spacer(Modifier.height(16.dp))
@@ -1843,9 +1912,16 @@ fun BooleanSwitch(title: String, checked: Boolean, summary: String? = null, onCh
 fun CardColumn(
     modifier: Modifier = Modifier,
     showShadow: Boolean = true,
+    /** 叠加底栏胶囊同款浅亮玻璃面；目前只在首页试点 */
+    specular: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     // 统一走液态玻璃容器：玻璃开关在此读取一次，全 App 卡片同状态；
     // 关闭或设备不支持时，内部自动降级为普通半透明圆角卡片。
-    GlassCardColumn(modifier = modifier, showShadow = showShadow, content = content)
+    GlassCardColumn(
+        modifier = modifier,
+        showShadow = showShadow,
+        specular = specular,
+        content = content
+    )
 }

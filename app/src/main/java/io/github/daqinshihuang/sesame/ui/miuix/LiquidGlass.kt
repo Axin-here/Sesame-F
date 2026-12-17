@@ -302,6 +302,12 @@ fun GlassCardColumn(
     modifier: Modifier = Modifier,
     /** 列表行等会被 LazyColumn 按项裁剪的场景传 false：投影画在项外会被裁掉，只剩暗色残边 */
     showShadow: Boolean = true,
+    /**
+     * 是否叠加底栏选中胶囊同款的「浅亮玻璃面」。
+     * <p>默认关闭：卡片面积大，整片高光会盖掉折射与背景，反而更不透；
+     * 试点页面按需开启后再视观感推广。
+     */
+    specular: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
@@ -427,15 +433,63 @@ fun GlassCardColumn(
     }
 
     Box(modifier = modifier.fillMaxWidth().then(glassModifier)) {
+        if (realGlass && specular) {
+            // 底栏选中胶囊同款的「浅亮玻璃面」。必须画在内容之下，否则会盖住文字；
+            // 白度按面积调低（胶囊约 0.9，大卡片 0.44~0.52），避免整块变白、背景透不出来。
+            Box(
+                Modifier.matchParentSize().drawBehind {
+                    val radius = with(density) { 24.dp.toPx() }
+                    val corner = CornerRadius(radius)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            if (dark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.14f),
+                                    scheme.primary.copy(alpha = 0.05f),
+                                    Color.White.copy(alpha = 0.10f)
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.52f),
+                                    scheme.primary.copy(alpha = 0.03f),
+                                    Color.White.copy(alpha = 0.44f)
+                                )
+                            }
+                        ),
+                        cornerRadius = corner
+                    )
+                    // 顶部镜面高光：只覆盖上半部分，制造玻璃鼓起的光带
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (dark) 0.10f else 0.34f),
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.5f
+                        ),
+                        cornerRadius = corner
+                    )
+                }
+            )
+        }
         Column(modifier = Modifier.fillMaxWidth(), content = content)
         if (realGlass) {
-            // 折射层之外再画一条锐利的圆角细边，避免官方边缘光把卡片四周糊成灰雾
+            // 折射层之外再画一条锐利的圆角细边，避免官方边缘光把卡片四周糊成灰雾。
             Box(
                 Modifier.matchParentSize().drawBehind {
                     val strokeW = with(density) { 1.dp.toPx() }
                     val radius = with(density) { 24.dp.toPx() }
                     drawRoundRect(
-                        brush = if (dark) {
+                        brush = if (specular) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (dark) 0.55f else 0.96f),
+                                    Color.White.copy(alpha = if (dark) 0.14f else 0.30f),
+                                    Color(0xFFB8C4D4).copy(alpha = if (dark) 0.22f else 0.34f)
+                                )
+                            )
+                        } else if (dark) {
                             Brush.verticalGradient(
                                 listOf(
                                     Color.White.copy(alpha = 0.46f),
