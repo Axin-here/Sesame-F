@@ -64,10 +64,11 @@ open class MiuixBaseActivity : AppCompatActivity() {
             val fontScale = ThemePrefs.fontScale
             val classicTextStyle = ThemePrefs.classicTextStyle
             val monet = LiquidGlass.monetEnabled && LiquidGlass.monetSupported
+            val followSystem = preferUiFollowSystem()
             val colorSchemeMode = when {
-                AppConfig.INSTANCE.followSystem != false ->
+                followSystem ->
                     if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-                AppConfig.INSTANCE.darkMode == true ->
+                preferUiDarkMode() ->
                     if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
                 else ->
                     if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
@@ -214,11 +215,22 @@ open class MiuixBaseActivity : AppCompatActivity() {
     }
 
     private fun isDarkTheme(): Boolean {
-        return if (AppConfig.INSTANCE.followSystem != false) {
+        return if (preferUiFollowSystem()) {
             (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         } else {
-            AppConfig.INSTANCE.darkMode == true
+            preferUiDarkMode()
         }
+    }
+
+    // 独立界面进程可能无法写入宿主共享目录里的 appConfig.json，深色开关另存一份 UI 进程私有偏好确保生效
+    private fun preferUiFollowSystem(): Boolean {
+        val sp = getSharedPreferences("sesame_f_ui_state", MODE_PRIVATE)
+        return if (sp.contains("follow_system")) sp.getBoolean("follow_system", true) else AppConfig.INSTANCE.followSystem != false
+    }
+
+    private fun preferUiDarkMode(): Boolean {
+        val sp = getSharedPreferences("sesame_f_ui_state", MODE_PRIVATE)
+        return if (sp.contains("dark_mode")) sp.getBoolean("dark_mode", false) else AppConfig.INSTANCE.darkMode == true
     }
 
     private fun isThreeButtonNavigation(): Boolean {

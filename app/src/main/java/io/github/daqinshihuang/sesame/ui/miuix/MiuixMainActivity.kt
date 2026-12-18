@@ -1726,16 +1726,21 @@ fun SettingsTab(activity: MiuixMainActivity) {
             activity.toggleHideIcon()
             iconHidden = activity.isIconHidden()
         }
-        var followSystem by remember { mutableStateOf(AppConfig.INSTANCE.followSystem ?: true) }
-        var darkMode by remember { mutableStateOf(AppConfig.INSTANCE.darkMode ?: false) }
+        val uiPrefs = activity.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
+        var followSystem by remember {
+            mutableStateOf(if (uiPrefs.contains("follow_system")) uiPrefs.getBoolean("follow_system", true) else AppConfig.INSTANCE.followSystem ?: true)
+        }
+        var darkMode by remember {
+            mutableStateOf(if (uiPrefs.contains("dark_mode")) uiPrefs.getBoolean("dark_mode", false) else AppConfig.INSTANCE.darkMode ?: false)
+        }
         BooleanSwitch("深色模式", darkMode) {
             AppConfig.INSTANCE.darkMode = it
             // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
             AppConfig.INSTANCE.followSystem = false
             AppConfig.save()
+            uiPrefs.edit().putBoolean("dark_mode", it).putBoolean("follow_system", false).apply()
             darkMode = it
             followSystem = false
-            // 延后到当前点击事件结束后再重建，避免部分机型在 Compose 回调中直接 recreate 闪退
             activity.window.decorView.post {
                 runCatching { activity.recreate() }
             }
@@ -1749,6 +1754,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
         BooleanSwitch("跟随系统设置", followSystem) {
             AppConfig.INSTANCE.followSystem = it
             AppConfig.save()
+            uiPrefs.edit().putBoolean("follow_system", it).apply()
             followSystem = it
             activity.window.decorView.post {
                 runCatching { activity.recreate() }
