@@ -363,6 +363,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
         HostBridge.ensurePaired(this)
         probeRunType()
         checkPermissionAndRefresh()
+        // 进程常驻时只走 onResume：这里按 30 分钟节流补一次更新检查，否则新版一直不提示
+        AppUpdateManager.maybeCheckOnResume(this) {
+            hasUpdateState.value = true
+        }
     }
 
     /** 回到前台重新确认；已确认激活时保持原状态，避免宿主尚未回包造成闪变。 */
