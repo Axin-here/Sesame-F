@@ -87,6 +87,12 @@ android {
             dimension "default"
             ext.applicationType = "Normal"
         }
+        // 共存测试包：仅 applicationId 后缀不同，可与主应用同时安装；支付宝共享数据目录与通道仍与主应用一致
+        coexist {
+            dimension "default"
+            applicationIdSuffix ".coexist"
+            ext.applicationType = "Normal"
+        }
     }
     signingConfigs {
         debug {
@@ -144,8 +150,9 @@ androidComponents {
         // 同时携带 libxposed 102 与传统 Xposed 82~93 两套入口。
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
         if (variant.buildType == 'release') {
+            def flavorLabel = (variant.flavorName == 'coexist') ? 'Coexist' : 'Normal'
             variant.outputs.forEach { output ->
-                output.outputFileName.set("Sesame-F-Normal-v${project.appVersion}-signed.apk")
+                output.outputFileName.set("Sesame-F-${flavorLabel}-v${project.appVersion}-signed.apk")
             }
         }
     }

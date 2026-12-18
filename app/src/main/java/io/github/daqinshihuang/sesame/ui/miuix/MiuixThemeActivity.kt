@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
+import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_REFRACTION
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_MONET
 import io.github.daqinshihuang.sesame.ui.theme.BuiltInClassicTheme
 import io.github.daqinshihuang.sesame.ui.theme.BuiltInThemes
@@ -172,6 +173,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
             }
             busy = false
             result.onSuccess { deleted ->
+                if (deleted) ThemePrefs.clearThemeSettings(context, pkg.prefId)
                 ThemePrefs.refreshInstalled(context)
                 ToastUtil.show(
                     context,
@@ -509,15 +511,13 @@ private fun ThemeSettingsScreen(
                             } else {
                                 def.summary
                             }
-                            val summary = if (def.binding == BINDING_GLASS_LEVEL && isActive) {
-                                val level = LiquidGlass.level
-                                if (level == GlassLevel.ENHANCED && LiquidGlass.effectiveLevel != level) {
+                            val summary = when {
+                                def.binding == BINDING_GLASS_LEVEL && isActive &&
+                                    LiquidGlass.level == GlassLevel.ENHANCED && LiquidGlass.effectiveLevel != LiquidGlass.level ->
                                     "当前设备不支持背景模糊，已按「标准」渲染"
-                                } else {
-                                    baseSummary
-                                }
-                            } else {
-                                baseSummary
+                                def.binding == BINDING_GLASS_REFRACTION && isActive && !LiquidGlass.supported ->
+                                    "当前设备不支持背景模糊，玻璃强度已降级不生效"
+                                else -> baseSummary
                             }
                             ArrowPreference(
                                 title = def.title,

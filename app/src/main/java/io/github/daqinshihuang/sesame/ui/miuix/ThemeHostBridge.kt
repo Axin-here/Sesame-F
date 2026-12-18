@@ -3,6 +3,19 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.Composable
+import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -359,4 +372,26 @@ fun ThemeSectionFontScale(section: String, content: @Composable () -> Unit) {
     val scale = ThemePrefs.sectionFontScale(section)
     val scaled = remember(d, scale) { Density(d.density, d.fontScale * scale) }
     CompositionLocalProvider(LocalDensity provides scaled) { content() }
+}
+
+/** 宿主固定主题管理入口：任何声明式自定义页（尤其设置页/隐藏底栏页）都保证能回到主题管理 */
+@Composable
+fun ThemeManagerEscapeChip(theme: ThemePackage, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val palette = LocalHostThemeStyle.current?.palette ?: resolveThemePalette(theme.tokens, false)
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier
+            .clip(shape)
+            .background(palette.pillBackground)
+            .border(1.dp, palette.cardBorder, shape)
+            .clickable { context.startActivity(Intent(context, MiuixThemeActivity::class.java)) }
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        BasicText(
+            text = "主题管理",
+            style = TextStyle(color = palette.pillText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            maxLines = 1
+        )
+    }
 }

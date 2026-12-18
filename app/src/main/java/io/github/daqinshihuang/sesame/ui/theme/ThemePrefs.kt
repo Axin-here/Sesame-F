@@ -25,6 +25,8 @@ object ThemePrefs {
     private const val KEY_FONT_PREFIX = "font:"
     val FONT_SECTIONS = listOf("home", "logs", "config", "settings")
     private const val KEY_SETTING_PREFIX = "setting:"
+    private const val KEY_CONFIG_VERSION = "config_version"
+    private const val CONFIG_VERSION = 2
 
     private var loaded = false
 
@@ -70,11 +72,13 @@ object ThemePrefs {
         if (!loaded) {
             LiquidGlass.ensureLoaded(app)
             migrateBuiltInSettingsIfNeeded(sp)
+            migrateThemeConfigVersion(sp)
             val stored = sp.getString(KEY_ACTIVE_ID, null)
             themeId = stored?.takeIf { it.isNotBlank() } ?: DefaultBuiltInTheme.prefId
             loaded = true
         }
         refreshInstalledInternal(app)
+        cleanupOrphanThemeSettings(app)
         reloadAllThemeValues(app)
         val resolved = resolve(themeId)
         if (resolved.prefId != themeId) {
@@ -88,6 +92,7 @@ object ThemePrefs {
     fun refreshInstalled(context: Context) {
         val app = context.applicationContext
         refreshInstalledInternal(app)
+        cleanupOrphanThemeSettings(app)
         reloadAllThemeValues(app)
         val resolved = resolve(themeId)
         if (resolved.prefId != themeId) {
@@ -262,6 +267,59 @@ object ThemePrefs {
         val refraction = valueOf(BINDING_GLASS_REFRACTION)?.let { glassRefractionFromValue(it) }
             ?: GlassRefraction.MEDIUM
         LiquidGlass.setRefraction(context, refraction)
+    }
+
+    /** 主题配置结构版本：后续字段升级/迁移在此集中处理 */
+    private fun migrateThemeConfigVersion(sp: SharedPreferences) {
+        val version = sp.getInt(KEY_CONFIG_VERSION, 1)
+        if (version < CONFIG_VERSION) {
+            sp.edit().putInt(KEY_CONFIG_VERSION, CONFIG_VERSION).apply()
+        }
+    }
+
+    /** 删除主题时清理它的全部独立配置（设置项、全局字体、分界面字体） */
+    fun clearThemeSettings(context: Context, prefId: String) {
+        val app = context.applicationContext
+        val sp = prefs(app)
+        val editor = sp.edit()
+        for (key in sp.all.keys) {
+            if (key.startsWith("$KEY_SETTING_PREFIX$prefId|") ||
+                key == fontKey(prefId, null) ||
+                key.startsWith("$KEY_FONT_PREFIX$prefId:")
+            ) {
+                editor.remove(key)
+            }
+        }
+        editor.apply()
+        cleanupOrphanThemeSettings(app)
+        reloadAllThemeValues(app)
+    }
+
+    /** 清理已卸载/已删除导入主题残留的孤儿配置，避免同 id 再次导入继承旧配置 */
+    private fun cleanupOrphanThemeSettings(context: Context) {
+        val valid = (BuiltInThemes + installedThemes).map { it.prefId }.toSet()
+        val sp = prefs(context)
+        val editor = sp.edit()
+        var changed = false
+        for (key in sp.all.keys.toList()) {
+            var prefId: String? = null
+            if (key.startsWith(KEY_SETTING_PREFIX)) {
+                val rest = key.removePrefix(KEY_SETTING_PREFIX)
+                val idx = rest.lastIndexOf('|')
+                if (idx > 0) prefId = rest.substring(0, idx)
+            } else if (key.startsWith(KEY_FONT_PREFIX)) {
+                var rest = key.removePrefix(KEY_FONT_PREFIX)
+                for (sec in FONT_SECTIONS) {
+                    if (rest.endsWith(":$sec")) { rest = rest.removeSuffix(":$sec"); break }
+                }
+                prefId = rest
+            }
+            if (prefId != null && prefId !in valid) {
+                editor.remove(key)
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
     }
 
     private fun migrateBuiltInSettingsIfNeeded(sp: SharedPreferences) {

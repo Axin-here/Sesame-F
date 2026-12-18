@@ -62,7 +62,9 @@ open class MiuixBaseActivity : AppCompatActivity() {
             // 外观偏好：Monet 动态取色（Android 12+，跟随系统壁纸）
             LaunchedEffect(Unit) { LiquidGlass.ensureLoaded(this@MiuixBaseActivity) }
             val fontScale = ThemePrefs.fontScale
-            val classicTextStyle = ThemePrefs.classicTextStyle
+            // 主题管理页固定经典样式，避免主题包异常时管理入口本身被影响
+            val classicOnly = this@MiuixBaseActivity is MiuixThemeActivity
+            val classicTextStyle = if (classicOnly) "classic" else ThemePrefs.classicTextStyle
             val monet = LiquidGlass.monetEnabled && LiquidGlass.monetSupported
             val followSystem = preferUiFollowSystem()
             val colorSchemeMode = when {
@@ -92,7 +94,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
                     colors
                 }
                 // 声明式主题若选择「主题风格」，把主题配色、卡片与背景图映射到经典布局页面
-                val hostStyle = if (classicTextStyle == "theme") ThemePrefs.hostStyle(darkTheme) else null
+                val hostStyle = if (!classicOnly && classicTextStyle == "theme") ThemePrefs.hostStyle(darkTheme) else null
                 val finalColors = if (hostStyle != null) {
                     val p = hostStyle.palette
                     val onAccent = if (hostStyle.dark) p.background else ComposeColor.White

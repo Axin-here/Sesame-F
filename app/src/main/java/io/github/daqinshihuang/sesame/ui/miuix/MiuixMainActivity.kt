@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -619,6 +620,15 @@ fun MainScreen(activity: MiuixMainActivity) {
                             if (tab == 0) activity.refreshStatistics()
                         },
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (declarativeTheme != null && (tabPageId == "settings" || (hideBottomNav && tabPageId != "home"))) {
+                    ThemeManagerEscapeChip(
+                        theme = declarativeTheme,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 8.dp, end = 12.dp)
                     )
                 }
                 // 声明式主题页面上方同样保留悬浮底栏（除非该页面被 nav.hideOn 隐藏）
