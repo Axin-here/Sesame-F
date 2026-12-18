@@ -468,6 +468,17 @@ private fun ThemeSettingsScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            CardColumn {
+                ArrowPreference(
+                    title = "恢复默认设置",
+                    summary = "将「${theme.name}」的字体大小与设置项恢复为主题默认值",
+                    onClick = {
+                        ThemePrefs.resetThemeSettings(context, theme)
+                        ToastUtil.show(context, "已恢复默认设置")
+                    }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = "以上设置只保存在「${theme.name}」自己的配置里，不会影响其它主题。",
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,

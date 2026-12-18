@@ -130,6 +130,21 @@ object ThemePrefs {
         }
     }
 
+    /** 把某个主题自己的字体与设置项清空，恢复主题包/内置定义的默认值 */
+    fun resetThemeSettings(context: Context, theme: ThemePackage) {
+        val app = context.applicationContext
+        val editor = prefs(app).edit()
+        for (def in theme.effectiveSettings()) {
+            editor.remove(settingKey(theme.prefId, def.key))
+        }
+        editor.remove(fontKey(theme.prefId))
+        editor.apply()
+        reloadAllThemeValues(app)
+        if (activeTheme.prefId == theme.prefId) {
+            applyActive(app, theme)
+        }
+    }
+
     private fun applyActive(context: Context, pkg: ThemePackage) {
         activeTheme = pkg
         val defs = pkg.effectiveSettings()

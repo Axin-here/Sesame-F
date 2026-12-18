@@ -17,6 +17,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.glass.glassPanel
+import io.github.daqinshihuang.sesame.ui.miuix.liquidGlassStyle
+import io.github.daqinshihuang.sesame.ui.miuix.liquidGlassMaterial
+import io.github.daqinshihuang.sesame.ui.miuix.LocalLiquidGlassBackdrop
+import io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass
+import io.github.daqinshihuang.sesame.ui.miuix.GlassLevel
+import androidx.compose.ui.graphics.luminance
 
 /**
  * 声明式主题运行时调色板：由主题 tokens + 模式（浅/深）解析而来。
@@ -165,22 +174,57 @@ fun ThemeCard(
     val tokens = LocalThemeTokens.current
     val radius = radiusOverride ?: corner ?: tokens.cardRadiusDp.dp
     val shape = RoundedCornerShape(radius)
+    val level = LiquidGlass.effectiveLevel
+    val glassOn = color == null && level != GlassLevel.OFF
+    val backdrop = LocalLiquidGlassBackdrop.current
+    val dark = palette.background.luminance() < 0.35f
+    if (glassOn && backdrop != null && LiquidGlass.supported) {
+        // 主题自己的「液态玻璃」选项：使用宿主提供的背景采样层绘制真实玻璃卡片
+        Box(
+            modifier
+                .fillMaxWidth()
+                .glassPanel(
+                    backdrop = requireNotNull(backdrop),
+                    shape = GlassShape(cornerRadius = radius),
+                    style = liquidGlassStyle(dark),
+                    material = liquidGlassMaterial(dark),
+                    shading = level == GlassLevel.ENHANCED,
+                    shadow = GlassShadows.Regular
+                )
+        ) {
+            Column(Modifier.fillMaxWidth().padding(padding), content = content)
+        }
+        return
+    }
+    val glassFallback = glassOn
+    val bgModifier = when {
+        color != null -> Modifier.background(color)
+        glassFallback -> Modifier.background(
+            Brush.verticalGradient(
+                if (dark) listOf(Color(0xE62A2F3A), Color(0xD91B2029))
+                else listOf(Color(0xE6F4F8FC), Color(0xCCE6EEF7))
+            )
+        )
+        else -> Modifier.background(Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom)))
+    }
+    val border = borderColor ?: if (glassFallback) {
+        Color.White.copy(alpha = if (dark) 0.38f else 0.7f)
+    } else {
+        palette.cardBorder
+    }
     Box(
         modifier
             .fillMaxWidth()
             .shadow(
-                elevation = 8.dp,
+                elevation = if (glassFallback) 14.dp else 8.dp,
                 shape = shape,
                 clip = false,
                 ambientColor = tokens.cardShadow,
                 spotColor = tokens.cardShadow
             )
             .clip(shape)
-            .then(
-                if (color != null) Modifier.background(color)
-                else Modifier.background(Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom)))
-            )
-            .border(1.dp, borderColor ?: palette.cardBorder, shape)
+            .then(bgModifier)
+            .border(if (glassFallback) 1.2.dp else 1.dp, border, shape)
             .padding(padding)
     ) {
         Column(Modifier.fillMaxWidth(), content = content)

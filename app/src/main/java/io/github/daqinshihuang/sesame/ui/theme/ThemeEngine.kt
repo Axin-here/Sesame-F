@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.R
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import io.github.daqinshihuang.sesame.ui.miuix.LocalLiquidGlassBackdrop
 import io.github.daqinshihuang.sesame.util.DailyStatsHistory
 import java.time.LocalDate
 import java.time.ZoneId
@@ -133,38 +136,42 @@ fun ThemeDeclarativePage(
     modifier: Modifier = Modifier
 ) {
     val palette = remember(theme, state.darkTheme) { resolveThemePalette(theme.tokens, state.darkTheme) }
+    val pageBackdrop = rememberLayerBackdrop(backgroundColor = palette.background)
     CompositionLocalProvider(
         LocalThemePalette provides palette,
-        LocalThemeTokens provides theme.tokens
+        LocalThemeTokens provides theme.tokens,
+        LocalLiquidGlassBackdrop provides pageBackdrop
     ) {
         Box(modifier.fillMaxSize()) {
-            val backgroundMode = page.str("background") ?: "image"
-            if (backgroundMode != "none") {
-                val bgPath = remember(theme, state.darkTheme) {
-                    theme.backgroundFile(state.darkTheme)?.absolutePath
-                }
-                if (bgPath != null) {
-                    ThemeBackgroundImage(
-                        filePath = bgPath,
-                        modifier = Modifier.fillMaxSize(),
-                        fallbackColor = palette.background
-                    )
-                    if (state.darkTheme) {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(theme.tokens.darkScrimTop, theme.tokens.darkScrimBottom)
-                                    )
-                                )
+            Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
+                val backgroundMode = page.str("background") ?: "image"
+                if (backgroundMode != "none") {
+                    val bgPath = remember(theme, state.darkTheme) {
+                        theme.backgroundFile(state.darkTheme)?.absolutePath
+                    }
+                    if (bgPath != null) {
+                        ThemeBackgroundImage(
+                            filePath = bgPath,
+                            modifier = Modifier.fillMaxSize(),
+                            fallbackColor = palette.background
                         )
+                        if (state.darkTheme) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(theme.tokens.darkScrimTop, theme.tokens.darkScrimBottom)
+                                        )
+                                    )
+                            )
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize().background(palette.background))
                     }
                 } else {
                     Box(Modifier.fillMaxSize().background(palette.background))
                 }
-            } else {
-                Box(Modifier.fillMaxSize().background(palette.background))
             }
             RenderThemeNode(
                 node = page,
