@@ -80,6 +80,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.PermissionUtil;
+import io.github.daqinshihuang.sesame.util.RunGeneration;
 import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
@@ -788,9 +789,12 @@ public class ApplicationHook {
                                     updateDay();
                                     if (lastExecTime + 2000 > System.currentTimeMillis()) {
                                         Log.record("执行间隔较短，跳过执行");
-                                        execDelayedHandler(checkInterval);
-                                        // 同上：跳过的一轮没有任何任务起跑，通知会卡在「启动中」
-                                        NotificationUtil.updateIdleText(System.currentTimeMillis()
+                                        // 重复入口不能推迟已有的快速重试/定时排期；没有排期时才补一条常规下一跳
+                                        if (!tickScheduled) {
+                                            execDelayedHandler(checkInterval);
+                                        }
+                                        NotificationUtil.updateIdleText(tickScheduled && scheduledExecAt > 0
+                                                ? scheduledExecAt : System.currentTimeMillis()
                                                 + Math.max(checkInterval, FALLBACK_INTERVAL));
                                         return;
                                     }
@@ -862,16 +866,19 @@ public class ApplicationHook {
                                         // 普通轮次也要持有 WiFi 锁；仍有模块运行时释放任务会自动续期
                                         acquireWifiLock();
                                         releaseWifiLockLater(WAKEUP_WIFI_LOCK_HOLD_MS);
-                                    } catch (InterruptedException | ExecutionException e) {
-                                        // 切号/重载会中断本线程（stopTask 里 old.interrupt()），
-                                        // 这属于正常收尾，不能当成"检查失败"去拉起登录页：
-                                        // 登录页会打断切号流程，表现为切号频繁失败。
-                                        if (AccountSwitchController.isPaused()) {
-                                            Log.record("自动切号中，结束本轮检查");
+                                    } catch (InterruptedException e) {
+                                        // stopTask/重载会主动中断旧代；中断不是登录态证据，不能拉起登录页制造第二条执行链
+                                        Thread.currentThread().interrupt();
+                                        Log.record("执行已中断：结束本轮检查，不触发重登");
+                                        return;
+                                    } catch (ExecutionException e) {
+                                        if (AccountSwitchController.isPaused() || RunGeneration.isStale()) {
+                                            Log.record("执行已中断：结束本轮检查，不触发重登");
                                             return;
                                         }
-                                        Log.record("执行失败：检查中断");
+                                        Log.record("执行失败：检查异常");
                                         reLogin();
+                                        Log.printStackTrace(TAG, e);
                                         return;
                                     } catch (Exception e) {
                                         Log.record("执行失败：检查异常");
@@ -911,7 +918,9 @@ public class ApplicationHook {
                                     Log.printStackTrace(e);
                                 } finally {
                                     // 单链之下"本轮没人排期"就等于永久停摆：兜住 !init、各处 return 与未捕获异常
-                                    if (!tickScheduled) {
+                                    // 被停止/重载的旧代不能补排期，否则会在 stopHandler 清链后复活一条旧链
+                                    if (!tickScheduled && !RunGeneration.isStale()
+                                            && !Thread.currentThread().isInterrupted()) {
                                         execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
                                     }
                                 }
