@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,10 +30,11 @@ import io.github.daqinshihuang.sesame.util.TodayReportClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,7 +89,16 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
         topBar = {
             LogTopBar(
                 title = "今日概览",
-                onBack = { activity.finish() }
+                onBack = { activity.finish() },
+                actions = {
+                    IconButton(onClick = { load() }) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = if (loading) "刷新中" else "刷新",
+                            tint = MiuixTheme.colorScheme.onBackground
+                        )
+                    }
+                }
             )
         },
         containerColor = MiuixTheme.colorScheme.surface
@@ -128,15 +140,6 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                         )
                     }
                 }
-                ArrowPreference(
-                    title = if (loading) "刷新中…" else "刷新",
-                    summary = if (error != null && report != null) {
-                        "上次数据仍保留，当前显示的可能已过期"
-                    } else {
-                        "进入页面自动拉取一次，之后点这里手动刷新"
-                    },
-                    onClick = { load() }
-                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -204,13 +207,6 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                     value = if (total < 0) "宿主未能读取状态文件" else "按账号持久化，次日本地清零"
                 )
             }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "说明：数据来自宿主内存快照，进程重启后从零开始；「未执行」代表本次启动以来没有跑过。",
-                color = MiuixTheme.colorScheme.onSurface,
-                fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-            )
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -338,21 +334,28 @@ private fun statusSummary(
     report: TodayReportClient.Report?,
     error: String?,
     loading: Boolean
-): String = when {
-    report == null && error != null -> error
-    report == null && loading -> "正在向宿主请求快照"
-    report == null -> "请确认宿主在线并已配对"
-    error != null -> "刷新失败：$error（以下为上次数据）"
-    report.suspended -> {
-        val until = if (report.suspendUntil > 0) "，至 ${timeOf(report.suspendUntil)}" else ""
-        report.suspendTip.ifBlank { "已暂停全部任务" } + until
-    }
-    !report.online -> "宿主处于离线状态，任务不会执行"
-    else -> buildString {
-        append("模块版本 ").append(report.version.ifBlank { "未知" })
-        if (report.generatedAt > 0) {
-            append("・更新于 ").append(timeOf(report.generatedAt))
+): String {
+    val summary = when {
+        report == null && error != null -> error
+        report == null && loading -> "正在向宿主请求快照"
+        report == null -> "请确认宿主在线并已配对"
+        error != null -> "刷新失败：$error（以下为上次数据）"
+        report.suspended -> {
+            val until = if (report.suspendUntil > 0) "，至 ${timeOf(report.suspendUntil)}" else ""
+            report.suspendTip.ifBlank { "已暂停全部任务" } + until
         }
+        !report.online -> "宿主处于离线状态，任务不会执行"
+        else -> buildString {
+            append("模块版本 ").append(report.version.ifBlank { "未知" })
+            if (report.generatedAt > 0) {
+                append("・更新于 ").append(timeOf(report.generatedAt))
+            }
+        }
+    }
+    return if (report == null) {
+        summary
+    } else {
+        "$summary；进入页面自动拉取一次，之后点右上角图标手动刷新"
     }
 }
 
