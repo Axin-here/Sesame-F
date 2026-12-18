@@ -27,6 +27,10 @@ const val THEME_UI_PERCENT_MIN = 50
 const val THEME_UI_PERCENT_MAX = 200
 const val THEME_UI_PERCENT_DEFAULT = 100
 
+/** 主题设置页字体项的呈现方式：expanded=全局+4个分界面逐项展开；combined=合并为一个「字体设置」入口，点入后按列表切换 */
+const val FONT_SETTINGS_STYLE_EXPANDED = "expanded"
+const val FONT_SETTINGS_STYLE_COMBINED = "combined"
+
 /** 状态栏/导航栏图标明暗策略（主题页面使用） */
 enum class StatusBarIconMode(val jsonName: String) {
     LIGHT("light"),
@@ -191,6 +195,8 @@ data class ThemePackage(
     val defaultFontPercent: Int = THEME_FONT_PERCENT_DEFAULT,
     /** 主题默认整体 UI 缩放百分比（每个主题自己的设置，50–200） */
     val defaultUiPercent: Int = THEME_UI_PERCENT_DEFAULT,
+    /** 主题设置页字体项呈现方式：expanded（默认）或 combined */
+    val fontSettingsStyle: String = FONT_SETTINGS_STYLE_EXPANDED,
     val builtIn: Boolean = false,
     /** 内置主题强制绑定的外观能力（不显示为设置项），例如经典主题强制关闭液态玻璃 */
     val fixedBindings: Map<String, String> = emptyMap(),

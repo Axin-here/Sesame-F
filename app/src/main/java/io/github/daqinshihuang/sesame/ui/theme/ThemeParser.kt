@@ -139,6 +139,18 @@ object ThemeParser {
             percent
         }
 
+        val fontSettingsStyleNode = root.get("fontSettingsStyle")
+        val fontSettingsStyle = if (fontSettingsStyleNode == null || fontSettingsStyleNode.isNull) {
+            FONT_SETTINGS_STYLE_EXPANDED
+        } else {
+            if (!fontSettingsStyleNode.isTextual) throw ThemeImportException("fontSettingsStyle 必须是字符串")
+            val style = fontSettingsStyleNode.asText().trim()
+            if (style != FONT_SETTINGS_STYLE_EXPANDED && style != FONT_SETTINGS_STYLE_COMBINED) {
+                throw ThemeImportException("fontSettingsStyle 只能是 expanded 或 combined")
+            }
+            style
+        }
+
         val tokens = parseTokens(root.get("tokens"))
         val settings = parseSettings(root.get("settings"))
         val pagesNode = root.get("pages") ?: throw ThemeImportException("theme.json 缺少 pages（声明式 UI 页面）")
@@ -191,6 +203,7 @@ object ThemeParser {
             settings = settings,
             defaultFontPercent = fontPercent,
             defaultUiPercent = uiPercent,
+            fontSettingsStyle = fontSettingsStyle,
             builtIn = false
         )
     }
@@ -397,6 +410,7 @@ object ThemeParser {
         pkg.preview?.let { root.put("preview", it) }
         root.put("fontPercent", pkg.defaultFontPercent)
         root.put("uiPercent", pkg.defaultUiPercent)
+        root.put("fontSettingsStyle", pkg.fontSettingsStyle)
 
         val tokens = root.putObject("tokens")
         val colors = tokens.putObject("colors")

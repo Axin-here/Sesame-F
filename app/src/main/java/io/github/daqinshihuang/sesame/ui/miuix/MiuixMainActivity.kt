@@ -20,9 +20,6 @@ import io.github.daqinshihuang.sesame.dingtalk.DdStatistics
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
-import io.github.daqinshihuang.sesame.ui.theme.THEME_UI_PERCENT_MAX
-import io.github.daqinshihuang.sesame.ui.theme.THEME_UI_PERCENT_MIN
-import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
@@ -627,7 +624,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (declarativeTheme != null && (tabPageId == "settings" || (hideBottomNav && tabPageId != "home"))) {
+                if (declarativeTheme != null && (tabPageId == "settings" || hideBottomNav)) {
                     ThemeManagerEscapeChip(
                         theme = declarativeTheme,
                         modifier = Modifier
@@ -1678,11 +1675,6 @@ fun ConfigTab(activity: MiuixMainActivity) {
 @Composable
 fun SettingsTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
-    val activeTheme = ThemePrefs.activeTheme
-    val currentUiPercent = ThemePrefs.uiPercentFor(activeTheme)
-    var showUiScaleDialog by remember { mutableStateOf(false) }
-    var uiScaleSlider by remember { mutableFloatStateOf(currentUiPercent.toFloat()) }
-    var uiScaleText by remember { mutableStateOf(currentUiPercent.toString()) }
 
     Text(
         text = "设置",
@@ -1829,18 +1821,8 @@ fun SettingsTab(activity: MiuixMainActivity) {
     CardColumn {
         ArrowPreference(
             title = "主题",
-            summary = "${activeTheme.name} · 字体 ${ThemePrefs.fontPercent}% · UI ${currentUiPercent}%",
+            summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}%",
             onClick = { context.startActivity(Intent(context, MiuixThemeActivity::class.java)) }
-        )
-        ArrowPreference(
-            title = "UI 比例",
-            summary = "${currentUiPercent}%（整体缩放当前主题「${activeTheme.name}」的卡片、图标、间距与文字；每个主题独立保存）",
-            onClick = {
-                val current = ThemePrefs.uiPercentFor(ThemePrefs.activeTheme)
-                uiScaleSlider = current.toFloat()
-                uiScaleText = current.toString()
-                showUiScaleDialog = true
-            }
         )
     }
     Spacer(Modifier.height(16.dp))
@@ -1853,77 +1835,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
         )
     }
     Spacer(Modifier.height(16.dp))
-
-    if (showUiScaleDialog) {
-        Dialog(onDismissRequest = { showUiScaleDialog = false }) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MiuixTheme.colorScheme.surface)
-                    .padding(vertical = 12.dp)
-            ) {
-                Text(
-                    text = "UI 比例",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = MiuixTheme.colorScheme.onBackground
-                )
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    SliderPreference(
-                        title = "缩放比例",
-                        summary = "整体缩放当前主题的卡片、图标、间距与文字（仅属于「${ThemePrefs.activeTheme.name}」）",
-                        value = uiScaleSlider,
-                        valueRange = THEME_UI_PERCENT_MIN.toFloat()..THEME_UI_PERCENT_MAX.toFloat(),
-                        valueText = "${uiScaleSlider.roundToInt()}%",
-                        onClick = {},
-                        onValueChange = { value ->
-                            val rounded = value.roundToInt().toFloat()
-                            uiScaleSlider = rounded
-                            uiScaleText = rounded.toInt().toString()
-                        },
-                        onValueChangeFinished = {}
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    top.yukonga.miuix.kmp.basic.TextField(
-                        value = uiScaleText,
-                        onValueChange = { input ->
-                            val filtered = input.filter { it.isDigit() }.take(3)
-                            uiScaleText = filtered
-                            filtered.toIntOrNull()?.let { parsed ->
-                                uiScaleSlider = parsed
-                                    .coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
-                                    .toFloat()
-                            }
-                        },
-                        label = "手动输入百分比（${THEME_UI_PERCENT_MIN}–${THEME_UI_PERCENT_MAX}）",
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        ThemeActionButton(text = "取消", onClick = { showUiScaleDialog = false })
-                        Spacer(Modifier.width(8.dp))
-                        ThemeActionButton(
-                            text = "确定",
-                            primary = true,
-                            onClick = {
-                                val parsed = uiScaleText.toIntOrNull() ?: uiScaleSlider.roundToInt()
-                                ThemePrefs.setUiPercentFor(
-                                    context,
-                                    ThemePrefs.activeTheme,
-                                    parsed.coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
-                                )
-                                showUiScaleDialog = false
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 /**

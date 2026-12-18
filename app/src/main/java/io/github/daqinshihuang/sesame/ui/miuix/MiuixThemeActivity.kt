@@ -72,6 +72,7 @@ import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingDefinition
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingType
 import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
 import io.github.daqinshihuang.sesame.ui.theme.emptyIllustratedPage
+import io.github.daqinshihuang.sesame.ui.theme.FONT_SETTINGS_STYLE_COMBINED
 import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedHomeState
@@ -406,6 +407,7 @@ private fun ThemeSettingsScreen(
     val definitions = theme.effectiveSettings()
 
     var showFontDialog by remember { mutableStateOf(false) }
+    var showFontPickerDialog by remember { mutableStateOf(false) }
     var fontDialogSection by remember { mutableStateOf<String?>(null) }
     var fontSlider by remember { mutableFloatStateOf(currentFontPercent.toFloat()) }
     var fontText by remember { mutableStateOf(currentFontPercent.toString()) }
@@ -480,6 +482,27 @@ private fun ThemeSettingsScreen(
             Spacer(Modifier.height(12.dp))
             SmallTitle(text = "主题设置")
             CardColumn {
+                if (theme.fontSettingsStyle == FONT_SETTINGS_STYLE_COMBINED) {
+                    ArrowPreference(
+                        title = "字体设置",
+                        summary = "全局 ${currentFontPercent}% · 首页 ${ThemePrefs.fontPercentFor(theme, "home")}% · 日志 ${ThemePrefs.fontPercentFor(theme, "logs")}% · 配置 ${ThemePrefs.fontPercentFor(theme, "config")}% · 设置 ${ThemePrefs.fontPercentFor(theme, "settings")}%（点入按列表分别调整）",
+                        onClick = { showFontPickerDialog = true }
+                    )
+                } else {
+                    ArrowPreference(
+                        title = "全局字体大小",
+                        summary = "${currentFontPercent}%（缩放全部界面文字的基础比例，仅属于「${theme.name}」）",
+                        onClick = { openFontDialog(null) }
+                    )
+                    listOf("home" to "首页字体", "logs" to "日志字体", "config" to "配置字体", "settings" to "设置字体").forEach { (sec, label) ->
+                        val pct = ThemePrefs.fontPercentFor(theme, sec)
+                        ArrowPreference(
+                            title = label,
+                            summary = "${pct}%（在全局字体基础上单独调整${label.removeSuffix("字体")}界面文字比例）",
+                            onClick = { openFontDialog(sec) }
+                        )
+                    }
+                }
                 ArrowPreference(
                     title = "UI 比例",
                     summary = "${currentUiPercent}%（整体缩放卡片、图标、间距与文字，仅属于「${theme.name}」）",
@@ -490,19 +513,6 @@ private fun ThemeSettingsScreen(
                         showUiDialog = true
                     }
                 )
-                ArrowPreference(
-                    title = "全局字体大小",
-                    summary = "${currentFontPercent}%（缩放全部界面文字的基础比例，仅属于「${theme.name}」）",
-                    onClick = { openFontDialog(null) }
-                )
-                listOf("home" to "首页字体", "logs" to "日志字体", "config" to "配置字体", "settings" to "设置字体").forEach { (sec, label) ->
-                    val pct = ThemePrefs.fontPercentFor(theme, sec)
-                    ArrowPreference(
-                        title = label,
-                        summary = "${pct}%（在全局字体基础上单独调整${label.removeSuffix("字体")}界面文字比例）",
-                        onClick = { openFontDialog(sec) }
-                    )
-                }
                 definitions.forEach { def ->
                     when (def.type) {
                         ThemeSettingType.BOOLEAN -> {
@@ -567,6 +577,34 @@ private fun ThemeSettingsScreen(
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
+        }
+    }
+
+    if (showFontPickerDialog) {
+        DialogBox(onDismiss = { showFontPickerDialog = false }) {
+            Text(
+                text = "字体设置",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            val fontEntries = listOf(
+                Triple("global", "全局字体", null),
+                Triple("home", "首页字体", "home"),
+                Triple("logs", "日志字体", "logs"),
+                Triple("config", "配置字体", "config"),
+                Triple("settings", "设置字体", "settings")
+            )
+            fontEntries.forEach { (_, label, section) ->
+                val pct = if (section == null) currentFontPercent else ThemePrefs.fontPercentFor(theme, section)
+                ArrowPreference(
+                    title = label,
+                    summary = "${pct}%（仅当前主题）",
+                    onClick = {
+                        showFontPickerDialog = false
+                        openFontDialog(section)
+                    }
+                )
+            }
         }
     }
 
