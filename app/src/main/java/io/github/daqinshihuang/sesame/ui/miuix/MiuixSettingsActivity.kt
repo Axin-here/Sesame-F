@@ -193,15 +193,25 @@ private fun configExportFileName(context: Context, userId: String?): String {
 fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     val context = LocalContext.current
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    // 导出前由弹窗决定是否带上任务黑名单；默认带上，保持与以前一致的行为
+    var exportWithBlackList by remember { mutableStateOf(true) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         if (uri != null) {
             val file = ConfigPreload.getConfigFile(userId)
             try {
-                context.contentResolver.openOutputStream(uri)?.use { os ->
-                    file.inputStream().use { it.copyTo(os) }
+                var text = file.readText()
+                if (!exportWithBlackList) {
+                    text = ConfigV2.withoutTaskBlackList(text)
                 }
-                ToastUtil.show(context, "导出成功！")
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(text.toByteArray(Charsets.UTF_8))
+                }
+                ToastUtil.show(
+                    context,
+                    if (exportWithBlackList) "导出成功（含任务黑名单）" else "导出成功（不含任务黑名单）"
+                )
             } catch (e: Exception) {
                 ToastUtil.show(context, "导出失败！")
             }
@@ -276,7 +286,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     title = if (ConfigV2.isGlobalPage(userId)) "全局配置" else "配置设置",
                     onBack = { activity.saveAndFinish() },
                     onImport = { importLauncher.launch("*/*") },
-                    onExport = { exportLauncher.launch(configExportFileName(context, userId)) },
+                    onExport = { showExportDialog = true },
                     onClear = { showDeleteDialog = true },
                     actions = {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
@@ -358,6 +368,26 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+            }
+
+            if (showExportDialog) {
+                ConfirmDialog(
+                    title = "导出配置",
+                    text = "任务黑名单记录的是「哪些任务不做」。导入到别的账号后会沿用同一份跳过名单，可能一导入就跳过大量任务；只想迁移开关与参数时选「不含黑名单」。",
+                    confirmText = "含黑名单",
+                    onConfirm = {
+                        showExportDialog = false
+                        exportWithBlackList = true
+                        exportLauncher.launch(configExportFileName(context, userId))
+                    },
+                    secondaryText = "不含黑名单",
+                    onSecondary = {
+                        showExportDialog = false
+                        exportWithBlackList = false
+                        exportLauncher.launch(configExportFileName(context, userId))
+                    },
+                    onDismiss = { showExportDialog = false }
+                )
             }
 
             if (showDeleteDialog) {

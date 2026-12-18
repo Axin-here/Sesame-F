@@ -26,7 +26,11 @@ fun ConfirmDialog(
     title: String,
     text: String,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    // 需要「三选一」时用：例如导出配置可以选择含/不含任务黑名单，取消仍然是不导出
+    confirmText: String = "确定",
+    secondaryText: String? = null,
+    onSecondary: (() -> Unit)? = null
 ) {
     Dialog(onDismissRequest = onDismiss) {
         val shape = RoundedCornerShape(16.dp)
@@ -46,8 +50,12 @@ fun ConfirmDialog(
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(text = "取消", onClick = onDismiss)
+                    if (secondaryText != null && onSecondary != null) {
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(text = secondaryText, onClick = onSecondary)
+                    }
                     Spacer(Modifier.width(8.dp))
-                    TextButton(text = "确定", onClick = onConfirm)
+                    TextButton(text = confirmText, onClick = onConfirm)
                 }
             }
         }
