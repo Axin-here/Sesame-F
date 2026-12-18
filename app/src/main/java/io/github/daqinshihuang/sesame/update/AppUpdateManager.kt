@@ -33,6 +33,13 @@ data class UpdateState(
     val ignoredVersion: String? = null
 )
 
+/** 最近一次检查的结果，用于在关于页区分「没新版」与「没查成」 */
+data class UpdateCheckRecord(
+    val atMillis: Long,
+    val message: String,
+    val failed: Boolean
+)
+
 /**
  * 应用内更新状态机。
  *
@@ -43,6 +50,9 @@ object AppUpdateManager {
 
     val state = mutableStateOf(UpdateState())
     val dialogVisible = mutableStateOf(false)
+
+    /** 最近一次检查（含自动检查）的结果与时间，关于页据此显示「上次检查」 */
+    val lastCheck = mutableStateOf<UpdateCheckRecord?>(null)
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -329,6 +339,12 @@ object AppUpdateManager {
             mainHandler.post {
                 checkInFlight = false
                 manualRequested = false
+                val now = System.currentTimeMillis()
+                lastCheck.value = when (result) {
+                    is UpdateCheckResult.Found -> UpdateCheckRecord(now, "发现 v${result.info.version}", false)
+                    UpdateCheckResult.UpToDate -> UpdateCheckRecord(now, "已是最新版本", false)
+                    is UpdateCheckResult.Failed -> UpdateCheckRecord(now, result.message, true)
+                }
                 when (result) {
                     is UpdateCheckResult.Found -> {
                         val ignored = result.info.version == ignoredVersion

@@ -65,6 +65,15 @@ fun AboutScreen(activity: MiuixAboutActivity) {
     var autoCheck by remember { mutableStateOf(AppUpdateManager.isAutoCheckEnabled(activity)) }
     var updateChannel by remember { mutableStateOf(AppUpdateManager.getUpdateChannel(activity)) }
     var showChannelDialog by remember { mutableStateOf(false) }
+    // 上次检查更新的落点：让用户能区分「已是最新」和「没查成（网络/限流）」
+    val lastCheck = AppUpdateManager.lastCheck.value
+    val lastCheckText = remember(lastCheck) {
+        lastCheck?.let {
+            val time = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(it.atMillis))
+            "$time 检查：${it.message}"
+        }
+    }
     Scaffold(
         topBar = {
             LogTopBar(
@@ -127,12 +136,12 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                 )
                 ArrowPreference(
                     title = "检查更新",
-                    summary = "检查并安装 GitHub 最新版本",
+                    summary = lastCheckText ?: "检查并安装 GitHub 最新版本",
                     onClick = { AppUpdateManager.openDialog(activity) }
                 )
                 SwitchPreference(
                     title = "自动检查更新",
-                    summary = "每次启动应用时检查 GitHub Release",
+                    summary = "启动或回到前台时检查 GitHub Release（30 分钟内不重复）",
                     checked = autoCheck,
                     onCheckedChange = {
                         autoCheck = it
