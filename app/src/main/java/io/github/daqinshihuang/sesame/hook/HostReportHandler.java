@@ -23,17 +23,27 @@ import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
  * 模块 App 是另一个进程，读不到；以前用户只能翻日志逐条拼，还经常把
  * 「每日次数上限」「接口 102 冷却」「风控限停」误判成功能失效。
  *
- * <p>只读：不触发任务、不改冷却、不写盘。令牌校验沿用 {@link BaseHandler}，无令牌 401。
+ * <p>默认模式只读：不触发任务、不改冷却、不写盘；clearCooldown 模式仅提供手动清除冷却的 POST 入口。
+ * 令牌校验沿用 {@link BaseHandler}，无令牌 401。
  * <p>数据边界：只返回模块名与状态，不返回请求体、不返回账号列表。
  */
 public class HostReportHandler extends BaseHandler {
+    private final String mode;
 
     public HostReportHandler(String secretToken) {
+        this(secretToken, "snapshot");
+    }
+
+    public HostReportHandler(String secretToken, String mode) {
         super(secretToken);
+        this.mode = mode;
     }
 
     @Override
     protected NanoHTTPD.Response onGet(NanoHTTPD.IHTTPSession session) {
+        if ("clearCooldown".equals(mode)) {
+            return methodNotAllowed();
+        }
         Map<String, Object> data = new HashMap<>();
         long now = System.currentTimeMillis();
         data.put("generatedAt", now);
@@ -111,6 +121,17 @@ public class HostReportHandler extends BaseHandler {
         }
         data.put("counters", counters);
 
+        return ok(data);
+    }
+
+    @Override
+    protected NanoHTTPD.Response onPost(NanoHTTPD.IHTTPSession session, String body) {
+        if (!"clearCooldown".equals(mode)) {
+            return methodNotAllowed();
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("status", "ok");
+        data.put("cleared", ServerGuard.clearAllInterfaceCooldowns());
         return ok(data);
     }
 }

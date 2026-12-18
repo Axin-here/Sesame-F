@@ -2388,6 +2388,11 @@ public class AntFarm extends ModelTask {
                 }
             }
             JSONObject jo = new JSONObject(AntFarmRpcCall.receiveFarmTaskAward(taskId));
+            // 本地冷却回放没有打到服务端：不占真实 102 熔断次数，也不复核或拉黑任务。
+            if (ServerGuard.isReplay(jo) && MessageUtil.isServerBusy(jo)) {
+                Log.i(TAG, "领奖接口冷却回放，忽略熔断计数[taskId=" + taskId + "]");
+                return false;
+            }
             if (!MessageUtil.checkMemo(TAG, jo)) {
                 // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
                 if (TaskAward.confirmReceivedOrBlackList("饲料领取🎖️任务",
@@ -3730,7 +3735,17 @@ public class AntFarm extends ModelTask {
         doFarmDrawTask(taskSceneCode);
         try {
             JSONObject jo = new JSONObject(AntFarmRpcCall.queryDrawMachineActivity(otherScenes, scene));
+            if (!MessageUtil.checkMemo(TAG, jo)) {
+                Log.farm("抽抽乐⚠️获取抽奖次数失败[scene=" + scene + "]#"
+                        + jo.optString("memo", jo.optString("resultDesc", "未知错误"))
+                        + (ServerGuard.isReplay(jo) ? "（接口冷却回放，未实际请求）" : ""));
+                return;
+            }
             int drawTimes = jo.optInt("drawTimes", 0);
+            if (drawTimes <= 0) {
+                Log.farm("抽抽乐⏭️[scene=" + scene + "]当前可抽次数为0");
+                return;
+            }
             for (int i = 0; i < drawTimes; i++) {
                 if (!drawMachine(scene)) {
                     return;
@@ -3963,6 +3978,10 @@ public class AntFarm extends ModelTask {
             JSONObject jo = new JSONObject(AntFarmRpcCall.receiveFarmDrawTimesTaskAward(taskId, awardType, taskSceneCode));
             if (MessageUtil.checkMemo(TAG, jo)) {
                 Log.farm("装扮抽奖🎖️领取[" + title + "]奖励");
+            } else {
+                Log.farm("抽抽乐⚠️领取[" + title + "]失败#"
+                        + jo.optString("memo", jo.optString("resultDesc", "未知错误"))
+                        + (ServerGuard.isReplay(jo) ? "（接口冷却回放，未实际请求）" : ""));
             }
         } catch (Throwable t) {
             Log.err(TAG, "receiveFarmDrawTimesTaskAward err:", t);

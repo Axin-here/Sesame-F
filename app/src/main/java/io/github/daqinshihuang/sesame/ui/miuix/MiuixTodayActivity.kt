@@ -44,6 +44,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,9 +73,10 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
     var report by remember { mutableStateOf<TodayReportClient.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
 
     fun load() {
-        if (loading) {
+        if (loading || clearing) {
             return
         }
         loading = true
@@ -89,6 +91,30 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
             report = result.first ?: report
             error = result.second
             loading = false
+        }
+    }
+
+    fun clearCooldowns() {
+        if (loading || clearing) {
+            return
+        }
+        clearing = true
+        scope.launch {
+            val clearError = withContext(Dispatchers.IO) {
+                try {
+                    TodayReportClient.clearCooldowns(activity)
+                    null
+                } catch (t: Throwable) {
+                    t.message ?: t.javaClass.simpleName
+                }
+            }
+            if (clearError != null) {
+                error = clearError
+            }
+            clearing = false
+            if (clearError == null) {
+                load()
+            }
         }
     }
 
@@ -153,7 +179,19 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
 
             Spacer(Modifier.height(12.dp))
             val cooldowns = report?.cooldowns.orEmpty()
-            SmallTitle(text = "接口冷却·${cooldowns.size}个")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    SmallTitle(text = "接口冷却·${cooldowns.size}个")
+                }
+                TextButton(
+                    text = if (clearing) "清除中…" else "清除",
+                    enabled = !loading && !clearing,
+                    onClick = { clearCooldowns() }
+                )
+            }
             CardColumn {
                 if (cooldowns.isEmpty()) {
                     CompactRow(title = "当前没有接口冷却", value = "命中限流/繁忙后在这里倒计时")

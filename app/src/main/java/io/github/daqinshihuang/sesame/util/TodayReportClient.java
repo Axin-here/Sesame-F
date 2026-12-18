@@ -111,6 +111,55 @@ public final class TodayReportClient {
         throw new IllegalStateException(last == null ? "宿主未响应" : "宿主未响应：" + last.getMessage());
     }
 
+    /**
+     * 清除宿主内全部接口冷却。
+     *
+     * @return 实际清除的冷却条数
+     * @throws SecurityException 令牌失效，与 {@link #fetch(Context)} 一致
+     * @throws Exception         宿主未响应或端口都不通
+     */
+    public static int clearCooldowns(Context context) throws Exception {
+        String token = context == null ? null : HostBridge.getToken(context);
+        if (token == null) {
+            throw new SecurityException("尚未与宿主配对");
+        }
+        Throwable last = null;
+        for (int port : candidatePorts(context)) {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/today/clearCooldown")
+                        .openConnection();
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(0);
+                connection.setConnectTimeout(1500);
+                connection.setReadTimeout(5000);
+                connection.setRequestProperty("Authorization", "Bearer " + token);
+                connection.getOutputStream().close();
+                int code = connection.getResponseCode();
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                    throw new SecurityException("宿主拒绝了令牌");
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    last = new IllegalStateException("HTTP " + code);
+                    continue;
+                }
+                String body = new String(readAll(connection.getInputStream()), "UTF-8");
+                return new JSONObject(body).getInt("cleared");
+            } catch (SecurityException se) {
+                throw se;
+            } catch (Throwable t) {
+                // 端口不对或宿主没在跑：换下一个候选
+                last = t;
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }
+        throw new IllegalStateException(last == null ? "宿主未响应" : "宿主未响应：" + last.getMessage());
+    }
+
     /** 配对时宿主上报的端口优先，其后补默认候选，去重后依次尝试 */
     private static List<Integer> candidatePorts(Context context) {
         Set<Integer> ports = new LinkedHashSet<>();
