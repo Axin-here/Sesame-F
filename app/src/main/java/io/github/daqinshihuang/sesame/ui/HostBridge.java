@@ -186,26 +186,48 @@ public final class HostBridge {
         final Context app = context.getApplicationContext();
         // 收集与发送都放后台：打开账号配置页会让主界面 onPause 触发这里，
         // 主线程逐个读几十个 json（Android/media 上可能很慢）会卡住界面甚至 ANR。
-        new Thread(() -> {
-            try {
-                org.json.JSONObject files = new org.json.JSONObject();
-                int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
-                if (total == 0) {
-                    return;
-                }
-                String payload = files.toString();
-                if (payload.length() > CONFIG_PUSH_MAX_CHARS) {
-                    // 配置太多时宁可不推：宿主继续用自己目录里的旧配置，也不让广播超限
-                    android.util.Log.w(TAG, "push config skipped, payload too large: " + payload.length());
-                    return;
-                }
-                org.json.JSONObject root = new org.json.JSONObject();
-                root.put("files", files);
-                send(app, "pushConfig", null, null, root.toString(), false);
-            } catch (Throwable t) {
-                android.util.Log.w(TAG, "push config failed", t);
+        new Thread(() -> pushConfigNow(app), "Sesame-PushConfig").start();
+    }
+
+    /**
+     * 立即推送一次配置，不做节流。
+     * <p>供「配置导入」这类必须先让宿主拿到文件、再让宿主重载的流程使用：
+     * 导入只写了 App 侧目录，而两个进程的主目录可能不同（Android 17 宿主会降级到私有目录），
+     * 只发 restart 的话宿主重读的还是它自己那份旧文件，会按「新账号」建默认配置。
+     *
+     * @return 是否真的发出了推送（false：未配对、没有可推文件或载荷超限）
+     */
+    public static boolean pushConfigNow(Context context) {
+        if (context == null) {
+            return false;
+        }
+        final Context app = context.getApplicationContext();
+        if (getToken(app) == null) {
+            // 没配对就发不出去：顺手发起配对，下次操作通常就通了
+            requestPair(app);
+            return false;
+        }
+        try {
+            org.json.JSONObject files = new org.json.JSONObject();
+            int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
+            if (total == 0) {
+                return false;
             }
-        }, "Sesame-PushConfig").start();
+            String payload = files.toString();
+            if (payload.length() > CONFIG_PUSH_MAX_CHARS) {
+                // 超限时明确失败：静默跳过会让「导入成功」变成假象
+                android.util.Log.w(TAG, "push config skipped, payload too large: " + payload.length());
+                return false;
+            }
+            org.json.JSONObject root = new org.json.JSONObject();
+            root.put("files", files);
+            lastConfigPushAt = System.currentTimeMillis();
+            send(app, "pushConfig", null, null, root.toString(), false);
+            return true;
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "push config failed", t);
+            return false;
+        }
     }
 
     /** 收集配置 json：跳过 log/bak 与超大文件，最多三层目录 */

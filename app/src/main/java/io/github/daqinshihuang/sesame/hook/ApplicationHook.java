@@ -3059,6 +3059,7 @@ public class ApplicationHook {
                 return "missing files";
             }
             int written = 0;
+            boolean accountConfigChanged = false;
             java.util.Iterator<String> keys = files.keys();
             while (keys.hasNext()) {
                 String rel = keys.next();
@@ -3073,9 +3074,23 @@ public class ApplicationHook {
                 String existing = target.isFile() ? FileUtil.readFromFile(target) : null;
                 if (!content.equals(existing) && FileUtil.write2File(content, target)) {
                     written++;
+                    if (target.getName().endsWith("config_v2.json")) {
+                        accountConfigChanged = true;
+                    }
                 }
             }
             reloadAppConfig();
+            if (accountConfigChanged) {
+                // 配置导入会整份替换账号配置：不改的话宿主内存里还是旧值，
+                // 模块开关仍按「关」执行，用户看到的就是「导入成功但不运行」
+                String uid = UserIdMap.getCurrentUid();
+                if (!StringUtil.isEmpty(uid)) {
+                    ConfigV2.load(uid);
+                    boolean enabled = Boolean.TRUE.equals(
+                            Model.getModel(BaseModel.class).getEnableField().getValue());
+                    Log.record("推送配置已生效#模块开关=" + (enabled ? "已启用" : "已关闭"));
+                }
+            }
             Log.record("已接收界面推送的配置#" + written + "个文件");
             return null;
         } catch (Throwable t) {

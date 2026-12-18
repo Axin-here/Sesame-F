@@ -220,12 +220,26 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 FileUtil.backupConfigV2BeforeWrite(userId ?: "")
                 FileUtil.backupConfigV2WithRolling(if (StringUtil.isEmpty(userId)) "默认" else userId!!)
                 if (!FileUtil.write2File(text, file)) throw IllegalStateException("write config failed")
-                if (!StringUtil.isEmpty(userId)) {
-                    HostBridge.send(context, "restart", userId, null, false)
-                }
                 Model.initAllModel()
                 ConfigPreload.prepare(userId)
                 ToastUtil.show(context, "导入成功！")
+                // 导入只写了 App 侧这一份文件，而宿主可能用的是另一个目录（Android 17 上会降级到私有目录）。
+                // 只发 restart 的话，宿主重读的还是它自己那份旧配置，会按「新账号」建默认值（模块开关默认关），
+                // 看起来就是「导入成功但模块不运行」。所以先把整包推给宿主，再让宿主重载。
+                // 逐个读几十个 json 不能在主线程做，放后台线程。
+                val appContext = context.applicationContext
+                val targetUserId = userId
+                Thread({
+                    val pushed = HostBridge.pushConfigNow(appContext)
+                    if (!StringUtil.isEmpty(targetUserId)) {
+                        HostBridge.send(appContext, "restart", targetUserId, null, false)
+                    }
+                    if (!pushed) {
+                        activity.runOnUiThread {
+                            ToastUtil.show(context, "已导入，但未能同步到支付宝；回首页后再进来可重试")
+                        }
+                    }
+                }, "Sesame-ImportSync").start()
             } catch (e: Exception) {
                 ToastUtil.show(context, "导入失败！")
             }
