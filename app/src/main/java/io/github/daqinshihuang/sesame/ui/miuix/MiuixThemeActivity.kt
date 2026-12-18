@@ -72,6 +72,9 @@ import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingDefinition
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingType
 import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
 import io.github.daqinshihuang.sesame.ui.theme.emptyIllustratedPage
+import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatPage
+import io.github.daqinshihuang.sesame.ui.theme.IllustratedDayValue
+import java.time.LocalDate
 import io.github.daqinshihuang.sesame.ui.theme.FONT_SETTINGS_STYLE_COMBINED
 import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
@@ -332,28 +335,28 @@ private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: ()
     val homePage = theme.pages["home"]
     if (homePage != null && io.github.daqinshihuang.sesame.ui.theme.layouts.resolveNativeLayout(theme) == null) {
         androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f))) {
-                Box(Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(18.dp))) {
-                    val previewState = IllustratedHomeState(
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                val previewState = remember(dark) {
+                    IllustratedHomeState(
                         appTitle = "芝麻粒-F", versionName = "3.6.0", status = IllustratedStatus.LOADED,
-                        hasPermission = true, statsLoaded = false, pages = listOf(emptyIllustratedPage()),
-                        darkTheme = dark, environmentRows = listOf("SDK API" to "35", "设备" to "预览")
+                        hasPermission = true, statsLoaded = true, pages = listOf(sampleIllustratedPage()),
+                        darkTheme = dark, environmentRows = listOf("SDK API" to "35", "设备" to "示例预览"),
+                        memberPointsGained = 58, totalMemberPoints = 1280
                     )
-                    val previewActions = remember {
-                        object : IllustratedHomeActions {
-                            override fun refreshStatus() {}
-                            override fun requestPermission() {}
-                            override fun openLog(category: io.github.daqinshihuang.sesame.ui.theme.IllustratedLogCategory) {}
-                            override fun openUpdates() {}
-                            override fun openConfig() {}
-                            override fun openSettings() {}
-                        }
+                }
+                val previewActions = remember {
+                    object : IllustratedHomeActions {
+                        override fun refreshStatus() {}
+                        override fun requestPermission() {}
+                        override fun openLog(category: io.github.daqinshihuang.sesame.ui.theme.IllustratedLogCategory) {}
+                        override fun openUpdates() {}
+                        override fun openConfig() {}
+                        override fun openSettings() {}
                     }
-                    ThemeDeclarativePage(theme, homePage, previewState, previewActions, Modifier.fillMaxSize())
                 }
-                Box(Modifier.align(Alignment.TopEnd).padding(18.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onDismiss).padding(horizontal = 14.dp, vertical = 7.dp)) {
-                    Text("关闭", color = Color.White, fontSize = 13.sp)
-                }
+                ThemeDeclarativePage(theme, homePage, previewState, previewActions, Modifier.fillMaxSize())
+                // 点击任意处关闭，不显示提示与关闭按钮
+                Box(Modifier.matchParentSize().clickable(onClick = onDismiss))
             }
         }
         return
@@ -371,7 +374,7 @@ private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: ()
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(9f / 16f)
+                    .aspectRatio(9f / 20f)
                     .clip(RoundedCornerShape(14.dp))
             ) {
                 ThemePreviewBox(theme = theme, dark = dark)
@@ -382,12 +385,6 @@ private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: ()
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MiuixTheme.colorScheme.onBackground
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "点击任意处关闭",
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
         }
     }
@@ -982,4 +979,32 @@ private fun ThemeTokenPreview(theme: ThemePackage, dark: Boolean) {
             }
         }
     }
+}
+
+
+/** 实时渲染预览用示例数据：避免用户尚无统计数据时预览全是 0 */
+private fun sampleIllustratedPage(): IllustratedStatPage {
+    val today = LocalDate.now()
+    val history = (0..6).associate { offset ->
+        val date = today.minusDays((6 - offset).toLong())
+        date to IllustratedDayValue(
+            collected = 860 + offset * 95,
+            fertilizer = 420 + offset * 40
+        )
+    }
+    val memberEarned = (0..6).associate { offset ->
+        today.minusDays((6 - offset).toLong()) to 20 + offset * 4
+    }
+    return IllustratedStatPage(
+        uid = null,
+        label = "全部账号合计",
+        yearCollected = 12860, yearHelped = 3260, yearWatered = 1800,
+        monthCollected = 3860, monthHelped = 1326, monthWatered = 480,
+        dayCollected = 1286, dayHelped = 326, dayWatered = 180,
+        dayWateredCount = 6, monthWateredCount = 48, yearWateredCount = 180,
+        dayWateringCount = 18, monthWateringCount = 140, yearWateringCount = 860,
+        history = history,
+        memberEarnedByDay = memberEarned,
+        memberPointBalance = 1280
+    )
 }
