@@ -77,7 +77,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
             }
             MiuixTheme(controller) {
                 val darkTheme = isDarkTheme()
-                val colors = controller.currentColors()
+            val colors = controller.currentColors()
                 val adaptedColors = if (isThreeButtonNavigation()) {
                     // 三键导航：部分 ROM 会为系统导航栏强制加一层不透明底色/遮罩，
                     // 页面与其之间就会出现一条明显的分界线，悬浮感被破坏。

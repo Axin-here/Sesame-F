@@ -279,9 +279,12 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     }
 
     pendingImport?.let { prepared ->
+        val oldTheme = installedThemes.firstOrNull { it.id == prepared.theme.id }
+        val oldLabel = oldTheme?.let { "v${it.version}「${it.name}」" } ?: "id 为「${prepared.theme.id}」的主题"
+        val updateNote = prepared.theme.updateSummary?.takeIf { it.isNotBlank() } ?: "未提供更新说明"
         ConfirmDialog(
             title = "覆盖已有主题",
-            text = "已存在 id 为「${prepared.theme.id}」的主题，继续导入会替换它（新主题：${prepared.theme.name}）。",
+            text = "已存在 $oldLabel，继续导入会替换为 v${prepared.theme.version}「${prepared.theme.name}」。更新内容：$updateNote",
             onConfirm = {
                 pendingImport = null
                 commitPrepared(prepared)

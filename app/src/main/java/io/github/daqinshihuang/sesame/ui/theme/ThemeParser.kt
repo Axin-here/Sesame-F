@@ -95,6 +95,7 @@ object ThemeParser {
         val author = optionalText(root, "author", "author", MAX_AUTHOR_LENGTH).takeIf { it.isNotBlank() } ?: "未知作者"
         val version = optionalText(root, "version", "version", MAX_VERSION_LENGTH).takeIf { it.isNotBlank() } ?: "1.0"
         val description = optionalText(root, "description", "description", MAX_DESCRIPTION_LENGTH)
+        val updateSummary = optionalText(root, "updateSummary", "updateSummary", 300).takeIf { it.isNotBlank() }
         val minAppVersion = optionalText(root, "minAppVersion", "minAppVersion", MAX_VERSION_LENGTH)
             .takeIf { it.isNotBlank() }
         if (minAppVersion != null && currentAppVersion.isNotBlank() &&
@@ -164,6 +165,7 @@ object ThemeParser {
             author = author,
             version = version,
             description = description,
+            updateSummary = updateSummary,
             minAppVersion = minAppVersion,
             backgroundLight = backgroundLight,
             backgroundDark = backgroundDark,
@@ -369,6 +371,7 @@ object ThemeParser {
         root.put("author", pkg.author)
         root.put("version", pkg.version)
         if (pkg.description.isNotBlank()) root.put("description", pkg.description)
+        pkg.updateSummary?.takeIf { it.isNotBlank() }?.let { root.put("updateSummary", it) }
         pkg.minAppVersion?.takeIf { it.isNotBlank() }?.let { root.put("minAppVersion", it) }
         if (pkg.backgroundLight != null || pkg.backgroundDark != null) {
             val bg = root.putObject("background")

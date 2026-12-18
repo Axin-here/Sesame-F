@@ -166,6 +166,8 @@ data class ThemePackage(
     val author: String = "",
     val version: String = "1.0",
     val description: String = "",
+    /** 同 id 覆盖导入时展示给用户的更新内容简介（可自定义版本与更新说明） */
+    val updateSummary: String? = null,
     val minAppVersion: String? = null,
     /** 主题 UI 背景图（声明式页面使用） */
     val backgroundLight: String? = null,
