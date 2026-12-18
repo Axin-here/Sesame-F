@@ -187,16 +187,29 @@ fun IllustratedChartPanel(
 
             paint.typeface = labelTypeface
             paint.textSize = labelSize
-            val yHelperText = "25,000g"
-            val yLabelWidth = paint.measureText(yHelperText)
             val dateWidth = paint.measureText("12-31")
             val weekdayWidth = paint.measureText("（周五）")
-            val leftPad = max(44.dp.toPx(), yLabelWidth + 12.dp.toPx())
-            // 首尾日期标签以数据点为中心绘制，右侧留出半个标签宽度，避免最右列文字被画布裁掉
-            val rightPad = max(dateWidth, weekdayWidth) * 0.5f + 6.dp.toPx()
-            val topPad = 15.dp.toPx()
 
             val count = series.buckets.size
+            val collectedMax = series.buckets.maxOfOrNull { it.collected ?: 0 } ?: 0
+            val fertilizerMax = series.buckets.maxOfOrNull { it.fertilizer ?: 0 } ?: 0
+            // 双轴：两种口径量级差异很大（如 20g 能量 vs 31470g 肥料）时各用独立 Y 轴，避免小柱被压成 0 像素
+            val dualAxis = series.hasCollected && series.hasFertilizer
+            val onlyFertilizer = !series.hasCollected && series.hasFertilizer
+            val leftAxisMax = when {
+                !series.hasData -> 25000.0
+                dualAxis || series.hasCollected -> niceAxisMax(collectedMax)
+                else -> niceAxisMax(fertilizerMax)
+            }
+            val rightAxisMax = if (dualAxis) niceAxisMax(fertilizerMax) else leftAxisMax
+            val leftMaxText = formatGramAxis(leftAxisMax.toLong())
+            val rightMaxText = formatGramAxis(rightAxisMax.toLong())
+            val yLabelWidth = paint.measureText(leftMaxText)
+            val leftPad = max(40.dp.toPx(), yLabelWidth + 12.dp.toPx())
+            val rightLabelWidth = if (dualAxis) paint.measureText(rightMaxText) + 12.dp.toPx() else 0f
+            val rightPad = max(max(dateWidth, weekdayWidth) * 0.5f + 6.dp.toPx(), rightLabelWidth)
+            val topPad = 15.dp.toPx()
+
             val plotLeft = leftPad
             val plotRight = size.width - rightPad
             val plotWidth = (plotRight - plotLeft).coerceAtLeast(1f)
@@ -209,20 +222,31 @@ fun IllustratedChartPanel(
             val plotBottom = (size.height - bottomPad).coerceAtLeast(topPad + 8.dp.toPx())
             val plotHeight = (plotBottom - topPad).coerceAtLeast(1f)
 
-            val maxValue = series.buckets.maxOfOrNull {
-                max(it.collected ?: 0, it.fertilizer ?: 0)
-            } ?: 0
-            val yMax = if (!series.hasData) 25000.0 else niceAxisMax(maxValue)
-
-            // “数量”轴名
             paint.typeface = labelTypeface
             paint.textSize = labelSize
-            paint.color = palette.textMuted.toArgb()
+            paint.color = when {
+                !series.hasData -> palette.textMuted.toArgb()
+                onlyFertilizer -> palette.orange.toArgb()
+                else -> palette.green.toArgb()
+            }
             paint.textAlign = Paint.Align.LEFT
-            drawContext.canvas.nativeCanvas.drawText("数量", 4.dp.toPx(), topPad - 6.dp.toPx(), paint)
+            drawContext.canvas.nativeCanvas.drawText(
+                when {
+                    !series.hasData -> "数量"
+                    onlyFertilizer -> "肥料"
+                    else -> "获得"
+                },
+                4.dp.toPx(), topPad - 6.dp.toPx(), paint
+            )
+            if (dualAxis) {
+                paint.color = palette.orange.toArgb()
+                paint.textAlign = Paint.Align.LEFT
+                drawContext.canvas.nativeCanvas.drawText(
+                    "肥料",
+                    plotRight + 6.dp.toPx(), topPad - 6.dp.toPx(), paint
+                )
+            }
 
-            // 横向网格 + y 轴刻度
-            paint.textAlign = Paint.Align.RIGHT
             for (k in 0..5) {
                 val ratio = k / 5f
                 val y = plotBottom - plotHeight * ratio
@@ -232,24 +256,41 @@ fun IllustratedChartPanel(
                     end = Offset(plotRight, y),
                     strokeWidth = 0.8.dp.toPx()
                 )
-                val value = (yMax * ratio).toLong()
-                paint.color = palette.textMuted.toArgb()
                 paint.typeface = labelTypeface
                 paint.textSize = labelSize
+                paint.textAlign = Paint.Align.RIGHT
+                paint.color = if (onlyFertilizer) palette.orange.toArgb() else palette.textMuted.toArgb()
                 drawContext.canvas.nativeCanvas.drawText(
-                    formatGramAxis(value),
+                    formatGramAxis((leftAxisMax * ratio).toLong()),
                     plotLeft - 6.dp.toPx(),
                     y + labelSize * 0.34f,
                     paint
                 )
+                if (dualAxis) {
+                    paint.textAlign = Paint.Align.LEFT
+                    paint.color = palette.orange.toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(
+                        formatGramAxis((rightAxisMax * ratio).toLong()),
+                        plotRight + 6.dp.toPx(),
+                        y + labelSize * 0.34f,
+                        paint
+                    )
+                }
             }
-            // y 轴竖线
             drawLine(
                 color = palette.chartAxis,
                 start = Offset(plotLeft, topPad),
                 end = Offset(plotLeft, plotBottom),
                 strokeWidth = 1.dp.toPx()
             )
+            if (dualAxis) {
+                drawLine(
+                    color = palette.chartAxis,
+                    start = Offset(plotRight, topPad),
+                    end = Offset(plotRight, plotBottom),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
 
             if (!series.hasData) {
                 paint.textAlign = Paint.Align.CENTER
@@ -278,7 +319,7 @@ fun IllustratedChartPanel(
                     val value = series.buckets[index].collected ?: continue
                     if (value <= 0) continue
                     val cx = xAt(index)
-                    val top = plotBottom - (value / yMax).toFloat() * plotHeight
+                    val top = plotBottom - (value / leftAxisMax).toFloat() * plotHeight
                     val barHeight = (plotBottom - top).coerceAtLeast(1f)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
@@ -298,7 +339,7 @@ fun IllustratedChartPanel(
                     for (index in series.buckets.indices) {
                         val value = series.buckets[index].fertilizer ?: continue
                         val cx = xAt(index)
-                        val y = plotBottom - (value / yMax).toFloat() * plotHeight
+                        val y = plotBottom - (value / rightAxisMax).toFloat() * plotHeight
                         points.add(Offset(cx, y))
                     }
                     if (points.size > 1) {
