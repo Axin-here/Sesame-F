@@ -1821,7 +1821,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
     CardColumn {
         ArrowPreference(
             title = "主题",
-            summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}%",
+            summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}% · UI 比例 ${ThemePrefs.uiPercentFor(ThemePrefs.activeTheme)}%",
             onClick = { context.startActivity(Intent(context, MiuixThemeActivity::class.java)) }
         )
     }
