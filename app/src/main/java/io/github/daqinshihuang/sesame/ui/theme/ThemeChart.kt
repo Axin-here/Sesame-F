@@ -147,7 +147,7 @@ fun IllustratedChartPanel(
             Spacer(Modifier.width(5.dp))
             BasicText(
                 text = "获得",
-                style = TextStyle(fontSize = 11.sp, color = palette.textMuted)
+                style = TextStyle(fontSize = 10.sp, color = palette.textMuted)
             )
             Spacer(Modifier.width(14.dp))
             Canvas(Modifier.size(width = 26.dp, height = 10.dp)) {
@@ -170,17 +170,17 @@ fun IllustratedChartPanel(
             Spacer(Modifier.width(5.dp))
             BasicText(
                 text = "获取肥料",
-                style = TextStyle(fontSize = 11.sp, color = palette.textMuted)
+                style = TextStyle(fontSize = 10.sp, color = palette.textMuted)
             )
         }
         Spacer(Modifier.height(4.dp))
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(196.dp)
+                .height(132.dp)
         ) {
-            val labelSize = 11.sp.toPx()
-            val emptySize = 14.sp.toPx()
+            val labelSize = 10.sp.toPx()
+            val emptySize = 13.sp.toPx()
             val dateFormat = DateTimeFormatter.ofPattern("MM-dd", Locale.US)
             val chineseLocale = Locale.SIMPLIFIED_CHINESE
 
@@ -193,7 +193,7 @@ fun IllustratedChartPanel(
             val leftPad = max(44.dp.toPx(), yLabelWidth + 12.dp.toPx())
             // 首尾日期标签以数据点为中心绘制，右侧留出半个标签宽度，避免最右列文字被画布裁掉
             val rightPad = max(dateWidth, weekdayWidth) * 0.5f + 6.dp.toPx()
-            val topPad = 20.dp.toPx()
+            val topPad = 15.dp.toPx()
 
             val count = series.buckets.size
             val plotLeft = leftPad
@@ -378,7 +378,10 @@ fun IllustratedChartPanel(
 }
 
 private fun niceAxisMax(maxValue: Int): Double {
-    val base = max(5000.0, maxValue / 5.0)
+    // 不再强制 5,000 起步：真实数据只有几十克时，旧算法会得到 25,000g 的坐标轴，
+    // 柱子高度不足 1px，看起来像「图表空白」；这里按实际最大值向上取整到 1/2/5 档。
+    val value = max(10, maxValue).toDouble()
+    val base = value / 5.0
     val power = 10.0.pow(floor(log10(base)))
     val digit = base / power
     val nice = when {

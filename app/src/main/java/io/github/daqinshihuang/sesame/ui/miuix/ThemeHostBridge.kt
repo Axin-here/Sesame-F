@@ -369,8 +369,12 @@ private fun buildEnvironmentRows(
 @Composable
 fun ThemeSectionFontScale(section: String, content: @Composable () -> Unit) {
     val d = LocalDensity.current
-    val scale = ThemePrefs.sectionFontScale(section)
-    val scaled = remember(d, scale) { Density(d.density, d.fontScale * scale) }
+    val fontScale = ThemePrefs.sectionFontScale(section)
+    val uiScale = ThemePrefs.uiScale
+    // UI 比例同时缩放 dp 布局与文字；分界面字体比例只在 UI 比例基础上再缩放文字。
+    val scaled = remember(d, fontScale, uiScale) {
+        Density(d.density * uiScale, d.fontScale * fontScale)
+    }
     CompositionLocalProvider(LocalDensity provides scaled) { content() }
 }
 

@@ -173,15 +173,79 @@ fun ThemeDeclarativePage(
                     Box(Modifier.fillMaxSize().background(palette.background))
                 }
             }
-            RenderThemeNode(
-                node = page,
-                state = state,
-                actions = actions,
-                palette = palette,
-                modifier = Modifier.fillMaxSize()
-            )
+            val pinnedShortcut = remember(page) {
+                val extracted = ArrayList<ThemeNode>()
+                val rest = extractPinnedShortcut(node = page, pinned = extracted)
+                rest to extracted.firstOrNull()
+            }
+            val scrollNode = pinnedShortcut.first
+            val bottomShortcut = pinnedShortcut.second
+            if (scrollNode != null && bottomShortcut != null) {
+                // 首页六个快捷入口固定在底部，其余内容在上方滚动（与参考图布局一致）
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        RenderThemeNode(
+                            node = scrollNode,
+                            state = state,
+                            actions = actions,
+                            palette = palette,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    val pagePadH = page.dpProp("paddingHorizontal") ?: 12.dp
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = pagePadH)
+                            .padding(top = 4.dp, bottom = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(Modifier.fillMaxWidth().widthIn(max = 560.dp)) {
+                            RenderThemeNode(
+                                node = bottomShortcut,
+                                state = state,
+                                actions = actions,
+                                palette = palette,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            } else {
+                RenderThemeNode(
+                    node = page,
+                    state = state,
+                    actions = actions,
+                    palette = palette,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
+}
+
+/** 递归摘出首页的 shortcutGrid 节点，返回剩余页面树；快捷入口由外层固定渲染在底部 */
+private fun extractPinnedShortcut(node: ThemeNode, pinned: MutableList<ThemeNode>): ThemeNode? {
+    if (node.type == "shortcutGrid") {
+        pinned.add(node)
+        return null
+    }
+    if (node.children.isEmpty()) return node
+    var changed = false
+    val remaining = ArrayList<ThemeNode>(node.children.size)
+    for (child in node.children) {
+        val kept = extractPinnedShortcut(child, pinned)
+        if (kept === null) {
+            changed = true
+        } else {
+            if (kept !== child) changed = true
+            remaining.add(kept)
+        }
+    }
+    if (!changed) return node
+    if (remaining.isEmpty()) return null
+    return node.copy(children = remaining)
 }
 
 private fun ThemeNode.dpProp(key: String): Dp? = number(key)?.toFloat()?.dp
@@ -488,21 +552,22 @@ private fun IllustratedHeader(
         IllustratedStatus.DETECTING -> palette.pillText
         IllustratedStatus.DISCONNECTED -> palette.orange
     }
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        BasicText(
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+        AutoFitText(
             text = state.appTitle,
-            style = themeStyle(28.sp, palette.titleOnBackdrop, FontWeight.Bold, shadow = titleShadow),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxSize = 26.sp,
+            minSize = 16.sp,
+            color = palette.titleOnBackdrop,
+            fontWeight = FontWeight.Bold
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(palette.pillBackground)
                     .clickable(role = Role.Button, onClick = onStatusClick)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -522,7 +587,7 @@ private fun IllustratedHeader(
                 Spacer(Modifier.width(4.dp))
                 BasicText(
                     text = state.status.label,
-                    style = themeStyle(13.sp, statusColor, FontWeight.Medium),
+                    style = themeStyle(12.sp, statusColor, FontWeight.Medium),
                     maxLines = 1
                 )
             }
@@ -531,13 +596,13 @@ private fun IllustratedHeader(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .clickable(role = Role.Button, onClick = onVersionClick)
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BasicText(
                     text = "V" + state.versionName.trimStart('v', 'V'),
                     style = themeStyle(
-                        16.sp, palette.titleOnBackdrop, FontWeight.Medium, shadow = titleShadow
+                        15.sp, palette.titleOnBackdrop, FontWeight.Medium, shadow = titleShadow
                     ),
                     maxLines = 1
                 )
@@ -571,6 +636,12 @@ private fun TopStatsSection(
         !state.statsLoaded -> "正在读取统计…"
         else -> page.label
     }
+    val yearValues = listOf(
+        formatGrams(page.yearCollected),
+        formatGrams(page.yearHelped),
+        formatGrams(page.yearWatered)
+    )
+    val topValueSize = sharedMetricSp(yearValues, 18f, 6, 11f)
 
     ThemeCard(
         modifier = Modifier
@@ -600,19 +671,20 @@ private fun TopStatsSection(
                         }
                     )
                 } else Modifier
-            )
+            ),
+        padding = 10.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             top.yukonga.miuix.kmp.basic.Icon(
                 imageVector = Icons.Filled.BarChart,
                 contentDescription = null,
                 tint = palette.green,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(17.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             BasicText(
                 text = "今年数据",
-                style = themeStyle(18.sp, palette.textPrimary, FontWeight.Bold),
+                style = themeStyle(16.sp, palette.textPrimary, FontWeight.Bold),
                 maxLines = 1
             )
             Spacer(Modifier.width(10.dp))
@@ -632,7 +704,7 @@ private fun TopStatsSection(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -641,6 +713,7 @@ private fun TopStatsSection(
                 modifier = Modifier.weight(1f),
                 label = "收获",
                 value = formatGrams(page.yearCollected),
+                valueSize = topValueSize,
                 icon = Icons.Filled.Eco,
                 color = palette.green,
                 palette = palette
@@ -650,6 +723,7 @@ private fun TopStatsSection(
                 modifier = Modifier.weight(1f),
                 label = "帮助",
                 value = formatGrams(page.yearHelped),
+                valueSize = topValueSize,
                 icon = Icons.Filled.Favorite,
                 color = palette.orange,
                 palette = palette
@@ -659,14 +733,15 @@ private fun TopStatsSection(
                 modifier = Modifier.weight(1f),
                 label = "浇水",
                 value = formatGrams(page.yearWatered),
+                valueSize = topValueSize,
                 icon = Icons.Filled.WaterDrop,
                 color = palette.blue,
                 palette = palette
             )
         }
     }
-    Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PeriodCard(
             modifier = Modifier.weight(1f),
             title = "本月数据",
@@ -688,8 +763,8 @@ private fun TopStatsSection(
             palette = palette
         )
     }
-    Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CountCard(
             modifier = Modifier.weight(1f),
             title = "被水次数",
@@ -718,6 +793,7 @@ private fun TopMetric(
     modifier: Modifier,
     label: String,
     value: String,
+    valueSize: TextUnit,
     icon: ImageVector,
     color: Color,
     palette: ThemePalette
@@ -728,7 +804,7 @@ private fun TopMetric(
     ) {
         Box(
             Modifier
-                .size(32.dp)
+                .size(28.dp)
                 .clip(CircleShape)
                 .background(color.copy(alpha = if (palette.cardTop.luminanceLow()) 0.16f else 0.12f)),
             contentAlignment = Alignment.Center
@@ -737,21 +813,20 @@ private fun TopMetric(
                 imageVector = icon,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
-        Spacer(Modifier.width(7.dp))
+        Spacer(Modifier.width(5.dp))
         Column(Modifier.weight(1f)) {
             BasicText(
                 text = label,
-                style = themeStyle(12.sp, palette.textSecondary, FontWeight.Medium),
+                style = themeStyle(10.5.sp, palette.textSecondary, FontWeight.Medium),
                 maxLines = 1
             )
             BasicText(
                 text = value,
-                style = themeStyle(20.sp, color, FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                style = themeStyle(valueSize, color, FontWeight.Bold),
+                maxLines = 1
             )
         }
     }
@@ -768,31 +843,34 @@ private fun PeriodCard(
     watered: Int,
     palette: ThemePalette
 ) {
+    val values = listOf(formatGrams(collected), formatGrams(helped), formatGrams(watered))
+    val valueSize = sharedMetricSp(values, 14f, 6, 9.5f)
     ThemeCard(
         modifier = modifier,
-        corner = 18.dp,
-        padding = 10.dp
+        corner = 16.dp,
+        padding = 7.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             top.yukonga.miuix.kmp.basic.Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             BasicText(
                 text = title,
-                style = themeStyle(15.sp, palette.textPrimary, FontWeight.Bold),
+                style = themeStyle(16.sp, palette.textPrimary, FontWeight.Bold),
                 maxLines = 1
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
         Row(Modifier.fillMaxWidth()) {
             SmallMetric(
                 modifier = Modifier.weight(1f),
                 label = "收获",
-                value = formatGrams(collected),
+                value = values[0],
+                valueSize = valueSize,
                 icon = Icons.Filled.Eco,
                 color = palette.green,
                 palette = palette
@@ -800,7 +878,8 @@ private fun PeriodCard(
             SmallMetric(
                 modifier = Modifier.weight(1f),
                 label = "帮助",
-                value = formatGrams(helped),
+                value = values[1],
+                valueSize = valueSize,
                 icon = Icons.Filled.Favorite,
                 color = palette.orange,
                 palette = palette
@@ -808,7 +887,8 @@ private fun PeriodCard(
             SmallMetric(
                 modifier = Modifier.weight(1f),
                 label = "浇水",
-                value = formatGrams(watered),
+                value = values[2],
+                valueSize = valueSize,
                 icon = Icons.Filled.WaterDrop,
                 color = palette.blue,
                 palette = palette
@@ -822,6 +902,7 @@ private fun SmallMetric(
     modifier: Modifier,
     label: String,
     value: String,
+    valueSize: TextUnit,
     icon: ImageVector,
     color: Color,
     palette: ThemePalette
@@ -832,7 +913,7 @@ private fun SmallMetric(
                 imageVector = icon,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size(11.dp)
             )
             Spacer(Modifier.width(2.dp))
             BasicText(
@@ -841,12 +922,11 @@ private fun SmallMetric(
                 maxLines = 1
             )
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(1.dp))
         BasicText(
             text = value,
-            style = themeStyle(15.sp, color, FontWeight.Bold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            style = themeStyle(valueSize, color, FontWeight.Bold),
+            maxLines = 1
         )
     }
 }
@@ -862,50 +942,51 @@ private fun CountCard(
     year: Int,
     palette: ThemePalette
 ) {
+    val valueSize = sharedMetricSp(listOf(day.toString(), month.toString(), year.toString()), 14f, 6, 9.5f)
     ThemeCard(
         modifier = modifier,
-        corner = 18.dp,
-        padding = 10.dp
+        corner = 16.dp,
+        padding = 7.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             top.yukonga.miuix.kmp.basic.Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             BasicText(
                 text = title,
-                style = themeStyle(15.sp, palette.textPrimary, FontWeight.Bold),
+                style = themeStyle(16.sp, palette.textPrimary, FontWeight.Bold),
                 maxLines = 1
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
         Row(Modifier.fillMaxWidth()) {
-            CountMetric("日", day, Modifier.weight(1f), palette)
-            VerticalDivider(palette, height = 30.dp)
-            CountMetric("月", month, Modifier.weight(1f), palette)
-            VerticalDivider(palette, height = 30.dp)
-            CountMetric("年", year, Modifier.weight(1f), palette)
+            CountMetric("日", day, valueSize, Modifier.weight(1f), palette)
+            VerticalDivider(palette, height = 23.dp)
+            CountMetric("月", month, valueSize, Modifier.weight(1f), palette)
+            VerticalDivider(palette, height = 23.dp)
+            CountMetric("年", year, valueSize, Modifier.weight(1f), palette)
         }
     }
 }
 
 @Composable
-private fun CountMetric(label: String, value: Int, modifier: Modifier, palette: ThemePalette) {
+private fun CountMetric(label: String, value: Int, valueSize: TextUnit, modifier: Modifier, palette: ThemePalette) {
     Column(
         modifier.padding(vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         BasicText(
             text = label,
-            style = themeStyle(11.sp, palette.textSecondary),
+            style = themeStyle(10.5.sp, palette.textSecondary),
             maxLines = 1
         )
         BasicText(
             text = value.toString(),
-            style = themeStyle(15.sp, palette.blue, FontWeight.Bold),
+            style = themeStyle(valueSize, palette.blue, FontWeight.Bold),
             maxLines = 1
         )
     }
@@ -931,7 +1012,8 @@ private fun AccountStatsCard(
 ) {
     val context = LocalContext.current
     var pickedIndex by remember { mutableIntStateOf(-1) }
-    val defaultAccountIndex = if (pages.size > 1) 1 else 0
+    // 默认与顶部「今年数据」一致显示「全部账号合计」，避免两处默认账号不一致
+    val defaultAccountIndex = 0
     val pageIndex = if (pickedIndex in pages.indices) pickedIndex else defaultAccountIndex.coerceIn(0, pages.lastIndex)
     val page = pages[pageIndex]
     var preset by remember { mutableStateOf(RangePreset.LAST_7) }
@@ -954,15 +1036,15 @@ private fun AccountStatsCard(
 
     ThemeCard(
         modifier = Modifier.fillMaxWidth(),
-        padding = 12.dp
+        padding = 8.dp
     ) {
-        // 标题 + 时间范围选择；窄屏时纵向排，避免挤压标题
+        // 标题 + 时间范围选择；仅在极窄屏纵向排
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val narrow = maxWidth < 380.dp
+            val narrow = maxWidth < 280.dp
             if (narrow) {
                 Column {
                     AccountStatsTitle(palette)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     RangePresetSelector(
                         preset = preset,
                         palette = palette,
@@ -992,11 +1074,11 @@ private fun AccountStatsCard(
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
 
         // 账号选择 + 日期范围：窄屏纵向排，宽屏一行两端对齐
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val narrow = maxWidth < 340.dp
+            val narrow = maxWidth < 300.dp
             if (narrow) {
                 Column {
                     AccountDropdown(
@@ -1055,24 +1137,24 @@ private fun AccountStatsCard(
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(5.dp))
 
         // 图表内嵌面板
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(palette.innerCard)
-                .padding(horizontal = 8.dp, vertical = 10.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
         ) {
             IllustratedChartPanel(
                 palette = palette,
                 series = series
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(5.dp))
 
-        // 底部四项汇总指标；窄屏 2×2、宽屏一行 4 项
+        // 底部四项汇总指标：始终一行 4 项，窄屏用自适应字号避免换行挤占高度
         val collectedText = if (series.hasCollected && series.totalCollected > 0) formatGrams(series.totalCollected) else "—"
         val fertilizerText = if (series.hasFertilizer && series.totalFertilizer > 0) formatGrams(series.totalFertilizer) else "—"
         val memberGainedText = state.memberPointsGained?.let { it.toString() } ?: "—"
@@ -1083,25 +1165,9 @@ private fun AccountStatsCard(
             FooterMetricData(Icons.Filled.WorkspacePremium, "会员积分", memberGainedText, palette.blue, "获得"),
             FooterMetricData(Icons.Filled.Layers, "当前总积分", totalPointsText, palette.purple)
         )
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val compact = maxWidth < 360.dp
-            if (compact) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FooterMetricTile(footerMetrics[0], Modifier.weight(1f), palette)
-                        FooterMetricTile(footerMetrics[1], Modifier.weight(1f), palette)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FooterMetricTile(footerMetrics[2], Modifier.weight(1f), palette)
-                        FooterMetricTile(footerMetrics[3], Modifier.weight(1f), palette)
-                    }
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    footerMetrics.forEach { metric ->
-                        FooterMetricTile(metric, Modifier.weight(1f), palette)
-                    }
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            footerMetrics.forEach { metric ->
+                FooterMetricTile(metric, Modifier.weight(1f), palette)
             }
         }
     }
@@ -1128,12 +1194,12 @@ private fun AccountStatsTitle(palette: ThemePalette, modifier: Modifier = Modifi
             imageVector = Icons.Filled.BarChart,
             contentDescription = null,
             tint = palette.green,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(17.dp)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(5.dp))
         BasicText(
             text = "账号统计",
-            style = themeStyle(18.sp, palette.textPrimary, FontWeight.Bold),
+            style = themeStyle(16.sp, palette.textPrimary, FontWeight.Bold),
             maxLines = 1
         )
     }
@@ -1159,12 +1225,12 @@ private fun RangePresetSelector(
                     .clip(RoundedCornerShape(50))
                     .background(if (selected) palette.selectedGreen else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelect(item) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
             ) {
                 BasicText(
                     text = item.label,
                     style = themeStyle(
-                        12.sp,
+                        11.sp,
                         if (selected) Color.White else palette.textSecondary,
                         if (selected) FontWeight.SemiBold else FontWeight.Normal
                     ),
@@ -1195,7 +1261,7 @@ private fun AccountDropdown(
             .background(palette.innerCard)
             .border(1.dp, palette.cardBorder, RoundedCornerShape(50))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicText(
@@ -1228,7 +1294,7 @@ private fun DateRangePill(
             .clip(RoundedCornerShape(50))
             .background(palette.innerCard)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         top.yukonga.miuix.kmp.basic.Icon(
@@ -1263,43 +1329,40 @@ private fun FooterMetricTile(
 ) {
     Column(
         modifier
-            .clip(RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(data.color.copy(alpha = if (palette.cardTop.luminanceLow()) 0.14f else 0.10f))
-            .padding(horizontal = 7.dp, vertical = 8.dp)
+            .padding(horizontal = 4.dp, vertical = 5.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             top.yukonga.miuix.kmp.basic.Icon(
                 imageVector = data.icon,
                 contentDescription = null,
                 tint = data.color,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(11.dp)
             )
-            Spacer(Modifier.width(3.dp))
+            Spacer(Modifier.width(2.dp))
             BasicText(
                 text = data.label,
-                style = themeStyle(
-                    10.5.sp, palette.textSecondary, FontWeight.Medium, lineHeight = 12.sp
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                style = themeStyle(9.sp, palette.textSecondary, FontWeight.Medium),
+                modifier = Modifier.weight(1f),
+                maxLines = 1
             )
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             if (data.subLabel != null) {
                 BasicText(
                     text = data.subLabel,
-                    style = themeStyle(10.sp, palette.textMuted),
-                    modifier = Modifier.padding(bottom = 2.dp),
+                    style = themeStyle(8.5.sp, palette.textMuted),
+                    modifier = Modifier.padding(bottom = 1.dp),
                     maxLines = 1
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(2.dp))
             }
             BasicText(
                 text = data.value,
-                style = themeStyle(16.sp, data.color, FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                style = themeStyle(13.sp, data.color, FontWeight.Bold),
+                maxLines = 1
             )
         }
     }
@@ -1315,14 +1378,14 @@ private fun ShortcutGrid(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cols = when {
             columns > 0 -> columns
-            maxWidth < 360.dp -> 2
+            maxWidth < 340.dp -> 2
             else -> 3
         }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             tiles.chunked(cols).forEach { rowTiles ->
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     rowTiles.forEach { tile ->
                         ShortcutTile(
@@ -1348,61 +1411,61 @@ private fun ShortcutTile(
     dark: Boolean,
     modifier: Modifier
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    Box(
+    val shape = RoundedCornerShape(16.dp)
+    Row(
         modifier
-            .heightIn(min = 96.dp)
+            .heightIn(min = 46.dp)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(palette.cardTop, palette.cardBottom)))
             .border(1.dp, palette.cardBorder, shape)
             .clickable(role = Role.Button, onClick = data.onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .padding(horizontal = 4.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(data.tint.copy(alpha = if (dark) 0.20f else 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    top.yukonga.miuix.kmp.basic.Icon(
-                        imageVector = data.icon,
-                        contentDescription = null,
-                        tint = data.tint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(palette.pillBackground.copy(alpha = if (dark) 0.35f else 0.75f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    top.yukonga.miuix.kmp.basic.Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = data.tint,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            BasicText(
-                text = data.title,
-                style = themeStyle(15.sp, palette.textPrimary, FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Box(
+            Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(data.tint.copy(alpha = if (dark) 0.20f else 0.15f)),
+            contentAlignment = Alignment.Center
+        ) {
+            top.yukonga.miuix.kmp.basic.Icon(
+                imageVector = data.icon,
+                contentDescription = null,
+                tint = data.tint,
+                modifier = Modifier.size(13.dp)
             )
-            Spacer(Modifier.height(2.dp))
-            BasicText(
+        }
+        Spacer(Modifier.width(3.dp))
+        Column(Modifier.weight(1f)) {
+            AutoFitText(
+                text = data.title,
+                maxSize = 13.sp,
+                minSize = 10.5.sp,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+            AutoFitText(
                 text = data.subtitle,
-                style = themeStyle(10.5.sp, palette.textMuted),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                maxSize = 8.sp,
+                minSize = 6.5.sp,
+                color = palette.textMuted,
+                fontWeight = FontWeight.Normal
+            )
+        }
+        Spacer(Modifier.width(1.dp))
+        Box(
+            Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(palette.pillBackground.copy(alpha = if (dark) 0.35f else 0.75f)),
+            contentAlignment = Alignment.Center
+        ) {
+            top.yukonga.miuix.kmp.basic.Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = data.tint,
+                modifier = Modifier.size(9.dp)
             )
         }
     }
@@ -1601,6 +1664,40 @@ private fun Color.luminanceLow(): Boolean {
     val g = green
     val b = blue
     return 0.2126f * r + 0.7152f * g + 0.0722f * b < 0.35f
+}
+
+/** 同一行指标共用同一字号：按行内最长数值统一缩小，避免同组数字大小不一致 */
+private fun sharedMetricSp(values: List<String>, baseSp: Float, maxCharsAtBase: Int, minSp: Float): TextUnit {
+    val maxLen = values.maxOfOrNull { it.length } ?: 0
+    if (maxLen <= maxCharsAtBase) return baseSp.sp
+    return (baseSp * maxCharsAtBase / maxLen).coerceAtLeast(minSp).sp
+}
+
+@Composable
+private fun AutoFitText(
+    text: String,
+    maxSize: TextUnit,
+    minSize: TextUnit,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.Bold,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
+    lineHeightRatio: Float? = null
+) {
+    var fontSize by remember(text, maxSize, maxLines) { mutableStateOf(maxSize) }
+    val lineHeight = lineHeightRatio?.let { fontSize * it } ?: TextUnit.Unspecified
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = themeStyle(fontSize, color, fontWeight, lineHeight),
+        maxLines = maxLines,
+        overflow = TextOverflow.Clip,
+        onTextLayout = { layout ->
+            if (layout.hasVisualOverflow && fontSize.value > minSize.value) {
+                fontSize = (fontSize.value - 0.5f).coerceAtLeast(minSize.value).sp
+            }
+        }
+    )
 }
 
 private fun themeStyle(

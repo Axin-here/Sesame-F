@@ -23,10 +23,11 @@ object ThemePrefs {
     private const val KEY_ACTIVE_ID = "active_theme_id"
     private const val KEY_BUILTIN_MIGRATED = "builtin_themes_migrated"
     private const val KEY_FONT_PREFIX = "font:"
+    private const val KEY_UI_PREFIX = "ui:"
     val FONT_SECTIONS = listOf("home", "logs", "config", "settings")
     private const val KEY_SETTING_PREFIX = "setting:"
     private const val KEY_CONFIG_VERSION = "config_version"
-    private const val CONFIG_VERSION = 2
+    private const val CONFIG_VERSION = 3
 
     private var loaded = false
 
@@ -41,6 +42,10 @@ object ThemePrefs {
 
     /** 当前主题生效的全局字体百分比（40–300） */
     var fontPercent by mutableStateOf(THEME_FONT_PERCENT_DEFAULT)
+        private set
+
+    /** 当前主题生效的整体 UI 缩放百分比（50–200） */
+    var uiPercent by mutableStateOf(THEME_UI_PERCENT_DEFAULT)
         private set
 
     /** 当前主题声明设置项的生效取值：key -> 字符串值 */
@@ -63,8 +68,14 @@ object ThemePrefs {
     /** 全部主题的字体百分比缓存 */
     private var allFontPercents by mutableStateOf<Map<String, Int>>(emptyMap())
 
+    /** 全部主题的 UI 缩放百分比缓存 */
+    private var allUiPercents by mutableStateOf<Map<String, Int>>(emptyMap())
+
     val fontScale: Float
         get() = fontPercent / 100f
+
+    val uiScale: Float
+        get() = uiPercent / 100f
 
     fun ensureLoaded(context: Context) {
         val app = context.applicationContext
@@ -186,6 +197,11 @@ object ThemePrefs {
         (fontPercent.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX) / 100f) *
             (fontPercentFor(activeTheme, section) / 100f)
 
+    /** 读取某个主题自己的整体 UI 缩放百分比 */
+    fun uiPercentFor(theme: ThemePackage): Int =
+        (allUiPercents[theme.prefId] ?: theme.defaultUiPercent)
+            .coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
+
     /** 修改某个主题自己的设置项；仅当该主题正在启用时立即应用到界面 */
     fun setSettingFor(context: Context, theme: ThemePackage, key: String, value: String) {
         val app = context.applicationContext
@@ -210,6 +226,15 @@ object ThemePrefs {
         if (activeTheme.prefId == theme.prefId && section == null) fontPercent = clamped
     }
 
+    /** 修改某个主题自己的整体 UI 缩放百分比；仅当该主题正在启用时立即应用到界面 */
+    fun setUiPercentFor(context: Context, theme: ThemePackage, percent: Int) {
+        val app = context.applicationContext
+        val clamped = percent.coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
+        allUiPercents = allUiPercents + (theme.prefId to clamped)
+        prefs(app).edit().putInt(uiKey(theme.prefId), clamped).apply()
+        if (activeTheme.prefId == theme.prefId) uiPercent = clamped
+    }
+
     /** 把某个主题自己的字体与设置项清空，恢复主题包/内置定义的默认值 */
     fun resetThemeSettings(context: Context, theme: ThemePackage) {
         val app = context.applicationContext
@@ -219,6 +244,7 @@ object ThemePrefs {
         }
         editor.remove(fontKey(theme.prefId, null))
         for (section in FONT_SECTIONS) editor.remove(fontKey(theme.prefId, section))
+        editor.remove(uiKey(theme.prefId))
         editor.apply()
         reloadAllThemeValues(app)
         if (activeTheme.prefId == theme.prefId) {
@@ -231,6 +257,7 @@ object ThemePrefs {
         val defs = pkg.effectiveSettings()
         settingValues = defs.associate { def -> def.key to settingValueFor(pkg, def.key) }
         fontPercent = fontPercentFor(pkg)
+        uiPercent = uiPercentFor(pkg)
         applyBindingsToApp(context)
     }
 
@@ -285,7 +312,8 @@ object ThemePrefs {
         for (key in sp.all.keys) {
             if (key.startsWith("$KEY_SETTING_PREFIX$prefId|") ||
                 key == fontKey(prefId, null) ||
-                key.startsWith("$KEY_FONT_PREFIX$prefId:")
+                key.startsWith("$KEY_FONT_PREFIX$prefId:") ||
+                key == "$KEY_UI_PREFIX$prefId"
             ) {
                 editor.remove(key)
             }
@@ -313,6 +341,8 @@ object ThemePrefs {
                     if (rest.endsWith(":$sec")) { rest = rest.removeSuffix(":$sec"); break }
                 }
                 prefId = rest
+            } else if (key.startsWith(KEY_UI_PREFIX)) {
+                prefId = key.removePrefix(KEY_UI_PREFIX)
             }
             if (prefId != null && prefId !in valid) {
                 editor.remove(key)
@@ -369,6 +399,7 @@ object ThemePrefs {
         val sp = prefs(context)
         val values = HashMap<String, String>()
         val fonts = HashMap<String, Int>()
+        val uis = HashMap<String, Int>()
         for (theme in BuiltInThemes + installedThemes) {
             for (def in theme.effectiveSettings()) {
                 val stored = sp.getString(settingKey(theme.prefId, def.key), null)
@@ -380,9 +411,12 @@ object ThemePrefs {
                 val f = sp.getInt(fontKey(theme.prefId, section), THEME_FONT_PERCENT_DEFAULT)
                 fonts[fontValueKey(theme.prefId, section)] = f.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
             }
+            val storedUi = sp.getInt(uiKey(theme.prefId), theme.defaultUiPercent)
+            uis[theme.prefId] = storedUi.coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
         }
         allSettingValues = values
         allFontPercents = fonts
+        allUiPercents = uis
     }
 
     private fun resolve(prefId: String): ThemePackage {
@@ -432,6 +466,8 @@ object ThemePrefs {
 
     private fun fontValueKey(prefId: String, section: String? = null): String =
         "$prefId|font|${section ?: ""}"
+
+    private fun uiKey(prefId: String): String = "$KEY_UI_PREFIX$prefId"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

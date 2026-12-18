@@ -61,6 +61,8 @@ import io.github.daqinshihuang.sesame.ui.theme.BuiltInThemes
 import io.github.daqinshihuang.sesame.ui.theme.PreparedThemeImport
 import io.github.daqinshihuang.sesame.ui.theme.THEME_FONT_PERCENT_MAX
 import io.github.daqinshihuang.sesame.ui.theme.THEME_FONT_PERCENT_MIN
+import io.github.daqinshihuang.sesame.ui.theme.THEME_UI_PERCENT_MAX
+import io.github.daqinshihuang.sesame.ui.theme.THEME_UI_PERCENT_MIN
 import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
@@ -81,6 +83,7 @@ import io.github.daqinshihuang.sesame.util.ToastUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponentColors
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -399,12 +402,16 @@ private fun ThemeSettingsScreen(
     val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
     val isActive = ThemePrefs.activeTheme.prefId == theme.prefId
     val currentFontPercent = ThemePrefs.fontPercentFor(theme)
+    val currentUiPercent = ThemePrefs.uiPercentFor(theme)
     val definitions = theme.effectiveSettings()
 
     var showFontDialog by remember { mutableStateOf(false) }
     var fontDialogSection by remember { mutableStateOf<String?>(null) }
     var fontSlider by remember { mutableFloatStateOf(currentFontPercent.toFloat()) }
     var fontText by remember { mutableStateOf(currentFontPercent.toString()) }
+    var showUiDialog by remember { mutableStateOf(false) }
+    var uiSlider by remember { mutableFloatStateOf(currentUiPercent.toFloat()) }
+    var uiText by remember { mutableStateOf(currentUiPercent.toString()) }
     var choiceDialog by remember { mutableStateOf<ThemeSettingDefinition?>(null) }
 
     fun openFontDialog(section: String? = null) {
@@ -474,6 +481,16 @@ private fun ThemeSettingsScreen(
             SmallTitle(text = "主题设置")
             CardColumn {
                 ArrowPreference(
+                    title = "UI 比例",
+                    summary = "${currentUiPercent}%（整体缩放卡片、图标、间距与文字，仅属于「${theme.name}」）",
+                    onClick = {
+                        val current = ThemePrefs.uiPercentFor(theme)
+                        uiText = current.toString()
+                        uiSlider = current.toFloat()
+                        showUiDialog = true
+                    }
+                )
+                ArrowPreference(
                     title = "全局字体大小",
                     summary = "${currentFontPercent}%（缩放全部界面文字的基础比例，仅属于「${theme.name}」）",
                     onClick = { openFontDialog(null) }
@@ -532,7 +549,11 @@ private fun ThemeSettingsScreen(
             CardColumn {
                 ArrowPreference(
                     title = "恢复默认设置",
-                    summary = "将「${theme.name}」的字体大小与设置项恢复为主题默认值",
+                    titleColor = BasicComponentColors(
+                        color = Color(0xFFD32F2F),
+                        disabledColor = Color(0xFFD32F2F).copy(alpha = 0.38f)
+                    ),
+                    summary = "将「${theme.name}」的 UI 比例、字体大小与设置项恢复为主题默认值",
                     onClick = {
                         ThemePrefs.resetThemeSettings(context, theme)
                         ToastUtil.show(context, "已恢复默认设置")
@@ -546,6 +567,69 @@ private fun ThemeSettingsScreen(
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
+        }
+    }
+
+    if (showUiDialog) {
+        DialogBox(onDismiss = { showUiDialog = false }) {
+            Text(
+                text = "UI 比例",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                SliderPreference(
+                    title = "缩放比例",
+                    summary = "整体缩放该主题的卡片、图标、间距与文字（仅当前主题）",
+                    value = uiSlider,
+                    valueRange = THEME_UI_PERCENT_MIN.toFloat()..THEME_UI_PERCENT_MAX.toFloat(),
+                    valueText = "${uiSlider.roundToInt()}%",
+                    onClick = {},
+                    onValueChange = { value ->
+                        val rounded = value.roundToInt().toFloat()
+                        uiSlider = rounded
+                        uiText = rounded.toInt().toString()
+                    },
+                    onValueChangeFinished = {}
+                )
+                Spacer(Modifier.height(10.dp))
+                top.yukonga.miuix.kmp.basic.TextField(
+                    value = uiText,
+                    onValueChange = { input ->
+                        val filtered = input.filter { it.isDigit() }.take(3)
+                        uiText = filtered
+                        filtered.toIntOrNull()?.let { parsed ->
+                            uiSlider = parsed
+                                .coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
+                                .toFloat()
+                        }
+                    },
+                    label = "手动输入百分比（${THEME_UI_PERCENT_MIN}–${THEME_UI_PERCENT_MAX}）",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    ThemeActionButton(text = "取消", onClick = { showUiDialog = false })
+                    Spacer(Modifier.width(8.dp))
+                    ThemeActionButton(
+                        text = "确定",
+                        primary = true,
+                        onClick = {
+                            val parsed = uiText.toIntOrNull() ?: uiSlider.roundToInt()
+                            ThemePrefs.setUiPercentFor(
+                                context,
+                                theme,
+                                parsed.coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
+                            )
+                            showUiDialog = false
+                        }
+                    )
+                }
+            }
         }
     }
 

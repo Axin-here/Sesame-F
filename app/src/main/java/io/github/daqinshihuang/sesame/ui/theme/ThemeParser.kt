@@ -127,6 +127,18 @@ object ThemeParser {
             percent
         }
 
+        val uiNode = root.get("uiPercent")
+        val uiPercent = if (uiNode == null || uiNode.isNull) {
+            THEME_UI_PERCENT_DEFAULT
+        } else {
+            if (!uiNode.isIntegralNumber) throw ThemeImportException("uiPercent 必须是整数（百分比）")
+            val percent = uiNode.asInt()
+            if (percent < THEME_UI_PERCENT_MIN || percent > THEME_UI_PERCENT_MAX) {
+                throw ThemeImportException("uiPercent 需在 ${THEME_UI_PERCENT_MIN}–${THEME_UI_PERCENT_MAX} 之间")
+            }
+            percent
+        }
+
         val tokens = parseTokens(root.get("tokens"))
         val settings = parseSettings(root.get("settings"))
         val pagesNode = root.get("pages") ?: throw ThemeImportException("theme.json 缺少 pages（声明式 UI 页面）")
@@ -178,6 +190,7 @@ object ThemeParser {
             navHideOn = hideOn,
             settings = settings,
             defaultFontPercent = fontPercent,
+            defaultUiPercent = uiPercent,
             builtIn = false
         )
     }
@@ -383,6 +396,7 @@ object ThemeParser {
         }
         pkg.preview?.let { root.put("preview", it) }
         root.put("fontPercent", pkg.defaultFontPercent)
+        root.put("uiPercent", pkg.defaultUiPercent)
 
         val tokens = root.putObject("tokens")
         val colors = tokens.putObject("colors")
