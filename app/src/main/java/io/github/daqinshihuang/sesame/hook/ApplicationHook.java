@@ -788,6 +788,13 @@ public class ApplicationHook {
                                     Log.record("应用版本：" + alipayVersion.getVersionString());
                                     Log.record("模块版本：" + modelVersion);
                                     Log.record("开始执行");
+                                    /*
+                                     * 跨天重置放在所有「跳过本轮」分支之前：
+                                     * 启动风暴保护或执行间隔过短都会直接 return，若把 updateDay() 留在后面，
+                                     * 跨天后的第一轮恰好被跳过时，当天的每日标记/计数就不会重置，
+                                     * 任务会继续按「今日已达上限」跳过，看起来像功能失效。
+                                     */
+                                    updateDay();
                                     if (lastExecTime + 2000 > System.currentTimeMillis()) {
                                         Log.record("执行间隔较短，跳过执行");
                                         execDelayedHandler(checkInterval);
@@ -802,14 +809,13 @@ public class ApplicationHook {
                                      */
                                     if (bootStormDetected) {
                                         Log.record("启动保护：宿主 " + (BOOT_STORM_WINDOW_MS / 60_000)
-                                                + " 分钟内已启动 " + bootStormCount + " 次，本轮跳过自动执行");
+                                                + " 分钟内已启动 " + bootStormCount + " 次，本轮跳过自动执行（下一轮自动恢复）");
                                         bootStormDetected = false;
                                         execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
                                         NotificationUtil.updateIdleText(System.currentTimeMillis()
                                                 + (checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL));
                                         return;
                                     }
-                                    updateDay();
                                     /*
                                      * 用支付宝账号服务判定登录账号，不用社交服务的 getUserId()：
                                      * 切号刚生效时社交服务还没刷新，两者会短暂不一致，
