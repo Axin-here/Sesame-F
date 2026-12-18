@@ -44,7 +44,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,7 +93,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
         }
     }
 
-    fun clearCooldowns() {
+    fun refreshAndClearCooldowns() {
         if (loading || clearing) {
             return
         }
@@ -126,10 +125,10 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                 title = "今日概览",
                 onBack = { activity.finish() },
                 actions = {
-                    IconButton(onClick = { load() }) {
+                    IconButton(onClick = { refreshAndClearCooldowns() }) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
-                            contentDescription = if (loading) "刷新中" else "刷新",
+                            contentDescription = if (loading || clearing) "清除接口冷却并刷新中" else "清除接口冷却并刷新",
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -164,12 +163,22 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = statusTitle(report, error, loading),
+                            text = "状态·" + statusTitle(report, error, loading),
                             color = MiuixTheme.colorScheme.onBackground,
                             fontSize = 15.sp
                         )
                         Text(
                             text = statusSummary(report, error, loading),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "进入页面自动拉取一次，手动刷新点右上角",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "接口冷却清除并刷新点右上角",
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             fontSize = 12.sp
                         )
@@ -179,19 +188,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
 
             Spacer(Modifier.height(12.dp))
             val cooldowns = report?.cooldowns.orEmpty()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    SmallTitle(text = "接口冷却·${cooldowns.size}个")
-                }
-                TextButton(
-                    text = if (clearing) "清除中…" else "清除",
-                    enabled = !loading && !clearing,
-                    onClick = { clearCooldowns() }
-                )
-            }
+            SmallTitle(text = "接口冷却·${cooldowns.size}个")
             CardColumn {
                 if (cooldowns.isEmpty()) {
                     CompactRow(title = "当前没有接口冷却", value = "命中限流/繁忙后在这里倒计时")
@@ -497,28 +494,16 @@ private fun statusSummary(
     report: TodayReportClient.Report?,
     error: String?,
     loading: Boolean
-): String {
-    val summary = when {
-        report == null && error != null -> error
-        report == null && loading -> "正在向宿主请求快照"
-        report == null -> "请确认宿主在线并已配对"
-        error != null -> "刷新失败：$error（以下为上次数据）"
-        report.suspended -> {
-            val until = if (report.suspendUntil > 0) "，至 ${timeOf(report.suspendUntil)}" else ""
-            report.suspendTip.ifBlank { "已暂停全部任务" } + until
+): String = when {
+    report == null && error != null -> "模块版本未知·$error"
+    report == null && loading -> "模块版本读取中…"
+    report == null -> "模块版本未知·请确认宿主已配对"
+    error != null -> "模块版本v${report.version.ifBlank { "未知" }}·清除或刷新失败：$error"
+    else -> buildString {
+        append("模块版本v").append(report.version.ifBlank { "未知" })
+        if (report.generatedAt > 0) {
+            append("·更新于 ").append(timeOf(report.generatedAt))
         }
-        !report.online -> "宿主处于离线状态，任务不会执行"
-        else -> buildString {
-            append("模块版本 ").append(report.version.ifBlank { "未知" })
-            if (report.generatedAt > 0) {
-                append("・更新于 ").append(timeOf(report.generatedAt))
-            }
-        }
-    }
-    return if (report == null) {
-        summary
-    } else {
-        "$summary；进入页面自动拉取一次，之后点右上角图标手动刷新"
     }
 }
 

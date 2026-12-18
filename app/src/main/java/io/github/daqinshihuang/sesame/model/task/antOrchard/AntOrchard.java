@@ -1304,14 +1304,14 @@ public class AntOrchard extends ModelTask {
         return Outcome.RETRY;
     }
 
-    /** 限时挑战子任务探针：重拉 {@code orchardSyncIndex}，按 taskId 找该子任务状态。 */
+    /** 限时挑战子任务探针：重拉活动列表，按 taskId 找该子任务状态。 */
     private TaskAttemptPolicy.ProbeResult probeLimitedTimeChildStatus(String childTaskId) {
         try {
-            JSONObject root = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
+            JSONObject root = new JSONObject(AntOrchardRpcCall.queryLimitedTimeChallenge());
             if (!MessageUtil.checkResultCode(TAG, root)) {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
-            JSONObject challenge = root.optJSONObject("limitedTimeChallenge");
+            JSONObject challenge = findLimitedTimeChallenge(root);
             JSONArray taskArray = challenge == null ? null : challenge.optJSONArray("limitedTimeChallengeTasks");
             if (taskArray == null) {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
@@ -3072,23 +3072,49 @@ public class AntOrchard extends ModelTask {
         }
     }
 
+    /** 从首页直返或子场景活动列表中提取限时挑战；活动详情的 extend 可能是 JSON 字符串。 */
+    static JSONObject findLimitedTimeChallenge(JSONObject root) {
+        JSONObject direct = root.optJSONObject("limitedTimeChallenge");
+        if (direct != null) {
+            return direct;
+        }
+        JSONArray activities = root.optJSONArray("subplotsActivityList");
+        for (int i = 0; activities != null && i < activities.length(); i++) {
+            JSONObject activity = activities.optJSONObject(i);
+            if (activity == null || !"LIMITED_TIME_CHALLENGE".equals(activity.optString("activityType"))) {
+                continue;
+            }
+            Object extend = activity.opt("extend");
+            if (extend instanceof JSONObject) {
+                return (JSONObject) extend;
+            }
+            if (extend instanceof String && !((String) extend).trim().isEmpty()) {
+                try {
+                    return new JSONObject((String) extend);
+                } catch (Exception e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
     /**
      * 限时挑战活动
      */
     private void limitedTimeChallenge() {
         try {
-            // 使用无参版本，因为你的RPC方法不支持参数
-            String response = AntOrchardRpcCall.orchardSyncIndex();
+            String response = AntOrchardRpcCall.queryLimitedTimeChallenge();
             JSONObject root = new JSONObject(response);
 
             if (!MessageUtil.checkResultCode(TAG, root)) {
-                Log.record("orchardSyncIndex 查询失败: " + response);
+                Log.record("限时挑战活动查询失败: " + response);
                 return;
             }
 
-            JSONObject challenge = root.optJSONObject("limitedTimeChallenge");
+            JSONObject challenge = findLimitedTimeChallenge(root);
             if (challenge == null) {
-                Log.record("limitedTimeChallenge 字段不存在或为 null");
+                Log.record("限时挑战当前未开放或未返回任务数据");
                 return;
             }
 
