@@ -133,6 +133,7 @@ fun IllustratedChartPanel(
     val labelTypeface = remember { Typeface.create("sans-serif", Typeface.NORMAL) }
     val boldTypeface = remember { Typeface.create("sans-serif", Typeface.BOLD) }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val typography = LocalThemeTypography.current
 
     Column(modifier.fillMaxWidth()) {
         // 图例放在画布右上方，避免和 y 轴标签抢空间
@@ -147,7 +148,7 @@ fun IllustratedChartPanel(
             Spacer(Modifier.width(5.dp))
             BasicText(
                 text = "获得",
-                style = TextStyle(fontSize = 10.sp, color = palette.textMuted)
+                style = TextStyle(fontSize = typography.chartLegend, color = palette.textMuted)
             )
             Spacer(Modifier.width(14.dp))
             Canvas(Modifier.size(width = 26.dp, height = 10.dp)) {
@@ -170,7 +171,7 @@ fun IllustratedChartPanel(
             Spacer(Modifier.width(5.dp))
             BasicText(
                 text = "获取肥料",
-                style = TextStyle(fontSize = 10.sp, color = palette.textMuted)
+                style = TextStyle(fontSize = typography.chartLegend, color = palette.textMuted)
             )
         }
         Spacer(Modifier.height(4.dp))
@@ -179,8 +180,8 @@ fun IllustratedChartPanel(
                 .fillMaxWidth()
                 .height(132.dp)
         ) {
-            val labelSize = 10.sp.toPx()
-            val emptySize = 13.sp.toPx()
+            val labelSize = typography.chartAxis.toPx()
+            val emptySize = typography.chartEmpty.toPx()
             val dateFormat = DateTimeFormatter.ofPattern("MM-dd", Locale.US)
             val chineseLocale = Locale.SIMPLIFIED_CHINESE
 
