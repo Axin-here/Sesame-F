@@ -3,7 +3,6 @@ package io.github.daqinshihuang.sesame.util;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Environment;
 
 import java.io.File;
 import java.util.List;
@@ -107,12 +106,6 @@ public final class KeepAliveHelper {
         } catch (Throwable t) {
             return false;
         }
-    }
-
-    /** 支付宝共享目录中的心跳文件路径。 */
-    public static File getAlipayHeartbeatFile() {
-        return new File(Environment.getExternalStorageDirectory(),
-                "Android/media/com.eg.android.AlipayGphone/sesame/keepalive_heartbeat");
     }
 
     private static void loop(Context context, String otherPackage, File ownHeartbeat,
