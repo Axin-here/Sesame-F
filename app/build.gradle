@@ -334,6 +334,28 @@ def copyApksToDist = tasks.register('copyApksToDist') {
                 }
             }
         }
+        def coexistDir = layout.buildDirectory.dir("outputs/apk/coexist/release").get().asFile
+        if (coexistDir.isDirectory()) {
+            coexistDir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.apk') }?.each { apk ->
+                def key = "${branch}|${version}"
+                def hash = sha256Hex(apk)
+                def previousHash = props.getProperty("${key}.hash")
+                int count = props.getProperty("${key}.n")?.toInteger() ?: 0
+                if (previousHash != hash) {
+                    count = count + 1
+                    props.setProperty("${key}.n", count.toString())
+                    props.setProperty("${key}.hash", hash)
+                    counterChanged = true
+                }
+                def target = new File(distDir, "Sesame-F-Coexist-v${version}-Dev${count}.apk")
+                java.nio.file.Files.copy(
+                        apk.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+                logger.lifecycle("APK 已复制到: ${target}")
+            }
+        }
         if (counterChanged) {
             counterFile.parentFile.mkdirs()
             counterFile.withOutputStream { output ->
@@ -344,7 +366,7 @@ def copyApksToDist = tasks.register('copyApksToDist') {
 }
 
 tasks.configureEach { task ->
-    if (task.name == 'assembleNormalDebug' || task.name == 'assembleNormalRelease') {
+    if (task.name == 'assembleNormalDebug' || task.name == 'assembleNormalRelease' || task.name == 'assembleCoexistRelease') {
         task.finalizedBy(copyApksToDist)
     }
 }
