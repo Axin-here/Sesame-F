@@ -168,6 +168,7 @@ fun ThemeDeclarativePageHost(
                     context.startActivity(
                         Intent(context, MiuixLogViewerActivity::class.java)
                             .putExtra(LogType.EXTRA_LOG_TYPE, logType.name)
+                            .putExtra(LogType.EXTRA_CATEGORY_DROPDOWN, ThemePrefs.logCategoryDropdown(false))
                     )
                 } catch (t: Throwable) {
                     Log.debug("illustrated open log: $t")

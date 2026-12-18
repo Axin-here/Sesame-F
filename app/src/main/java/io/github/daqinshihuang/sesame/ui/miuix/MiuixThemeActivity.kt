@@ -68,6 +68,12 @@ import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_LIQUID_GLASS
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingDefinition
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingType
 import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
+import io.github.daqinshihuang.sesame.ui.theme.emptyIllustratedPage
+import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
+import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
+import io.github.daqinshihuang.sesame.ui.theme.IllustratedHomeState
+import io.github.daqinshihuang.sesame.ui.theme.IllustratedHomeActions
+import androidx.compose.ui.window.DialogProperties
 import io.github.daqinshihuang.sesame.ui.theme.ThemeStore
 import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -317,6 +323,35 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 /** 点击主题缩略图后的放大预览弹窗（只查看，不应用主题） */
 @Composable
 private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: () -> Unit) {
+    val homePage = theme.pages["home"]
+    if (homePage != null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f))) {
+                Box(Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(18.dp))) {
+                    val previewState = IllustratedHomeState(
+                        appTitle = "芝麻粒-F", versionName = "3.6.0", status = IllustratedStatus.LOADED,
+                        hasPermission = true, statsLoaded = false, pages = listOf(emptyIllustratedPage()),
+                        darkTheme = dark, environmentRows = listOf("SDK API" to "35", "设备" to "预览")
+                    )
+                    val previewActions = remember {
+                        object : IllustratedHomeActions {
+                            override fun refreshStatus() {}
+                            override fun requestPermission() {}
+                            override fun openLog(category: io.github.daqinshihuang.sesame.ui.theme.IllustratedLogCategory) {}
+                            override fun openUpdates() {}
+                            override fun openConfig() {}
+                            override fun openSettings() {}
+                        }
+                    }
+                    ThemeDeclarativePage(theme, homePage, previewState, previewActions, Modifier.fillMaxSize())
+                }
+                Box(Modifier.align(Alignment.TopEnd).padding(18.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onDismiss).padding(horizontal = 14.dp, vertical = 7.dp)) {
+                    Text("关闭", color = Color.White, fontSize = 13.sp)
+                }
+            }
+        }
+        return
+    }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier

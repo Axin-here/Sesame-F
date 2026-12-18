@@ -146,6 +146,13 @@ object ThemePrefs {
             return (settingValues[def.key] ?: def.defaultValue) == "true"
         }
 
+    fun logCategoryDropdown(defaultValue: Boolean): Boolean {
+        val pkg = activeTheme
+        if (!pkg.isDeclarative) return defaultValue
+        val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_LOG_CATEGORY_STYLE } ?: return defaultValue
+        return (settingValues[def.key] ?: def.defaultValue) != "tabs"
+    }
+
     fun hostStyle(dark: Boolean): HostThemeStyle? {
         val pkg = activeTheme
         if (!pkg.isDeclarative || replaceHomeOnly || classicTextStyle != "theme") return null

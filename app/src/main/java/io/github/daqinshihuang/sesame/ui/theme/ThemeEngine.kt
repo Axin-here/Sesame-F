@@ -451,7 +451,7 @@ private fun RenderThemeNode(
                         activity = activity,
                         initialLogType = LogType.RUNTIME,
                         embedded = true,
-                        categoryDropdown = node.bool("categoryDropdown") != false,
+                        categoryDropdown = ThemePrefs.logCategoryDropdown(node.bool("categoryDropdown") != false),
                         bottomInset = (if (LiquidGlass.floatingNavEnabled) 88.dp else 96.dp) + navBarInset
                     )
                 }
