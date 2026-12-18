@@ -542,29 +542,6 @@ public class FileUtil {
         return logDirectoryPrivate;
     }
     
-    /** 模块（支付宝侧）日志目录 */
-    public static File getAlipayLogDirectory() {
-        return LOG_DIRECTORY_FILE;
-    }
-
-    /** 读取输入流全部字节；失败返回 null */
-    public static byte[] readAllBytes(InputStream inputStream) {
-        if (inputStream == null) {
-            return null;
-        }
-        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = inputStream.read(buf)) > 0) {
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-            return null;
-        }
-    }
-
     private static File getConfigDirectoryFile() {
         File configDir = new File(MAIN_DIRECTORY_FILE, "config");
         if (configDir.exists()) {

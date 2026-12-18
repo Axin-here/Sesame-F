@@ -16,7 +16,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 应用内更新：下载并校验 APK 后交给系统安装器，仍需用户在系统里允许「安装未知应用」 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- 钉钉保活：开机后拉起钉钉 -->
+    <!-- 云备份：开机后补排每日备份闹钟 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 云备份：后台上传期间持短时 WakeLock，避免屏幕熄灭后上传被打断 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -40,7 +40,6 @@
     <!-- 好友统计里点好友要先把支付宝切到前台（否则宿主进程的页面跳转会被后台启动限制拦截） -->
     <queries>
         <package android:name="com.eg.android.AlipayGphone" />
-        <package android:name="com.alibaba.android.rimet" />
     </queries>
 
     <!-- 用户主动配置的 http:// 自定义 AI 端点也需要可用；仍建议在 AI 配置中优先使用 HTTPS。 -->
