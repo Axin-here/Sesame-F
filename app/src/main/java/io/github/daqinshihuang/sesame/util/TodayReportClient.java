@@ -55,6 +55,7 @@ public final class TodayReportClient {
     public static final class Module {
         public String name = "";
         public String state = "";
+        public boolean enabled;
         public long at;
         public long costMs;
         public String reason = "";
@@ -164,6 +165,7 @@ public final class TodayReportClient {
                 Module module = new Module();
                 module.name = item.optString("name", "");
                 module.state = item.optString("state", "");
+                module.enabled = item.optBoolean("enabled", false);
                 module.at = item.optLong("at", 0L);
                 module.costMs = item.optLong("costMs", 0L);
                 module.reason = item.optString("reason", "");

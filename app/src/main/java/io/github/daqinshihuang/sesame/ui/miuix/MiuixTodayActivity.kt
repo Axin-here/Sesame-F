@@ -1,8 +1,11 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.os.Bundle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -23,7 +29,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -204,27 +212,120 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
             }
 
             Spacer(Modifier.height(12.dp))
-            SmallTitle(text = "模块（本次启动以来）")
-            CardColumn {
-                // 运行中的置顶，其余按最近活动倒序：用户最想看「现在在干嘛」
-                val modules = report?.modules.orEmpty()
-                    .sortedWith(
-                        compareByDescending<TodayReportClient.Module> { it.state == "running" }
-                            .thenByDescending { it.at }
+            // 运行中的置顶，其余按最近活动倒序；分类只过滤，不各自维护一份数据
+            val modules = report?.modules.orEmpty()
+                .sortedWith(
+                    compareByDescending<TodayReportClient.Module> { it.state == "running" }
+                        .thenByDescending { it.at }
+                )
+            val pagerState = rememberPagerState(pageCount = { ModulePage.entries.size })
+            SmallTitle(text = "模块·${modules.count { it.enabled }}个")
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ModulePage.entries.forEachIndexed { index, category ->
+                    ModulePageChip(
+                        label = category.label,
+                        selected = pagerState.currentPage == index,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } }
                     )
-                if (modules.isEmpty()) {
-                    CompactRow(title = "暂无执行记录", value = emptyHint(report, error, loading))
-                } else {
-                    modules.forEach { module ->
-                        CompactRow(
-                            title = module.name,
-                            value = compactModuleValue(module),
-                            valueColor = moduleColor(module)
-                        )
+                }
+            }
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth()) { page ->
+                val category = ModulePage.entries[page]
+                val pageModules = modules.filter { it.belongsTo(category) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pageModules.isEmpty()) {
+                        CardColumn(showShadow = false) {
+                            CompactRow(
+                                title = emptyModulePageText(category),
+                                value = if (category == ModulePage.ALL) {
+                                    emptyHint(report, error, loading)
+                                } else {
+                                    ""
+                                }
+                            )
+                        }
+                    } else {
+                        pageModules.forEach { module -> ModuleCard(module) }
                     }
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+private enum class ModulePage(val label: String) {
+    DONE("已完成"),
+    RUNNING("进行中"),
+    DISABLED("未启用"),
+    ALL("全部")
+}
+
+private fun TodayReportClient.Module.belongsTo(page: ModulePage): Boolean = when (page) {
+    ModulePage.DONE -> enabled && state == "done"
+    ModulePage.RUNNING -> enabled && state == "running"
+    ModulePage.DISABLED -> !enabled
+    ModulePage.ALL -> true
+}
+
+private fun emptyModulePageText(page: ModulePage): String = when (page) {
+    ModulePage.DONE -> "暂无已完成模块"
+    ModulePage.RUNNING -> "当前没有进行中模块"
+    ModulePage.DISABLED -> "没有未启用模块"
+    ModulePage.ALL -> "暂无模块记录"
+}
+
+/** 与好友统计一致的胶囊筛选；点击与左右滑动都切换到同一页。 */
+@Composable
+private fun ModulePageChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val textColor = if (selected) {
+        MiuixTheme.colorScheme.primary
+    } else {
+        MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    if (selected) {
+        GlassCapsule(
+            modifier = Modifier.height(30.dp).clickable(onClick = onClick),
+            contentPadding = PaddingValues(horizontal = 12.dp)
+        ) {
+            Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textColor)
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .height(30.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textColor)
+        }
+    }
+}
+
+/** 好友统计式独立卡片：模块名一行，状态、时间、耗时与原因一行。 */
+@Composable
+private fun ModuleCard(module: TodayReportClient.Module) {
+    CardColumn(showShadow = false) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                text = module.name,
+                color = MiuixTheme.colorScheme.onBackground,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = compactModuleValue(module),
+                color = moduleColor(module),
+                fontSize = 12.sp
+            )
         }
     }
 }

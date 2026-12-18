@@ -2,11 +2,15 @@ package io.github.daqinshihuang.sesame.hook;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import fi.iki.elonen.NanoHTTPD;
 import io.github.daqinshihuang.sesame.BuildConfig;
+import io.github.daqinshihuang.sesame.data.Model;
+import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.util.ServerGuard;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TodayLedger;
@@ -49,8 +53,15 @@ public class HostReportHandler extends BaseHandler {
         }
         data.put("suspend", suspend);
 
-        // 各模块最近一次执行：未启动过的模块不在列表里，由 App 侧与启用列表取并集
+        // 各模块最近一次执行：同时带实时开关状态；尚未调度过的模块也补齐，供分类页完整展示
+        Map<String, Boolean> enabledByName = new HashMap<>();
+        for (Model model : Model.getModelList()) {
+            if (model instanceof ModelTask) {
+                enabledByName.put(model.getName(), Boolean.TRUE.equals(model.isEnable()));
+            }
+        }
         List<Map<String, Object>> modules = new ArrayList<>();
+        Set<String> recordedModules = new HashSet<>();
         for (TodayLedger.Entry entry : TodayLedger.snapshot()) {
             Map<String, Object> item = new HashMap<>();
             item.put("name", entry.module);
@@ -58,6 +69,23 @@ public class HostReportHandler extends BaseHandler {
             item.put("at", entry.at);
             item.put("costMs", entry.costMs);
             item.put("reason", entry.reason);
+            Boolean enabled = enabledByName.get(entry.module);
+            item.put("enabled", enabled == null ? !"未开启".equals(entry.reason) : enabled);
+            modules.add(item);
+            recordedModules.add(entry.module);
+        }
+        for (Map.Entry<String, Boolean> module : enabledByName.entrySet()) {
+            if (recordedModules.contains(module.getKey())) {
+                continue;
+            }
+            boolean enabled = Boolean.TRUE.equals(module.getValue());
+            Map<String, Object> item = new HashMap<>();
+            item.put("name", module.getKey());
+            item.put("state", TodayLedger.SKIPPED);
+            item.put("at", 0L);
+            item.put("costMs", 0L);
+            item.put("reason", enabled ? "本次启动以来未执行" : "未开启");
+            item.put("enabled", enabled);
             modules.add(item);
         }
         data.put("modules", modules);
