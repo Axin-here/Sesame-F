@@ -2474,6 +2474,11 @@ public class AntSports extends ModelTask {
      * @return 是否完成成功
      */
     public static boolean completeTask(JSONObject task) {
+        String attemptFlag = "NeverLand::TASK_FAILED::"
+                + task.optString("taskId", task.optString("title", "unknown"));
+        if (Status.hasFlagToday(attemptFlag)) {
+            return false;
+        }
         try {
             task.put("scene", "MED_TASK_HALL");
             String arg = "[" + task.toString() + "]";
@@ -2484,10 +2489,22 @@ public class AntSports extends ModelTask {
                 TimeUtil.sleep(1000);
                 return true;
             }
+            if (isTerminalTaskCenterError(jsonResult)) {
+                Status.flagToday(attemptFlag);
+                Log.other("悦动健康⏭️任务[" + task.optString("title", "未知任务")
+                        + "]服务端不可重试，今日跳过");
+            }
         } catch (Exception e) {
             Log.err(TAG, "taskSend err:", e);
         }
         return false;
+    }
+
+    static boolean isTerminalTaskCenterError(JSONObject response) {
+        boolean explicitNonRetryable = (response.has("retryable") && !response.optBoolean("retryable"))
+                || (response.has("retriable") && !response.optBoolean("retriable"));
+        return explicitNonRetryable && !MessageUtil.isRetryable(response)
+                && !MessageUtil.isServerBusy(response);
     }
 
     /**

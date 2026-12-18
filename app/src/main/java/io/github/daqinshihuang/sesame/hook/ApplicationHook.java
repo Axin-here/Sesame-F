@@ -2677,7 +2677,10 @@ public class ApplicationHook {
                                                     int tryCount, int retryInterval) {
         String response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
         if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
-            return rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+            response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        }
+        if (response == null || response.trim().isEmpty()) {
+            return "{\"success\":false,\"code\":\"RPC_EMPTY_RESPONSE\",\"errorMessage\":\"RPC未返回数据\",\"retryable\":true}";
         }
         return response;
     }

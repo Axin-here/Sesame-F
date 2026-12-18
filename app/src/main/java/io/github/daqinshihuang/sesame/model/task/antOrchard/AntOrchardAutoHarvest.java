@@ -22,6 +22,7 @@ import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
+import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
@@ -30,6 +31,7 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
 public class AntOrchardAutoHarvest {
     private static final String TAG = "AntOrchardAutoHarvest";
     private static final String LOG_TAG = "农场收获🌳";
+    private static final String FLAG_TEAM_PLANT = "orchard::autoPlant::inTeam";
 
     // 固定兑换链接(静默拉取失败时兜底打开)
     private static final String FIXED_EXCHANGE_URL = "https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm-harvest?disableNav=YES&spm=farm";
@@ -84,6 +86,9 @@ public class AntOrchardAutoHarvest {
      * 自动种植: 读取种子列表, 默认选第一个有库存的种子种下
      */
     public static boolean autoPlant() {
+        if (Status.hasFlagToday(FLAG_TEAM_PLANT)) {
+            return false;
+        }
         try {
             Log.record(LOG_TAG + "开始自动种植...");
 
@@ -104,6 +109,11 @@ public class AntOrchardAutoHarvest {
             String result = AntOrchardRpcCall.orchardSelectSeed(seedCode);
             JSONObject jo = new JSONObject(result);
 
+            if (isAlreadyInTeam(jo)) {
+                Status.flagToday(FLAG_TEAM_PLANT);
+                Log.farm(LOG_TAG + "当前为合种账号，今日不再单独种植");
+                return false;
+            }
             if (MessageUtil.checkResultCode(TAG, jo) && jo.optBoolean("success", false)) {
                 Log.farm(LOG_TAG + "种植" + seedName + "成功");
                 Toast.show("芭芭农场已种植: " + seedName);
@@ -117,6 +127,11 @@ public class AntOrchardAutoHarvest {
             Log.err(TAG, "autoPlant err:", t);
             return false;
         }
+    }
+
+    static boolean isAlreadyInTeam(JSONObject response) {
+        return "AlreadyInTeamError".equals(response.optString("orchardResultCode"))
+                || "H54".equals(response.optString("resultCode"));
     }
 
     /**
