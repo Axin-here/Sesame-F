@@ -26,7 +26,6 @@ import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
 import io.github.daqinshihuang.sesame.util.compat.XposedBridge;
 
 import io.github.daqinshihuang.sesame.util.XHelpers;
-import io.github.daqinshihuang.sesame.dingtalk.DdHostEntry;
 import io.github.daqinshihuang.sesame.util.compat.XC_LoadPackage;
 
 import java.lang.ref.WeakReference;
@@ -77,7 +76,6 @@ import io.github.daqinshihuang.sesame.util.ClassUtil;
 import io.github.daqinshihuang.sesame.util.DevicePerf;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
-import io.github.daqinshihuang.sesame.util.KeepAliveHelper;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
@@ -495,16 +493,6 @@ public class ApplicationHook {
         processName = lpparam.processName; // 新增：将 Xposed 提供的进程名赋值给全局变量
         // 诊断：支付宝进程崩溃时模块自身捕获不到堆栈，这里接管未捕获异常写进错误日志
         installHostCrashRecorder();
-        // 钉钉：仅主进程部署「贴贴浇水」，任何失败都不影响支付宝侧
-        if (DdHostEntry.PACKAGE_NAME.equals(lpparam.packageName)
-                && DdHostEntry.PACKAGE_NAME.equals(lpparam.processName)) {
-            try {
-                DdHostEntry.install(lpparam);
-            } catch (Throwable t) {
-                Log.printStackTrace(TAG, t);
-            }
-            return;
-        }
         if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName)
                 && !ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
             installSubProcessCapture(lpparam);
@@ -1328,8 +1316,6 @@ public class ApplicationHook {
                 // （反射调用支付宝服务不能在主线程做，否则会卡住宿主）
                 AccountSwitchController.configure(accountSwitchHost);
                 AccountSwitchController.requestAccountSync();
-                // 双向守护：支付宝进程按公共配置定时拉起钉钉（钉钉侧由 DdHostEntry 保活支付宝）
-                startKeepAliveRimet();
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
@@ -3354,55 +3340,6 @@ public class ApplicationHook {
             bootStormDetected = stamps.size() >= BOOT_STORM_THRESHOLD;
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#启动风暴检测", t);
-        }
-    }
-
-    /**
-     * 保活钉钉（com.alibaba.android.rimet）：按公共配置的开关与间隔检查并尝试拉起。
-     * 与钉钉侧 DdHostEntry.startKeepAlive 互为对端，组成双向守护。仅在支付宝主进程生效。
-     */
-    private static void startKeepAliveRimet() {
-        try {
-            if (context == null || processName == null
-                    || !processName.equals(context.getPackageName())) {
-                return;
-            }
-            // 启动风暴期间不主动拉起对端：对端被拉起又会唤醒本进程，只会让重启更频繁
-            if (bootStormDetected) {
-                Log.record("KeepAlive Rimet 启动风暴保护中，暂缓唤醒对端");
-                return;
-            }
-            java.io.File ownHeartbeat =
-                    new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "keepalive_heartbeat");
-            java.io.File otherHeartbeat = KeepAliveHelper.getDingTalkHeartbeatFile();
-            // 钉钉主进程里稳定存在的导出接收器（7.6.55 / 8.2.0 / 9.0.5 均核对过）
-            java.util.List<KeepAliveHelper.WakeTarget> targets = new java.util.ArrayList<>();
-            targets.add(new KeepAliveHelper.WakeTarget("com.alibaba.android.rimet",
-                    "com.alibaba.android.smallwidgetsdk.checkin.CheckInWidgetProvider",
-                    "dingtalk.appwidget.action.DINGTALK_APPWIDGET_UPDATE"));
-            targets.add(new KeepAliveHelper.WakeTarget("com.alibaba.android.rimet",
-                    "com.alibaba.android.smallwidgetsdk.general.GeneralDynamicWidgetProvider",
-                    "dingtalk.appwidget.action.DINGTALK_APPWIDGET_UPDATE"));
-            targets.add(new KeepAliveHelper.WakeTarget("com.alibaba.android.rimet",
-                    "com.alibaba.android.calendar.appwidget.provider.TodayCalendarWidgetProvider",
-                    "dingtalk.appwidget.action.DINGTALK_APPWIDGET_UPDATE"));
-            KeepAliveHelper.start(context, "com.alibaba.android.rimet",
-                    ownHeartbeat, otherHeartbeat, targets,
-                    new KeepAliveHelper.Source() {
-                        @Override
-                        public boolean enabled() {
-                            return AccountSwitchConfig.isKeepAliveRimetEnabled();
-                        }
-
-                        @Override
-                        public int intervalMinutes() {
-                            return AccountSwitchConfig.getKeepAliveIntervalMinutes();
-                        }
-                    },
-                    message -> Log.record("KeepAlive Rimet " + message));
-        } catch (Throwable t) {
-            Log.record("KeepAlive Rimet 启动失败: " + t);
-            Log.printStackTrace("KeepAlive Rimet#启动失败", t);
         }
     }
 
