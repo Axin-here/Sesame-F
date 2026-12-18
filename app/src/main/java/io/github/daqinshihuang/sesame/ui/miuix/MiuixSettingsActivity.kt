@@ -232,7 +232,9 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 Thread({
                     val pushed = HostBridge.pushConfigNow(appContext)
                     if (!StringUtil.isEmpty(targetUserId)) {
-                        HostBridge.send(appContext, "restart", targetUserId, null, false)
+                        // 带上 exec：导入是「按这份配置开始跑」的明确意图，
+                        // 只重载不执行会让任务排到下一个执行间隔，用户看到的就是「导入完还是不动」。
+                        HostBridge.send(appContext, "restart", targetUserId, null, true)
                     }
                     if (!pushed) {
                         activity.runOnUiThread {
