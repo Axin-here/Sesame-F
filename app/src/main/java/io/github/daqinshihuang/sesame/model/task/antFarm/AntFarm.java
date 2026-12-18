@@ -2072,7 +2072,8 @@ public class AntFarm extends ModelTask {
                     } else {
                         GameTaskCompleter.handle("AntFarmDoFarmTaskList", title,
                                 jo.optString("desc", jo.optString("taskDesc")),
-                                jo.optString("taskJumpUrl", jo.optString("targetUrl")));
+                                jo.optString("taskJumpUrl", jo.optString("targetUrl")),
+                                jo.optString("bizKey", jo.optString("taskId")));
                     }
                     continue;
                 }

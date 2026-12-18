@@ -220,7 +220,16 @@ public final class TaskAlternative {
 
     /** 标题/描述命中真实行为类关键词，即视为只能靠真实操作完成的任务。 */
     private static boolean isRealBehaviorTask(GameTask task) {
-        String text = task.title + "|" + task.desc;
+        return isRealBehaviorTask(task.title, task.desc);
+    }
+
+    /**
+     * 标题/描述命中真实行为类关键词，即视为只能靠真实操作完成的任务。
+     * <p>公开给 {@code GameTaskCompleter} 等没有 GameTask 对象的调用方复用同一套判据，
+     * 避免一处过滤、另一处照样模拟。
+     */
+    public static boolean isRealBehaviorTask(String title, String desc) {
+        String text = title + "|" + desc;
         for (String keyword : REAL_BEHAVIOR_KEYWORDS) {
             if (text.contains(keyword)) {
                 return true;
