@@ -1849,7 +1849,7 @@ public class AntOrchard extends ModelTask {
             Log.record("农场施肥🌱已跨天，重置施肥次数统计[" + spreadStatDate + "→" + today + "]");
         }
         spreadStatDate = today;
-        fertilizerProgress = 0;
+        // 果树进度跨天连续，且 checkOrchardOpen 已读取当前账号基准；这里只能重置每日计数。
         spreadUsedTimes = 0;
         spreadLimitLoggedThisRun = false;
         spreadShortageLoggedThisRun = false;
@@ -1910,8 +1910,8 @@ public class AntOrchard extends ModelTask {
                 JSONObject stage = taobaoData.getJSONObject("currentStage");
                 int newProgress = stage.optInt("totalValue", fertilizerProgress);
                 int delta = newProgress - fertilizerProgress;
-                // delta 为负＝跨场景或基线过期，不作判据（判了会把没被限制的场景也停掉）
-                if (delta == 0) {
+                // delta 为负＝跨场景或基线过期，不作判据；未返回 totalValue 也不能当作零增量。
+                if (stage.has("totalValue") && delta == 0) {
                     Log.record("施肥" + (batch ? "一键5次" : "单次") + "进度未变化，今日停止施肥！#场景[" + sceneName + "]#施肥前进度[" + fertilizerProgress + "]#施肥后进度[" + newProgress + "]#已施肥次数[" + spreadUsedTimes + "/" + targetSpreadTimes() + "]");
                     Status.flagToday("spreadManureLimit:" + sceneName, userId);
                 }
@@ -2119,7 +2119,7 @@ public class AntOrchard extends ModelTask {
                     }
 
                     // 剩余次数为 5 的整数倍时才批量，余数先单次补足；204/219 降级那一步强制批量
-                    boolean batch = (forceBatch || Boolean.TRUE.equals(useBatchSpread.getValue()))
+                    boolean batch = (forceBatch || spreadCfgUseBatch)
                             && shouldBatchSpread(target, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
                     int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
@@ -2158,7 +2158,7 @@ public class AntOrchard extends ModelTask {
                     int yebLimit = normalSpreadLimit();
 
                     // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
-                    boolean batchY = Boolean.TRUE.equals(useBatchSpread.getValue())
+                    boolean batchY = spreadCfgUseBatch
                             && shouldBatchSpread(yebLimit, currentProgress);
                     // 只有批量需要 5 倍余额，才额外查一次主账号；单次直接用 main 场景已缓存的余额
                     if (batchY) {
