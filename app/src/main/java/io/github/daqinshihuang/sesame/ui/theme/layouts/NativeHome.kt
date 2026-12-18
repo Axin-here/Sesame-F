@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -90,17 +91,53 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
     val today=LocalDate.now()
     val v=snapshot(a)
     val days=if (v == null) recorded else recorded + (today to v)
-    var menu by remember { mutableStateOf(false) }
     val go:(Int)->Unit={ i ->
-        menu=false
         when(i) {
             in screens.indices -> a.startActivity(Intent(a,screens[i]))
             8 -> themes()
             9 -> select(1)
             10 -> select(2)
             11 -> a.startActivity(Intent(a,MiuixAboutActivity::class.java))
-            else -> menu=true
         }
+    }
+    val refresh:()->Unit={ a.refreshStatistics();a.sendStatus() }
+    NativeHomeContent(
+        style = style,
+        state = state,
+        versionKey = version,
+        today = today,
+        v = v,
+        days = days,
+        accountCount = (a.statisticsPages.size - 1).coerceAtLeast(0),
+        previewGoals = null,
+        logEventsOverride = null,
+        onTool = go,
+        onRefresh = refresh,
+        onThemes = themes,
+        onOpenLog = { type -> openLog(a, type) }
+    )
+}
+
+@Composable
+internal fun NativeHomeContent(
+    style: HomeStyle,
+    state: String,
+    versionKey: Any,
+    today: LocalDate,
+    v: DailyTotals?,
+    days: Map<LocalDate, DailyTotals>,
+    accountCount: Int,
+    previewGoals: List<Int>?,
+    logEventsOverride: List<Pair<LogType, LocalTime>>?,
+    onTool: (Int) -> Unit,
+    onRefresh: () -> Unit,
+    onThemes: () -> Unit,
+    onOpenLog: (LogType) -> Unit
+) {
+    var menu by remember { mutableStateOf(false) }
+    val go:(Int)->Unit={ i ->
+        menu=false
+        if (i == 12) menu=true else onTool(i)
     }
     if(menu) Dialog(onDismissRequest={menu=false}) {
         Column(Modifier.round(scheme.surfaceContainer).verticalScroll(rememberScrollState()).padding(15.dp)) {
@@ -108,13 +145,12 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
             tools.indices.forEach { ToolRow(it,go) }
         }
     }
-    val refresh={ a.refreshStatistics();a.sendStatus() }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-        Text("芝麻粒-F",Modifier.weight(1f).clickable(onClick=themes),fontWeight=FontWeight.ExtraBold,fontSize=21.sp)
-        if(style!=HomeStyle.BLUE && style!=HomeStyle.LILAC) Status(state,false,refresh)
-        Action(Icons.Outlined.Palette,"主题管理",themes)
-        val spin=entrance(version)
-        Box(Modifier.graphicsLayer { rotationZ=360f*spin.value }) { Action(Icons.Outlined.Refresh,"刷新统计与状态",refresh) }
+        Text("芝麻粒-F",Modifier.weight(1f).clickable(onClick=onThemes),fontWeight=FontWeight.ExtraBold,fontSize=21.sp)
+        if(style!=HomeStyle.BLUE && style!=HomeStyle.LILAC) Status(state,false,onRefresh)
+        Action(Icons.Outlined.Palette,"主题管理",onThemes)
+        val spin=entrance(versionKey)
+        Box(Modifier.graphicsLayer { rotationZ=360f*spin.value }) { Action(Icons.Outlined.Refresh,"刷新统计与状态",onRefresh) }
     }
     Gap()
     when(style) {
@@ -122,7 +158,7 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(CrystalPalette.hero).padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Status(state,true,refresh);Gap(10);Hint("今日收取",Color.White);Amount(v?.collected,Color.White)
+                        Status(state,true,onRefresh);Gap(10);Hint("今日收取",Color.White);Amount(v?.collected,Color.White)
                     }
                     ThemeAssetImage("crystal_shield", Modifier.size(119.dp))
                 }
@@ -152,10 +188,10 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
                 Trend(days,today,range,false)
             } }
         }
-        HomeStyle.SUN -> SunPage(a,v,days,today,go)
-        HomeStyle.LILAC -> LilacPage(state,v,a.statisticsPages.size-1,refresh,go)
+        HomeStyle.SUN -> SunPage(versionKey,v,days,today,go,logEventsOverride,onOpenLog)
+        HomeStyle.LILAC -> LilacPage(state,v,accountCount,onRefresh,go)
         HomeStyle.SEA -> SeaPage(v,days,today,go)
-        HomeStyle.MINT -> MintPage(a,v,go)
+        HomeStyle.MINT -> MintPage(v,go,previewGoals)
         HomeStyle.DATE -> CalendarPage(days,today,go)
     }
 }
@@ -221,8 +257,16 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
 }
 
 
-@Composable private fun SunPage(a:MiuixMainActivity,v:DailyTotals?,days:Map<LocalDate,DailyTotals>,today:LocalDate,go:(Int)->Unit) {
-    val rise=entrance(a.statisticsVersion,90)
+@Composable private fun SunPage(
+    versionKey: Any,
+    v: DailyTotals?,
+    days: Map<LocalDate, DailyTotals>,
+    today: LocalDate,
+    go: (Int) -> Unit,
+    previewEvents: List<Pair<LogType, LocalTime>>?,
+    onOpenLog: (LogType) -> Unit
+) {
+    val rise=entrance(versionKey,90)
     val week=List(7) { today.minusDays(6L-it) }
     val peak=week.maxOf { days[it]?.collected ?: 0 }.coerceAtLeast(1)
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(listOf(Color(0xFFFFDD7A),Color(0xFFFFAD47)))).padding(16.dp)) {
@@ -255,20 +299,21 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
         }
     }
     Gap();Heading("今日动态","全部日志") { go(9) }
-    val events by produceState<List<Pair<LogType,LocalTime>>>(emptyList(),a.statisticsVersion,today) {
-        value=withContext(Dispatchers.IO) {
-            listOf(LogType.FOREST,LogType.FARM,LogType.OTHER,LogType.RUNTIME).mapNotNull { type ->
-                runCatching {
-                    val file=type.files.lastOrNull() ?: return@runCatching null
-                    val time=Instant.ofEpochMilli(file.lastModified()).atZone(ZoneId.systemDefault())
-                    if(time.toLocalDate()==today && file.length()>0) type to time.toLocalTime() else null
-                }.getOrNull()
-            }.sortedByDescending { it.second }
+    val events by produceState<List<Pair<LogType,LocalTime>>>(
+        initialValue = previewEvents ?: emptyList(),
+        versionKey,
+        today,
+        previewEvents
+    ) {
+        if (previewEvents != null) {
+            value = previewEvents
+            return@produceState
         }
+        value=withContext(Dispatchers.IO) { loadTodayLogEvents(today) }
     }
     if(events.isEmpty()) CardColumn { ArrowPreference("今天暂无日志","点按查看日志记录") { go(9) } }
     events.forEach { (type,time) ->
-        Row(Modifier.fillMaxWidth().bounce { openLog(a,type) }.heightIn(min=65.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().bounce { onOpenLog(type) }.heightIn(min=65.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Label(time.toString().take(5),14,scheme.primary)
             Canvas(Modifier.size(12.dp,65.dp)) {
                 drawLine(Color(0xFFE5C599),Offset(center.x,0f),Offset(center.x,size.height),1.dp.toPx())
@@ -286,6 +331,15 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
         } }
     } }
 }
+
+private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>> =
+    listOf(LogType.FOREST, LogType.FARM, LogType.OTHER, LogType.RUNTIME).mapNotNull { type ->
+        runCatching {
+            val file = type.files.lastOrNull() ?: return@runCatching null
+            val time = Instant.ofEpochMilli(file.lastModified()).atZone(ZoneId.systemDefault())
+            if (time.toLocalDate() == today && file.length() > 0) type to time.toLocalTime() else null
+        }.getOrNull()
+    }.sortedByDescending { it.second }
 
 @Composable private fun LilacPage(state:String,v:DailyTotals?,count:Int,refresh:()->Unit,go:(Int)->Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -337,10 +391,17 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
     Gap();CardColumn { ToolRow(9,go,"查看最近记录") }
 }
 
-@Composable private fun MintPage(a:MiuixMainActivity,v:DailyTotals?,go:(Int)->Unit) {
-    val sp=remember { a.applicationContext.getSharedPreferences("sesame_theme_daily_goals",0) }
-    val legacy=remember { a.applicationContext.getSharedPreferences("daily-goals",0) }
-    var goals by remember { mutableStateOf(listOf(1500,500,360).mapIndexed { i,n -> sp.getInt("goal$i",legacy.getInt("goal$i",n)).coerceAtLeast(1) }) }
+@Composable private fun MintPage(v:DailyTotals?,go:(Int)->Unit,previewGoals:List<Int>?) {
+    val context=LocalContext.current
+    val sp=remember(context) { context.applicationContext.getSharedPreferences("sesame_theme_daily_goals",0) }
+    val legacy=remember(context) { context.applicationContext.getSharedPreferences("daily-goals",0) }
+    var goals by remember(previewGoals) {
+        mutableStateOf(
+            previewGoals ?: listOf(1500,500,360).mapIndexed { i,n ->
+                sp.getInt("goal$i",legacy.getInt("goal$i",n)).coerceAtLeast(1)
+            }
+        )
+    }
     var edit by remember { mutableStateOf(false) }
     val sweep=entrance(goals to v,70)
     val labels=listOf("收取","帮收","浇水")
@@ -401,7 +462,9 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
             }
             TextButton("保存",enabled=fields.all { (it.toIntOrNull() ?: 0)>0 }) {
                 goals=fields.map { it.toInt() }
-                sp.edit().apply { goals.forEachIndexed { i,n -> putInt("goal$i",n) } }.apply()
+                if (previewGoals == null) {
+                    sp.edit().apply { goals.forEachIndexed { i,n -> putInt("goal$i",n) } }.apply()
+                }
                 edit=false
             }
         }

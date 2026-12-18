@@ -142,6 +142,13 @@ val GlassCardShape = RoundedCornerShape(24.dp)
 /** 卡片专用的独立背景采样源，避免消费卡片自身所在的 LayerBackdrop。 */
 internal val LocalLiquidGlassBackdrop = compositionLocalOf<Backdrop?> { null }
 
+/** 主题预览用的玻璃视觉覆盖；只影响当前预览组合，不修改全局 LiquidGlass 状态 */
+internal data class PreviewGlassVisual(
+    val level: GlassLevel,
+    val refraction: GlassRefraction
+)
+internal val LocalPreviewGlassVisual = compositionLocalOf<PreviewGlassVisual?> { null }
+
 object LiquidGlass {
 
     private const val PREFS_NAME = "sesame_f_ui_state"
@@ -301,9 +308,12 @@ object LiquidGlass {
  * 官方玻璃样式：深浅色取官方预置，折射档位映射为官方 ior（折射率）。
  * 视觉参数此后由 MIUIX 官方维护，跟随官方升级自动获得渲染优化。
  */
-internal fun liquidGlassStyle(dark: Boolean): GlassStyle {
+internal fun liquidGlassStyle(
+    dark: Boolean,
+    refraction: GlassRefraction = LiquidGlass.refraction
+): GlassStyle {
     val base = if (dark) GlassStyles.CommonMediumRegularDark else GlassStyles.CommonMediumRegularLowLight
-    val ior = when (LiquidGlass.refraction) {
+    val ior = when (refraction) {
         GlassRefraction.WEAK -> 1.2f
         GlassRefraction.MEDIUM -> 1.45f
         GlassRefraction.STRONG -> 1.8f
@@ -342,7 +352,8 @@ fun GlassCardColumn(
     val context = LocalContext.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
 
-    val level = LiquidGlass.effectiveLevel
+    val previewGlass = LocalPreviewGlassVisual.current
+    val level = previewGlass?.level ?: LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
     val backdrop = LocalLiquidGlassBackdrop.current
     val hostStyle = LocalHostThemeStyle.current
@@ -361,7 +372,7 @@ fun GlassCardColumn(
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 24.dp),
-            style = liquidGlassStyle(dark),
+            style = liquidGlassStyle(dark, previewGlass?.refraction ?: LiquidGlass.refraction),
             material = liquidGlassMaterial(dark),
             // 官方边缘光会随折射软化；清晰描边由最上层单独绘制
             shading = level == GlassLevel.ENHANCED,

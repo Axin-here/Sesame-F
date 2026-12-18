@@ -12,6 +12,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -71,15 +72,8 @@ import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_LIQUID_GLASS
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingDefinition
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingType
 import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
-import io.github.daqinshihuang.sesame.ui.theme.emptyIllustratedPage
-import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatPage
-import io.github.daqinshihuang.sesame.ui.theme.IllustratedDayValue
-import java.time.LocalDate
 import io.github.daqinshihuang.sesame.ui.theme.FONT_SETTINGS_STYLE_COMBINED
 import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
-import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
-import io.github.daqinshihuang.sesame.ui.theme.IllustratedHomeState
-import io.github.daqinshihuang.sesame.ui.theme.IllustratedHomeActions
 import androidx.compose.ui.window.DialogProperties
 import io.github.daqinshihuang.sesame.ui.theme.ThemeStore
 import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
@@ -235,7 +229,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                     },
                     onPreviewClick = { zoomTheme = theme }
                 ) {
-                    ThemePreviewBox(theme = theme, dark = dark)
+                    ThemePreviewBox(theme = theme, dark = dark, onClick = { zoomTheme = theme })
                 }
             }
 
@@ -270,7 +264,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         },
                         onPreviewClick = { zoomTheme = pkg }
                     ) {
-                        ThemePreviewBox(theme = pkg, dark = dark)
+                        ThemePreviewBox(theme = pkg, dark = dark, onClick = { zoomTheme = pkg })
                     }
                 }
             }
@@ -332,29 +326,13 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 /** 点击主题缩略图后的放大预览弹窗（只查看，不应用主题） */
 @Composable
 private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: () -> Unit) {
-    val homePage = theme.pages["home"]
-    if (homePage != null && io.github.daqinshihuang.sesame.ui.theme.layouts.resolveNativeLayout(theme) == null) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    if (supportsLiveThemePreview(theme)) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
-                val previewState = remember(dark) {
-                    IllustratedHomeState(
-                        appTitle = "芝麻粒-F", versionName = "3.6.0", status = IllustratedStatus.LOADED,
-                        hasPermission = true, statsLoaded = true, pages = listOf(sampleIllustratedPage()),
-                        darkTheme = dark, environmentRows = listOf("SDK API" to "35", "设备" to "示例预览"),
-                        memberPointsGained = 58, totalMemberPoints = 1280
-                    )
-                }
-                val previewActions = remember {
-                    object : IllustratedHomeActions {
-                        override fun refreshStatus() {}
-                        override fun requestPermission() {}
-                        override fun openLog(category: io.github.daqinshihuang.sesame.ui.theme.IllustratedLogCategory) {}
-                        override fun openUpdates() {}
-                        override fun openConfig() {}
-                        override fun openSettings() {}
-                    }
-                }
-                ThemeDeclarativePage(theme, homePage, previewState, previewActions, Modifier.fillMaxSize())
+                ThemeLivePreview(theme = theme, dark = dark, modifier = Modifier.fillMaxSize())
                 // 点击任意处关闭，不显示提示与关闭按钮
                 Box(Modifier.matchParentSize().clickable(onClick = onDismiss))
             }
@@ -377,7 +355,7 @@ private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: ()
                     .aspectRatio(9f / 20f)
                     .clip(RoundedCornerShape(14.dp))
             ) {
-                ThemePreviewBox(theme = theme, dark = dark)
+                ThemePreviewBox(theme = theme, dark = dark, onClick = onDismiss)
             }
             Spacer(Modifier.height(8.dp))
             Text(
@@ -871,31 +849,30 @@ private fun ThemeOptionCard(
     }
 }
 
-/** 主题缩略预览：优先使用主题包提供的 preview 图；内置主题用真实界面截图缩略图 */
+/** 主题缩略预览：统一实时渲染，所有主题共用示例数据；无 home 页面的主题回退静态占位 */
 @Composable
-private fun ThemePreviewBox(theme: ThemePackage, dark: Boolean) {
-    if (theme.builtIn && theme.id == THEME_ID_CLASSIC) {
-        BuiltInPreviewImage(R.drawable.theme_preview_classic)
-        return
-    }
-    if (theme.builtIn && theme.id == THEME_ID_LIQUID_GLASS) {
-        BuiltInPreviewImage(R.drawable.theme_preview_liquid_glass)
-        return
-    }
-    val preview = theme.previewFile()
-    if (preview != null) {
-        Box(Modifier.fillMaxSize().background(resolveThemePalette(theme.tokens, dark).background)) {
-            ThemeBackgroundImage(
-                filePath = preview.absolutePath,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit,
-                maxDimension = 1600,
-                fallbackColor = resolveThemePalette(theme.tokens, dark).background
-            )
+private fun ThemePreviewBox(
+    theme: ThemePackage,
+    dark: Boolean,
+    onClick: (() -> Unit)? = null
+) {
+    Box(Modifier.fillMaxSize()) {
+        if (supportsLiveThemePreview(theme)) {
+            ThemeLivePreviewThumbnail(theme = theme, dark = dark, modifier = Modifier.fillMaxSize())
+        } else {
+            ThemeTokenPreview(theme, dark)
         }
-        return
+        // 覆盖预览内部的点击事件：列表页点击打开放大预览，设置页只做只读展示
+        Box(
+            Modifier
+                .matchParentSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button
+                ) { onClick?.invoke() }
+        )
     }
-    ThemeTokenPreview(theme, dark)
 }
 
 /** 内置主题真实界面缩略图 */
@@ -979,32 +956,4 @@ private fun ThemeTokenPreview(theme: ThemePackage, dark: Boolean) {
             }
         }
     }
-}
-
-
-/** 实时渲染预览用示例数据：避免用户尚无统计数据时预览全是 0 */
-private fun sampleIllustratedPage(): IllustratedStatPage {
-    val today = LocalDate.now()
-    val history = (0..6).associate { offset ->
-        val date = today.minusDays((6 - offset).toLong())
-        date to IllustratedDayValue(
-            collected = 860 + offset * 95,
-            fertilizer = 420 + offset * 40
-        )
-    }
-    val memberEarned = (0..6).associate { offset ->
-        today.minusDays((6 - offset).toLong()) to 20 + offset * 4
-    }
-    return IllustratedStatPage(
-        uid = null,
-        label = "全部账号合计",
-        yearCollected = 12860, yearHelped = 3260, yearWatered = 1800,
-        monthCollected = 3860, monthHelped = 1326, monthWatered = 480,
-        dayCollected = 1286, dayHelped = 326, dayWatered = 180,
-        dayWateredCount = 6, monthWateredCount = 48, yearWateredCount = 180,
-        dayWateringCount = 18, monthWateringCount = 140, yearWateringCount = 860,
-        history = history,
-        memberEarnedByDay = memberEarned,
-        memberPointBalance = 1280
-    )
 }
