@@ -67,6 +67,7 @@ import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_CLASSIC
 import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_LIQUID_GLASS
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingDefinition
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingType
+import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
 import io.github.daqinshihuang.sesame.ui.theme.ThemeStore
 import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -212,7 +213,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                     selected = activeId == theme.prefId,
                     onClick = { select(theme.prefId) },
                     actions = {
-                        TextButton(
+                        ThemeActionButton(
                             text = "设置",
                             onClick = { settingsThemeId = theme.prefId }
                         )
@@ -249,8 +250,8 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         selected = activeId == pkg.prefId,
                         onClick = { select(pkg.prefId) },
                         actions = {
-                            TextButton(text = "设置", onClick = { settingsThemeId = pkg.prefId })
-                            TextButton(text = "删除", onClick = { if (!busy) pendingDelete = pkg })
+                            ThemeActionButton(text = "设置", onClick = { settingsThemeId = pkg.prefId })
+                            ThemeActionButton(text = "删除", onClick = { if (!busy) pendingDelete = pkg })
                         },
                         onPreviewClick = { zoomTheme = pkg }
                     ) {
@@ -562,10 +563,11 @@ private fun ThemeSettingsScreen(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(text = "取消", onClick = { showFontDialog = false })
+                    ThemeActionButton(text = "取消", onClick = { showFontDialog = false })
                     Spacer(Modifier.width(8.dp))
-                    TextButton(
+                    ThemeActionButton(
                         text = "确定",
+                        primary = true,
                         onClick = {
                             val parsed = fontText.toIntOrNull() ?: fontSlider.roundToInt()
                             ThemePrefs.setFontPercentFor(

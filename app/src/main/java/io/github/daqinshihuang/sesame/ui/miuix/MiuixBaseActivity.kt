@@ -123,8 +123,12 @@ open class MiuixBaseActivity : AppCompatActivity() {
                         onSurfaceContainerHighest = p.textPrimary,
                         outline = p.outline,
                         dividerLine = p.outline,
-                        secondaryContainer = p.outline,
+                        primaryContainer = p.selectedGreen.copy(alpha = if (hostStyle.dark) 0.30f else 0.18f),
+                        onPrimaryContainer = p.textPrimary,
+                        secondaryContainer = p.selectedGreen.copy(alpha = if (hostStyle.dark) 0.30f else 0.18f),
                         onSecondaryContainer = p.textPrimary,
+                        tertiaryContainer = p.selectedGreen.copy(alpha = if (hostStyle.dark) 0.30f else 0.18f),
+                        onTertiaryContainer = p.textPrimary,
                         sliderKeyPoint = p.selectedGreen,
                         sliderBackground = p.outline
                     )

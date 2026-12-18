@@ -17,6 +17,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.clickable
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.glass.glassPanel
@@ -279,5 +286,45 @@ fun resolveThemeColor(value: String?, palette: ThemePalette, fallback: Color): C
         "outline" -> palette.outline
         "error" -> palette.error
         else -> fallback
+    }
+}
+
+/** 主题设置/弹窗按钮：声明式主题生效时使用主题自己的按钮颜色与圆角，经典主题回退 Miuix 按钮 */
+@Composable
+fun ThemeActionButton(
+    text: String,
+    onClick: () -> Unit,
+    primary: Boolean = false,
+    enabled: Boolean = true
+) {
+    val style = LocalHostThemeStyle.current
+    if (style == null) {
+        top.yukonga.miuix.kmp.basic.TextButton(text = text, onClick = onClick)
+        return
+    }
+    val p = style.palette
+    val bg = when {
+        !enabled -> p.outline
+        primary -> p.selectedGreen
+        else -> p.pillBackground
+    }
+    val fg = when {
+        !enabled -> p.textMuted
+        primary -> if (style.dark) p.background else Color.White
+        else -> p.pillText
+    }
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(style.tokens.smallCardRadiusDp.dp))
+            .background(bg)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = text,
+            style = TextStyle(fontSize = 14.sp, color = fg, fontWeight = FontWeight.SemiBold),
+            maxLines = 1
+        )
     }
 }

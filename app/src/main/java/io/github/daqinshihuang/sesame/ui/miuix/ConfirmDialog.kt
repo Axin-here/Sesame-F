@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
+import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,9 +49,9 @@ fun ConfirmDialog(
                 Text(text, color = MiuixTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(text = "取消", onClick = onDismiss)
+                    ThemeActionButton(text = "取消", onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
-                    TextButton(text = "确定", onClick = onConfirm)
+                    ThemeActionButton(text = "确定", onClick = onConfirm, primary = true)
                 }
             }
         }
