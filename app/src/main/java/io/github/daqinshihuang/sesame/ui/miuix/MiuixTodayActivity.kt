@@ -149,18 +149,15 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                             .thenByDescending { it.at }
                     )
                 if (modules.isEmpty()) {
-                    ArrowPreference(title = "暂无执行记录", summary = emptyHint(report, error, loading))
+                    CompactRow(title = "暂无执行记录", value = emptyHint(report, error, loading))
                 } else {
-                    modules.take(MAX_MODULES).forEach { module ->
-                        ArrowPreference(
+                    // 全部列出，不做折叠：用两行紧凑排版代替带箭头的列表项，
+                    // 十几项也就一屏多一点，不会为了省高度把信息藏起来
+                    modules.forEach { module ->
+                        CompactRow(
                             title = module.name,
-                            summary = moduleSummary(module)
-                        )
-                    }
-                    if (modules.size > MAX_MODULES) {
-                        ArrowPreference(
-                            title = "还有 ${modules.size - MAX_MODULES} 个模块未显示",
-                            summary = "完整记录见日志页"
+                            value = compactModuleValue(module),
+                            valueColor = moduleColor(module)
                         )
                     }
                 }
@@ -171,19 +168,29 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
             CardColumn {
                 val cooldowns = report?.cooldowns.orEmpty()
                 if (cooldowns.isEmpty()) {
-                    ArrowPreference(title = "当前没有接口冷却", summary = "命中限流/繁忙后，对应接口会在这里倒计时")
+                    CompactRow(title = "当前没有接口冷却", value = "命中限流/繁忙后在这里倒计时")
                 } else {
-                    cooldowns.take(MAX_COOLDOWNS).forEach { cooldown ->
-                        ArrowPreference(
-                            title = cooldown.name,
-                            summary = "还剩 ${minutesOf(cooldown.remainMs)} 分钟"
-                        )
-                    }
-                    if (cooldowns.size > MAX_COOLDOWNS) {
-                        ArrowPreference(
-                            title = "还有 ${cooldowns.size - MAX_COOLDOWNS} 个接口在冷却",
-                            summary = "未过期的冷却才会列出"
-                        )
+                    // 两列排布：冷却条目多时高度减半，读数也更集中
+                    cooldowns.chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth()) {
+                            pair.forEach { cooldown ->
+                                Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                    Text(
+                                        text = cooldownLabel(cooldown.name),
+                                        color = MiuixTheme.colorScheme.onBackground,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        text = "还剩 ${minutesOf(cooldown.remainMs)} 分钟",
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -192,9 +199,9 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
             SmallTitle(text = "今日次数")
             CardColumn {
                 val total = report?.gameTaskToday ?: 0
-                ArrowPreference(
-                    title = if (total < 0) "读取失败" else "游戏/链接任务 ${total} 次",
-                    summary = if (total < 0) "宿主未能读取状态文件" else "按账号持久化，次日本地清零"
+                CompactRow(
+                    title = if (total < 0) "读取失败" else "游戏/链接任务 $total 次",
+                    value = if (total < 0) "宿主未能读取状态文件" else "按账号持久化，次日本地清零"
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -209,11 +216,95 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
     }
 }
 
-/** 模块列表最多展示这么多条，超出折叠提示，避免一屏堆几十行 */
-private const val MAX_MODULES = 12
+/**
+ * 概览里的普通信息行：左边标题、右边状态。
+ * <p>这些行都不可点击，所以不用 ArrowPreference——右侧的箭头会让人以为能点进去。
+ * 行高比偏好项更紧（上下 6dp），把屏幕留给「全部列出」。
+ */
+@Composable
+private fun CompactRow(
+    title: String,
+    value: String,
+    valueColor: Color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = MiuixTheme.colorScheme.onBackground,
+            fontSize = 14.sp,
+            modifier = Modifier.weight(1f)
+        )
+        if (value.isNotBlank()) {
+            Text(
+                text = value,
+                color = valueColor,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
 
-/** 冷却同理：宿主最多给 20 条，这里只露最紧要的几条 */
-private const val MAX_COOLDOWNS = 8
+/** 模块状态的颜色：运行中用主色，异常用 error，跳过/完成用次要色 */
+@Composable
+private fun moduleColor(module: TodayReportClient.Module): Color = when (module.state) {
+    "running" -> MiuixTheme.colorScheme.primary
+    "failed", "cancelled" -> MiuixTheme.colorScheme.error
+    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+}
+
+/** 紧凑版模块状态：运行中只写状态，其它把时间、耗时、跳过原因串在右侧 */
+private fun compactModuleValue(module: TodayReportClient.Module): String {
+    val parts = ArrayList<String>(4)
+    when (module.state) {
+        "running" -> parts.add("运行中")
+        "done" -> parts.add("已完成")
+        "failed" -> parts.add("异常结束")
+        "cancelled" -> parts.add("已中断")
+        "skipped" -> parts.add("未执行")
+        else -> parts.add(module.state.ifBlank { "未知" })
+    }
+    if (module.state != "running" && module.at > 0) {
+        parts.add(timeOf(module.at))
+    }
+    if (module.costMs > 0) {
+        parts.add(costOf(module.costMs))
+    }
+    module.reason.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+    return parts.joinToString("・")
+}
+
+/**
+ * 接口冷却的中文说明。
+ * <p>宿主侧记录的是 RPC 方法名（如 {@code com.alipay.antfarm.receiveFarmTaskAward}），
+ * 直接展示英文没人看得懂；这里按关键字归类，认不出的只保留方法名最后一段。
+ */
+private fun cooldownLabel(raw: String): String {
+    val name = raw.substringAfterLast('.')
+    val lower = raw.lowercase(Locale.ROOT)
+    return when {
+        lower.contains("receivefarmaward") || lower.contains("receive") && lower.contains("award") -> "庄园领奖"
+        lower.contains("tasktrigger") -> "任务领奖"
+        lower.contains("taskquery") -> "任务列表"
+        lower.contains("sign") -> "签到"
+        lower.contains("enterfamily") -> "家庭任务"
+        lower.contains("kitchen") -> "小鸡大厨"
+        lower.contains("orchard") -> "农场"
+        lower.contains("farm") -> "庄园"
+        lower.contains("forest") -> "森林"
+        lower.contains("energy") -> "能量收取"
+        lower.contains("friend") -> "好友"
+        lower.contains("member") -> "会员"
+        lower.contains("sports") -> "运动"
+        lower.contains("game") -> "游戏中心"
+        lower.contains("transfer") || lower.contains("pay") -> "支付"
+        else -> name.ifBlank { raw }
+    }
+}
 
 /** 顶部状态点颜色：异常/限停用 error，正常用主色，加载中与无数据用次要色 */
 @Composable

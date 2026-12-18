@@ -134,16 +134,6 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
             }
             Spacer(Modifier.height(12.dp))
 
-            SmallTitle(text = "状态")
-            CardColumn {
-                ArrowPreference(
-                    title = "今日概览",
-                    summary = "限停原因、各模块最近执行、接口冷却与今日次数",
-                    onClick = { context.startActivity(Intent(context, MiuixTodayActivity::class.java)) }
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-
             SmallTitle(text = "其他")
             CardColumn {
                 ArrowPreference(
