@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -172,6 +174,15 @@ object LiquidGlass {
     val glassActive: Boolean
         get() = effectiveLevel != GlassLevel.OFF
 
+    /**
+     * 是否允许录制背景层做实时磨砂。
+     * <p>只有 API 31+ 能真正模糊；更低的版本即使录了也只能画出未模糊的整页快照，
+     * 等于每帧多录一遍列表却得不到效果。低端机同样不录——整页录制是滑动掉帧的主因，
+     * 这里用不透明的表面色换流畅（设置里的玻璃档位仍然生效，只是不再采样背景）。
+     */
+    var backdropSampling by mutableStateOf(true)
+        private set
+
     /** Monet 动态取色；默认开启（Android 12 以下无效） */
     var monetEnabled by mutableStateOf(true)
         private set
@@ -185,6 +196,14 @@ object LiquidGlass {
         Build.VERSION.SDK_INT >= 33 && runCatching { isRuntimeShaderSupported() }.getOrDefault(false)
     }
 
+    /**
+     * 是否真的走官方真玻璃管线。
+     * <p>低端机即使硬件支持也退回半透明渐变：整页模糊 + 折射的 GPU 开销会把切页/滑动拖慢，
+     * 这里按「牺牲观感保流畅」处理，设置里的档位仍然可调，只是不再启用真玻璃。
+     */
+    val realGlassSupported: Boolean
+        get() = supported && backdropSampling
+
     /** 设备是否支持 Monet 动态取色（Android 12+） */
     val monetSupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -192,17 +211,26 @@ object LiquidGlass {
     fun ensureLoaded(context: Context) {
         if (loaded) return
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        level = if (sp.contains(KEY_LEVEL)) {
-            GlassLevel.fromCode(sp.getInt(KEY_LEVEL, GlassLevel.ENHANCED.code))
+        // 低端机默认标准档：增强档要真实折射与光照，是这些设备上最贵的一段绘制
+        val defaultLevel = if (io.github.daqinshihuang.sesame.util.DevicePerf.isLowEnd(context)) {
+            GlassLevel.STANDARD
         } else {
-            // 旧版只有开/关：开 → 增强档（低版本会自动降为标准），关 → 关闭档
-            val migrated = if (sp.getBoolean(KEY_ENABLED, true)) GlassLevel.ENHANCED else GlassLevel.OFF
+            GlassLevel.ENHANCED
+        }
+        level = if (sp.contains(KEY_LEVEL)) {
+            GlassLevel.fromCode(sp.getInt(KEY_LEVEL, defaultLevel.code))
+        } else {
+            // 旧版只有开/关：开 → 默认档（低版本会自动降为标准），关 → 关闭档
+            val migrated = if (sp.getBoolean(KEY_ENABLED, true)) defaultLevel else GlassLevel.OFF
             sp.edit().putInt(KEY_LEVEL, migrated.code).apply()
             migrated
         }
         monetEnabled = sp.getBoolean(KEY_MONET, true)
         refraction = GlassRefraction.fromCode(sp.getInt(KEY_REFRACTION, GlassRefraction.MEDIUM.code))
         floatingNavEnabled = sp.getBoolean(KEY_FLOATING_NAV, true)
+        // 低版本没有真实的背景模糊、低端机录整页会掉帧：这两种情况都不再采样背景
+        backdropSampling = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && !io.github.daqinshihuang.sesame.util.DevicePerf.isLowEnd(context)
         loaded = true
     }
 
@@ -318,7 +346,8 @@ fun GlassCardColumn(
     val glass = level != GlassLevel.OFF
     val backdrop = LocalLiquidGlassBackdrop.current
     val hostStyle = LocalHostThemeStyle.current
-    val realGlass = glass && backdrop != null && LiquidGlass.supported
+    val realGlass = glass && backdrop != null && LiquidGlass.realGlassSupported
+
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
     val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
@@ -630,8 +659,9 @@ fun FloatingGlassNavBar(
     val scheme = MiuixTheme.colorScheme
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
-    val realGlass = glass && backdrop != null && LiquidGlass.supported
+    val realGlass = glass && backdrop != null && LiquidGlass.realGlassSupported
     val darkGlass = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
+
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val shape = remember { RoundedCornerShape(percent = 50) }
     val density = LocalDensity.current
@@ -676,6 +706,8 @@ fun FloatingGlassNavBar(
 
     Box(
         modifier = modifier
+            // 先夹住上限再 fillMaxWidth：手机不变，平板/横屏下胶囊不会被拉到整屏宽
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
             .height(64.dp)
             // 按压/滑动时整栏做轻微跟随膨胀（约 2%），选中胶囊再放大得更多。
@@ -724,6 +756,8 @@ fun FloatingGlassNavBar(
         var rowSize by remember { mutableStateOf(IntSize.Zero) }
         var rowPosInBar by remember { mutableStateOf(Offset.Zero) }
         var dragIndex by remember { mutableStateOf<Int?>(null) }
+        // 交互光斑的横向位置（栏内像素）；NaN 表示当前没有按压，光斑落回胶囊中心
+        var highlightX by remember { mutableFloatStateOf(Float.NaN) }
         val activeIndex = dragIndex ?: selectedIndex
 
         // 外部选中变化驱动液滴：首帧吸附，之后动画；拖动中忽略，避免被页面切换拽走
@@ -745,6 +779,7 @@ fun FloatingGlassNavBar(
                 surfaceTint = scheme.surface,
                 backdrop = if (realGlass) backdrop else null,
                 canRefract = canRefract,
+                highlightX = highlightX.takeIf { !it.isNaN() },
             )
         }
 
@@ -803,6 +838,7 @@ fun FloatingGlassNavBar(
                                     val downIndex = (downX / tabWidth)
                                         .toInt().coerceIn(0, items.size - 1)
                                     dropletState.onPress(dropletScope, downIndex)
+                                    highlightX = downX
                                     var dragging = false
                                     var lastX = downX
                                     var lastT = down.uptimeMillis
@@ -811,6 +847,7 @@ fun FloatingGlassNavBar(
                                         val change = event.changes.firstOrNull() ?: break
                                         if (event.type == PointerEventType.Move) {
                                             val x = change.position.x
+                                            highlightX = x
                                             val dx = x - downX
                                             val dy = change.position.y - downY
                                             if (!dragging) {
@@ -820,6 +857,7 @@ fun FloatingGlassNavBar(
                                                     }
                                                     abs(dy) > touchSlop -> {
                                                         // 纵向交给页面滚动，不抢占、不切页
+                                                        highlightX = Float.NaN
                                                         dropletState.onReleaseTap(dropletScope)
                                                         return@awaitPointerEventScope
                                                     }
@@ -842,6 +880,7 @@ fun FloatingGlassNavBar(
                                             }
                                         } else {
                                             // Release / Cancel：结束本次手势
+                                            highlightX = Float.NaN
                                             if (dragging) {
                                                 val nearest = (dragIndex
                                                     ?: dropletState.position.roundToInt())
@@ -879,7 +918,7 @@ fun FloatingGlassNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(vertical = 7.dp)
+                        .padding(vertical = 4.dp)
                 ) {
                     Column(
                         modifier = Modifier.matchParentSize(),
@@ -924,6 +963,7 @@ private fun DropletOverlay(
     surfaceTint: Color,
     backdrop: Backdrop?,
     canRefract: Boolean,
+    highlightX: Float?,
 ) {
     val density = LocalDensity.current
     val darkGlass = surfaceTint.luminance() < 0.35f
@@ -934,7 +974,11 @@ private fun DropletOverlay(
     val vInset = with(density) { GlassSpringSpec.CAPSULE_V_INSET_DP.dp.toPx() }
     val dropletW = tabWidth - hInset * 2f
     val dropletH = rowSize.height.toFloat() - vInset * 2f
-    val realGlass = glass && backdrop != null && LiquidGlass.supported
+    val realGlass = glass && backdrop != null && LiquidGlass.realGlassSupported
+    // 交互光斑：把栏内的手指位置换算成胶囊内的横向坐标；无按压时落在胶囊中心
+    val highlightLocalX = highlightX?.let { x ->
+        x - (rowPosInBar.x + tabWidth * (state.position + 0.5f) - dropletW / 2f)
+    } ?: (dropletW / 2f)
 
     val dropletModifier = if (realGlass) {
         // 液滴只保留轻量折射，不叠官方 Motion 材质与投影，避免浅色主题整片混成黑圈
@@ -979,6 +1023,17 @@ private fun DropletOverlay(
                             ),
                             startY = 0f,
                             endY = size.height * 0.55f
+                        )
+                    )
+                    // 低版本补光：没有着色器时用跟随手指位置的径向白光代替真实光斑
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.30f * p * highlightFactor),
+                                Color.Transparent
+                            ),
+                            center = Offset(highlightLocalX, size.height * 0.5f),
+                            radius = size.height * 1.5f
                         )
                     )
                 }
@@ -1041,8 +1096,16 @@ private fun DropletOverlay(
                             cornerRadius = corner
                         )
                         if (p > 0f) {
+                            // 真实玻璃面也叠一层跟随手指的径向光斑；放在浅亮面之上才看得出位置
                             drawRoundRect(
-                                brush = SolidColor(Color.White.copy(alpha = 0.10f * p * highlightFactor)),
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.34f * p * highlightFactor),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(highlightLocalX, size.height * 0.5f),
+                                    radius = size.height * 1.5f
+                                ),
                                 cornerRadius = corner
                             )
                         }
@@ -1087,7 +1150,8 @@ fun GlassCapsule(
     val scheme = MiuixTheme.colorScheme
     val hostStyle = LocalHostThemeStyle.current
     val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
-    val realGlass = level != GlassLevel.OFF && backdrop != null && LiquidGlass.supported
+    val realGlass = level != GlassLevel.OFF && backdrop != null && LiquidGlass.realGlassSupported
+
     val canRefract = level == GlassLevel.ENHANCED
     val shape = remember { RoundedCornerShape(percent = 50) }
 

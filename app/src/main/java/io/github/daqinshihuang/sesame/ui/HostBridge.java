@@ -27,6 +27,8 @@ public final class HostBridge {
     private static final String ACTION_CONTROL = HOST_PACKAGE + ".sesame_f.control";
     private static final String SP_NAME = "sesame_f_host_bridge";
     private static final String KEY_TOKEN = "token";
+    /** 宿主本地 HTTP 的实际端口：8080 被占用时宿主会换备用端口，配对回包会带过来 */
+    private static final String KEY_PORT = "http_port";
     /** 配对回包的等待窗口：宿主没在跑时没必要一直挂着 receiver */
     private static final long PAIR_TIMEOUT_MS = 10_000L;
 
@@ -44,6 +46,15 @@ public final class HostBridge {
 
     public static boolean isPaired(Context context) {
         return getToken(context) != null;
+    }
+
+    /** 宿主本地 HTTP 端口；未配对或宿主未上报时返回 0，调用方回退默认 8080 */
+    public static int getPort(Context context) {
+        if (context == null) {
+            return 0;
+        }
+        int port = prefs(context).getInt(KEY_PORT, 0);
+        return port > 0 && port <= 65535 ? port : 0;
     }
 
     /**
@@ -100,6 +111,10 @@ public final class HostBridge {
                         return;
                     }
                     prefs(app).edit().putString(KEY_TOKEN, token).apply();
+                    int port = intent.getIntExtra("port", 0);
+                    if (port > 0 && port <= 65535) {
+                        prefs(app).edit().putInt(KEY_PORT, port).apply();
+                    }
                     android.util.Log.i(TAG, "paired with host");
                 } finally {
                     unregisterQuietly(app, this);
@@ -151,6 +166,9 @@ public final class HostBridge {
     private static volatile long lastConfigPushAt = 0L;
     private static final long CONFIG_PUSH_MIN_INTERVAL_MS = 3000L;
 
+    /** 载荷上限：广播 extras 走 Binder，超过 1MB 会抛 TransactionTooLargeException 把模块自己带崩 */
+    private static final int CONFIG_PUSH_MAX_CHARS = 700_000;
+
     /**
      * 把共享目录里的配置文件整包推给宿主。
      * <p>Android 17 上宿主进程可能完全读写不了 {@code Android/media/<宿主>/sesame-F}
@@ -166,18 +184,29 @@ public final class HostBridge {
             return;
         }
         lastConfigPushAt = now;
-        try {
-            org.json.JSONObject files = new org.json.JSONObject();
-            int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
-            if (total == 0) {
-                return;
+        final Context app = context.getApplicationContext();
+        // 收集与发送都放后台：打开账号配置页会让主界面 onPause 触发这里，
+        // 主线程逐个读几十个 json（Android/media 上可能很慢）会卡住界面甚至 ANR。
+        new Thread(() -> {
+            try {
+                org.json.JSONObject files = new org.json.JSONObject();
+                int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
+                if (total == 0) {
+                    return;
+                }
+                String payload = files.toString();
+                if (payload.length() > CONFIG_PUSH_MAX_CHARS) {
+                    // 配置太多时宁可不推：宿主继续用自己目录里的旧配置，也不让广播超限
+                    android.util.Log.w(TAG, "push config skipped, payload too large: " + payload.length());
+                    return;
+                }
+                org.json.JSONObject root = new org.json.JSONObject();
+                root.put("files", files);
+                send(app, "pushConfig", null, null, root.toString(), false);
+            } catch (Throwable t) {
+                android.util.Log.w(TAG, "push config failed", t);
             }
-            org.json.JSONObject root = new org.json.JSONObject();
-            root.put("files", files);
-            send(context, "pushConfig", null, null, root.toString(), false);
-        } catch (Throwable t) {
-            android.util.Log.w(TAG, "push config failed", t);
-        }
+        }, "Sesame-PushConfig").start();
     }
 
     /** 收集配置 json：跳过 log/bak 与超大文件，最多三层目录 */

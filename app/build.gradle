@@ -288,13 +288,17 @@ def sha256Hex = { File file ->
     digest.digest().encodeHex().toString()
 }
 
+// 路径在配置阶段解析成 File：doLast 里再碰 rootProject / layout 会被配置缓存判为不支持
+// （CI 上就是 copyApksToDist 报 invocations of 'rootProject' ... unsupported with the configuration cache）
+def distRootDir = rootProject.layout.projectDirectory.asFile
+def apkOutputDir = layout.buildDirectory.dir("outputs/apk/normal").get().asFile
 def copyApksToDist = tasks.register('copyApksToDist') {
     group = 'verification'
     description = '复制构建出的 APK 到 dist/<分支名>/ 便于验证'
     doLast {
-        def branch = distBranch.get().replace('..', '_').replaceAll('[\\:*?"<>|]', '_')
-        def version = distVersion.replaceAll('[\\/:*?"<>|\\s]', '_')
-        def distDir = rootProject.layout.projectDirectory.dir("dist/${branch}").asFile
+        def branch = distBranch.get().replace('..', '_').replaceAll('[\:*?"<>|]', '_')
+        def version = distVersion.replaceAll('[\/:*?"<>|\s]', '_')
+        def distDir = new File(distRootDir, "dist/${branch}")
         if (!distDir.exists() && !distDir.mkdirs()) {
             throw new GradleException("无法创建 dist 目录: ${distDir}")
         }
@@ -305,7 +309,7 @@ def copyApksToDist = tasks.register('copyApksToDist') {
         }
         def counterChanged = false
         ['debug', 'release'].each { buildType ->
-            def srcDir = layout.buildDirectory.dir("outputs/apk/normal/${buildType}").get().asFile
+            def srcDir = new File(apkOutputDir, buildType)
             if (srcDir.isDirectory()) {
                 srcDir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.apk') }?.each { apk ->
                     String fileName
