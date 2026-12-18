@@ -1,0 +1,192 @@
+package io.github.daqinshihuang.sesame.util;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+import io.github.daqinshihuang.sesame.ui.HostBridge;
+
+/**
+ * 今日概览的取数端：从宿主本地 HTTP 拿一份只读快照。
+ *
+ * <p>这些状态（限停、各模块最近执行、接口冷却、今日次数）都只在宿主进程内存里，
+ * 模块 App 读不到，必须跨进程取。接口和日志拉取一样走回环 + 令牌，
+ * 端口优先用配对时宿主上报的值，失败再按候选端口试。
+ *
+ * <p>只在用户打开页面或点刷新时调用一次，不做轮询。
+ */
+public final class TodayReportClient {
+
+    /** 候选端口：与宿主 ModuleHttpServerManager 的首选/备用保持一致 */
+    private static final int[] PORT_CANDIDATES = {8080, 18081, 18082};
+    /** 响应上限：快照只有几 KB，留足余量但防止异常响应撑爆内存 */
+    private static final int MAX_BODY = 512 * 1024;
+
+    private TodayReportClient() {
+    }
+
+    /** 一份快照 */
+    public static final class Report {
+        public long generatedAt;
+        public String version = "";
+        public String uid = "";
+        public boolean online = true;
+        public boolean suspended;
+        public String suspendKind = "";
+        public String suspendTip = "";
+        public long suspendUntil;
+        /** 今日游戏/链接任务执行总次数；-1 表示宿主未能读到状态文件 */
+        public int gameTaskToday;
+        public final List<Module> modules = new ArrayList<>();
+        public final List<Cooldown> cooldowns = new ArrayList<>();
+    }
+
+    /** 单个模块最近一次执行 */
+    public static final class Module {
+        public String name = "";
+        public String state = "";
+        public long at;
+        public long costMs;
+        public String reason = "";
+    }
+
+    /** 单个接口冷却 */
+    public static final class Cooldown {
+        public String name = "";
+        public long remainMs;
+    }
+
+    /**
+     * 拉取快照。
+     *
+     * @throws SecurityException 令牌失效（宿主私有目录被清过/重新配对过），调用方应清掉本地令牌
+     * @throws Exception         宿主未响应或端口都不通
+     */
+    public static Report fetch(Context context) throws Exception {
+        String token = context == null ? null : HostBridge.getToken(context);
+        if (token == null) {
+            throw new SecurityException("尚未与宿主配对");
+        }
+        Throwable last = null;
+        for (int port : candidatePorts(context)) {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/today")
+                        .openConnection();
+                connection.setConnectTimeout(1500);
+                connection.setReadTimeout(5000);
+                connection.setRequestProperty("Authorization", "Bearer " + token);
+                int code = connection.getResponseCode();
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                    throw new SecurityException("宿主拒绝了令牌");
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    last = new IllegalStateException("HTTP " + code);
+                    continue;
+                }
+                String body = new String(readAll(connection.getInputStream()), "UTF-8");
+                return parse(body);
+            } catch (SecurityException se) {
+                throw se;
+            } catch (Throwable t) {
+                // 端口不对或宿主没在跑：换下一个候选
+                last = t;
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }
+        throw new IllegalStateException(last == null ? "宿主未响应" : "宿主未响应：" + last.getMessage());
+    }
+
+    /** 配对时宿主上报的端口优先，其后补默认候选，去重后依次尝试 */
+    private static List<Integer> candidatePorts(Context context) {
+        Set<Integer> ports = new LinkedHashSet<>();
+        int paired = context == null ? 0 : HostBridge.getPort(context);
+        if (paired > 0 && paired <= 65535) {
+            ports.add(paired);
+        }
+        for (int port : PORT_CANDIDATES) {
+            ports.add(port);
+        }
+        return new ArrayList<>(ports);
+    }
+
+    private static byte[] readAll(InputStream in) throws Exception {
+        try (InputStream input = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+                if (out.size() > MAX_BODY) {
+                    throw new IllegalStateException("快照过大");
+                }
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static Report parse(String body) throws Exception {
+        JSONObject root = new JSONObject(body);
+        Report report = new Report();
+        report.generatedAt = root.optLong("generatedAt", 0L);
+        report.version = root.optString("version", "");
+        report.uid = root.optString("uid", "");
+        report.online = root.optBoolean("online", true);
+
+        JSONObject suspend = root.optJSONObject("suspend");
+        if (suspend != null) {
+            report.suspended = suspend.optBoolean("active", false);
+            report.suspendKind = suspend.optString("kind", "");
+            report.suspendTip = suspend.optString("tip", "");
+            report.suspendUntil = suspend.optLong("until", 0L);
+        }
+
+        JSONArray modules = root.optJSONArray("modules");
+        if (modules != null) {
+            for (int i = 0; i < modules.length(); i++) {
+                JSONObject item = modules.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                Module module = new Module();
+                module.name = item.optString("name", "");
+                module.state = item.optString("state", "");
+                module.at = item.optLong("at", 0L);
+                module.costMs = item.optLong("costMs", 0L);
+                module.reason = item.optString("reason", "");
+                report.modules.add(module);
+            }
+        }
+
+        JSONArray cooldowns = root.optJSONArray("cooldowns");
+        if (cooldowns != null) {
+            for (int i = 0; i < cooldowns.length(); i++) {
+                JSONObject item = cooldowns.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                Cooldown cooldown = new Cooldown();
+                cooldown.name = item.optString("name", "");
+                cooldown.remainMs = item.optLong("remainMs", 0L);
+                report.cooldowns.add(cooldown);
+            }
+        }
+
+        JSONObject counters = root.optJSONObject("counters");
+        report.gameTaskToday = counters == null ? 0 : counters.optInt("gameTaskToday", 0);
+        return report;
+    }
+}

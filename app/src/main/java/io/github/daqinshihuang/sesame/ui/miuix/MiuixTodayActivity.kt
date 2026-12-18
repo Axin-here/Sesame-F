@@ -1,0 +1,237 @@
+package io.github.daqinshihuang.sesame.ui.miuix
+
+import android.os.Bundle
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.daqinshihuang.sesame.util.TodayReportClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 今日概览：把「为什么没动」从翻日志变成一眼可见。
+ *
+ * <p>数据由宿主 `/today` 只读快照提供（限停、各模块最近执行、接口冷却、今日次数），
+ * 本页只在进入时拉一次、以及用户点「刷新」时再拉，不做轮询——这些是快照状态，
+ * 每秒刷新只会白耗电，还会让低端机在页面里发烫。
+ */
+class MiuixTodayActivity : MiuixBaseActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setAppContent {
+            TodayReportScreen(this)
+        }
+    }
+}
+
+@Composable
+fun TodayReportScreen(activity: MiuixTodayActivity) {
+    val scope = rememberCoroutineScope()
+    var report by remember { mutableStateOf<TodayReportClient.Report?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+
+    fun load() {
+        if (loading) {
+            return
+        }
+        loading = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    TodayReportClient.fetch(activity) to null
+                } catch (t: Throwable) {
+                    null to (t.message ?: t.javaClass.simpleName)
+                }
+            }
+            report = result.first
+            error = result.second
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { load() }
+
+    Scaffold(
+        topBar = {
+            LogTopBar(
+                title = "今日概览",
+                onBack = { activity.finish() }
+            )
+        },
+        containerColor = MiuixTheme.colorScheme.surface
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            SmallTitle(text = "状态")
+            CardColumn {
+                ArrowPreference(
+                    title = statusTitle(report, error, loading),
+                    summary = statusSummary(report, error, loading)
+                )
+                ArrowPreference(
+                    title = if (loading) "刷新中…" else "刷新",
+                    summary = "进入页面自动拉取一次，之后点这里手动刷新",
+                    onClick = { load() }
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "模块（本次启动以来）")
+            CardColumn {
+                val modules = report?.modules.orEmpty()
+                if (modules.isEmpty()) {
+                    ArrowPreference(title = "暂无执行记录", summary = emptyHint(report, error, loading))
+                } else {
+                    modules.forEach { module ->
+                        ArrowPreference(
+                            title = module.name,
+                            summary = moduleSummary(module)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "接口冷却")
+            CardColumn {
+                val cooldowns = report?.cooldowns.orEmpty()
+                if (cooldowns.isEmpty()) {
+                    ArrowPreference(title = "当前没有接口冷却", summary = "命中限流/繁忙后，对应接口会在这里倒计时")
+                } else {
+                    cooldowns.forEach { cooldown ->
+                        ArrowPreference(
+                            title = cooldown.name,
+                            summary = "还剩 ${minutesOf(cooldown.remainMs)} 分钟"
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "今日次数")
+            CardColumn {
+                val total = report?.gameTaskToday ?: 0
+                ArrowPreference(
+                    title = if (total < 0) "读取失败" else "游戏/链接任务 ${total} 次",
+                    summary = if (total < 0) "宿主未能读取状态文件" else "按账号持久化，次日本地清零"
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "说明：数据来自宿主内存快照，进程重启后从零开始；「未执行」代表本次启动以来没有跑过。",
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** 顶部状态：优先报错误，其次是限停/离线，最后才是正常 */
+private fun statusTitle(
+    report: TodayReportClient.Report?,
+    error: String?,
+    loading: Boolean
+): String = when {
+    error != null -> "宿主未响应"
+    loading && report == null -> "读取中…"
+    report == null -> "暂无数据"
+    report.suspended -> "风控限停中"
+    !report.online -> "宿主离线"
+    else -> "正常"
+}
+
+private fun statusSummary(
+    report: TodayReportClient.Report?,
+    error: String?,
+    loading: Boolean
+): String = when {
+    error != null -> error
+    loading && report == null -> "正在向宿主请求快照"
+    report == null -> "请确认宿主在线并已配对"
+    report.suspended -> {
+        val until = if (report.suspendUntil > 0) "，至 ${timeOf(report.suspendUntil)}" else ""
+        report.suspendTip.ifBlank { "已暂停全部任务" } + until
+    }
+    !report.online -> "宿主处于离线状态，任务不会执行"
+    else -> buildString {
+        append("模块版本 ").append(report.version.ifBlank { "未知" })
+        if (report.generatedAt > 0) {
+            append("・更新于 ").append(timeOf(report.generatedAt))
+        }
+    }
+}
+
+private fun emptyHint(
+    report: TodayReportClient.Report?,
+    error: String?,
+    loading: Boolean
+): String = when {
+    error != null -> "取不到数据，无法判断"
+    loading -> "读取中…"
+    report != null && !report.online -> "宿主离线，任务未执行"
+    else -> "本次启动以来还没有模块跑过，或宿主刚重启"
+}
+
+private fun moduleSummary(module: TodayReportClient.Module): String {
+    val state = when (module.state) {
+        "running" -> "运行中"
+        "done" -> "已完成"
+        "failed" -> "异常结束"
+        "cancelled" -> "已中断"
+        "skipped" -> "未执行"
+        else -> module.state.ifBlank { "未知" }
+    }
+    val time = if (module.at > 0) timeOf(module.at) else "--"
+    val cost = if (module.costMs > 0) "・${costOf(module.costMs)}" else ""
+    val reason = module.reason.takeIf { it.isNotBlank() }?.let { "・$it" } ?: ""
+    return "$state・$time$cost$reason"
+}
+
+private fun timeOf(ms: Long): String =
+    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ms))
+
+private fun costOf(ms: Long): String {
+    val seconds = ms / 1000.0
+    return if (seconds < 60) {
+        String.format(Locale.ROOT, "%.1f秒", seconds)
+    } else {
+        "${(seconds / 60).toInt()}分${(seconds % 60).toInt()}秒"
+    }
+}
+
+private fun minutesOf(remainMs: Long): Long = (remainMs / 60_000L).coerceAtLeast(1L)

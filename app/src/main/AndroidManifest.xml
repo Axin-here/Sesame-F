@@ -126,6 +126,12 @@
             android:resizeableActivity="true"
             tools:targetApi="n" />
 
+        <activity
+            android:name=".ui.miuix.MiuixTodayActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            tools:targetApi="n" />
+
         <!-- 云备份触发：每日闹钟（本地令牌校验）、宿主任务结束请求（配对令牌校验）、开机补排 -->
         <receiver
             android:name=".ui.CloudBackupReceiver"
