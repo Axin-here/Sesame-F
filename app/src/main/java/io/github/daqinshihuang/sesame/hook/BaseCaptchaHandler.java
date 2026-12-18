@@ -52,7 +52,7 @@ public abstract class BaseCaptchaHandler {
      */
     public boolean handleActivity(Activity activity, SimpleViewImage root) {
         try {
-            return handleSlideCaptcha(activity);
+            return handleSlideCaptcha(activity, root);
         } catch (Exception e) {
             Log.record("滑动验证⚠️处理验证码页面时发生异常: " + e);
             return false;
@@ -60,16 +60,16 @@ public abstract class BaseCaptchaHandler {
     }
     
     @SuppressLint("SuspiciousIndentation")
-    private boolean handleSlideCaptcha(Activity activity) {
+    private boolean handleSlideCaptcha(Activity activity, SimpleViewImage activityRoot) {
         if (!captchaProcessingMutex.tryLock()) {
             return true; // 返回 true 告知上层已处理，避免重试
         }
         try {
-            SimpleViewImage slideTextInDialog = findSlideTextInDialog();
-            if (slideTextInDialog == null) {
+            SimpleViewImage slideText = findSlideText(activityRoot, true);
+            if (slideText == null) {
                 return false; // 未找到关键视图，返回 false 让其他处理器尝试
             }
-            Log.record("滑动验证⚠️发现滑动验证文本:" + slideTextInDialog.getText()+"");
+            Log.record("滑动验证⚠️发现滑动验证文本:" + slideText.getText()+"");
             try {
                 Thread.sleep(500L); // 等待界面稳定
             } catch (InterruptedException e) {
@@ -78,7 +78,7 @@ public abstract class BaseCaptchaHandler {
                 return false;
             }
             // 执行滑动验证
-            return performSlideAndVerify(activity, slideTextInDialog);
+            return performSlideAndVerify(activity, slideText, activityRoot);
         } catch (Exception e) {
             Log.record("滑动验证⚠️处理滑动验证码时发生错误: " + e);
             return false;
@@ -93,7 +93,11 @@ public abstract class BaseCaptchaHandler {
      * @param slideTextView "向右滑动验证"文本的视图图像，作为查找滑块的锚点。
      * @return 如果验证码成功解除返回 true，否则返回 false。
      */
-    private boolean performSlideAndVerify(Activity activity, SimpleViewImage slideTextView) {
+    private boolean performSlideAndVerify(
+            Activity activity,
+            SimpleViewImage slideTextView,
+            SimpleViewImage activityRoot
+    ) {
         View sliderView = ViewHierarchyAnalyzer.findActualSliderView(slideTextView);
         if (sliderView == null) {
             Log.record("滑动验证⚠️未能找到可操作的滑块视图，滑动无法执行。");
@@ -133,7 +137,7 @@ public abstract class BaseCaptchaHandler {
             return false;
         }
         
-        if (checkCaptchaTextGone()) {
+        if (checkCaptchaTextGone(activityRoot)) {
             return true;
         } else {
             return false;
@@ -221,25 +225,41 @@ public abstract class BaseCaptchaHandler {
      * 检查验证码验证文本是否已从视图中消失。
      * @return 如果文本已消失返回 true，如果仍然存在返回 false。
      */
-    private boolean checkCaptchaTextGone() {
-        SimpleViewImage slideTextInDialog = findSlideTextInDialog();
-        if (slideTextInDialog == null) {
-            return true;
-        } else {
-            return false;
-        }
+    private boolean checkCaptchaTextGone(SimpleViewImage activityRoot) {
+        return findSlideText(activityRoot, false) == null;
     }
     
     /**
-     * 在对话框视图中查找滑动验证文本。
-     * @return 如果找到则返回文本视图的 SimpleViewImage，否则返回 null。
+     * 先查 Dialog/WindowManager 顶层窗口，再回退到 SimplePageManager 传入的 Activity 根视图。
+     * 滑动后的消失检查必须走同一组候选，否则原先只在 Activity 根里的文本会被误判为一直存在。
      */
-    private SimpleViewImage findSlideTextInDialog() {
+    private SimpleViewImage findSlideText(SimpleViewImage activityRoot, boolean logMissing) {
+        int candidateWindowCount = -1;
         try {
-            return SimplePageManager.tryGetTopView(SLIDE_VERIFY_TEXT_XPATH);
+            candidateWindowCount = SimplePageManager.getCandidateWindowCount();
+            SimpleViewImage match = SimplePageManager.tryGetTopView(SLIDE_VERIFY_TEXT_XPATH);
+            if (match != null) {
+                return match;
+            }
         } catch (Exception e) {
-            Log.record("滑动验证⚠️由于异常导致查找验证码文本失败:"+e);
-            return null;
+            Log.record("滑动验证⚠️查找顶层验证码文本失败:" + e);
         }
+
+        if (activityRoot != null) {
+            try {
+                java.util.List<SimpleViewImage> results =
+                        SimpleXpathParser.evaluate(activityRoot, SLIDE_VERIFY_TEXT_XPATH);
+                if (!results.isEmpty()) {
+                    return results.get(0);
+                }
+            } catch (Exception e) {
+                Log.record("滑动验证⚠️回退 Activity 根视图查找验证码文本失败:" + e);
+            }
+        }
+        if (logMissing) {
+            Log.record("滑动验证⚠️未找到滑动验证文本，候选窗口数=" + candidateWindowCount
+                    + "，Activity根视图可用=" + (activityRoot != null));
+        }
+        return null;
     }
 }

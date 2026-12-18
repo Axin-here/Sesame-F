@@ -65,6 +65,8 @@ public class SimplePageManager {
     // 对话框列表会被 hook 线程（写）与模块线程（读）同时访问：
     // CopyOnWriteArrayList 保证遍历期间不会被插入/删除打断（原先 ArrayList 会抛 ConcurrentModificationException）
     private static final List<WeakReference<Dialog>> dialogs = new CopyOnWriteArrayList<>();
+    /** WindowManager 直接添加的独立窗口根视图，覆盖非 Dialog 的 AntUI/PopupWindow 验证层 */
+    private static final List<WeakReference<View>> windowRoots = new CopyOnWriteArrayList<>();
     private static boolean windowMonitorEnabled = false;
     
     /**
@@ -131,32 +133,54 @@ public class SimplePageManager {
         enableWindowMonitoring(null);
     }
     
-    /**
-     * 尝试在对话框中查找视图
-     */
-    @SuppressLint("UseCompatLoadingForDrawables")
-    public static io.github.daqinshihuang.sesame.hook.SimpleViewImage tryGetTopView(String xpath) {
-        // 清理空引用：CopyOnWriteArrayList 的 removeIf 内部按快照处理，不会与其它线程的写入冲突
+    /** 当前可用于文本查找的窗口数量，供验证码处理器写入插件诊断日志。 */
+    public static int getCandidateWindowCount() {
+        return getCandidateWindowRoots().size();
+    }
+
+    /** Dialog 与 WindowManager 根视图按身份去重，避免同一 DecorView 被重复遍历。 */
+    private static List<View> getCandidateWindowRoots() {
+        List<View> roots = new ArrayList<>();
         dialogs.removeIf(ref -> ref.get() == null);
-        
-        for (WeakReference<Dialog> dialogWeakReference : dialogs) {
-            Dialog dialog = dialogWeakReference.get();
+        for (WeakReference<Dialog> ref : dialogs) {
+            Dialog dialog = ref.get();
             if (dialog == null || !dialog.isShowing()) {
                 continue;
             }
             View decorView = dialog.getWindow() != null ? dialog.getWindow().getDecorView() : null;
-            if (decorView == null) {
+            if (decorView != null && !roots.contains(decorView)) {
+                roots.add(decorView);
+            }
+        }
+
+        windowRoots.removeIf(ref -> {
+            View view = ref.get();
+            return view == null || !view.isAttachedToWindow();
+        });
+        for (WeakReference<View> ref : windowRoots) {
+            View view = ref.get();
+            if (view == null || view.getVisibility() != View.VISIBLE || roots.contains(view)) {
                 continue;
             }
-            Log.d(TAG, "  - 对话框: " + dialog.getClass().getName() + ", 正在显示: " + dialog.isShowing());
-            // 整棵树只在「抓包记录」打开时才遍历：一次验证码要反复走 tryGetTopView，
-            // 无条件递归会把每个节点的文本重复刷进日志
+            roots.add(view);
+        }
+        return roots;
+    }
+
+    /** 在所有已捕获的顶层窗口中查找视图，不再局限于 android.app.Dialog。 */
+    @SuppressLint("UseCompatLoadingForDrawables")
+    public static io.github.daqinshihuang.sesame.hook.SimpleViewImage tryGetTopView(String xpath) {
+        for (View rootView : getCandidateWindowRoots()) {
+            Log.d(TAG, "  - 候选窗口: " + rootView.getClass().getName()
+                    + ", 已附着: " + rootView.isAttachedToWindow());
+            // 整棵树只在「抓包记录」打开时才遍历，避免反复刷节点日志
             if (AppConfig.INSTANCE.getEnableDebugLog()) {
-                debugPrintAllTextViews(decorView, 0);
+                debugPrintAllTextViews(rootView, 0);
             }
-            
-            io.github.daqinshihuang.sesame.hook.SimpleViewImage viewImage = new io.github.daqinshihuang.sesame.hook.SimpleViewImage(decorView);
-            ArrayList<io.github.daqinshihuang.sesame.hook.SimpleViewImage> results = (ArrayList<SimpleViewImage>) SimpleXpathParser.evaluate(viewImage, xpath);
+            io.github.daqinshihuang.sesame.hook.SimpleViewImage viewImage =
+                    new io.github.daqinshihuang.sesame.hook.SimpleViewImage(rootView);
+            List<io.github.daqinshihuang.sesame.hook.SimpleViewImage> results =
+                    SimpleXpathParser.evaluate(viewImage, xpath);
             if (!results.isEmpty()) {
                 return results.get(0);
             }
@@ -245,6 +269,45 @@ public class SimplePageManager {
     }
     
     /**
+     * 捕获 WindowManager 直接添加的根视图。AntUI 验证层不一定经过 Dialog 构造函数，
+     * 只 hook Dialog 会让 tryGetTopView 的候选集合根本不含该验证窗口。
+     */
+    private static void hookWindowManagerAddView() {
+        try {
+            Class<?> windowManagerImplClass = Class.forName("android.view.WindowManagerImpl");
+            CompatHelpers.findAndHookMethod(
+                    windowManagerImplClass,
+                    "addView",
+                    View.class,
+                    ViewGroup.LayoutParams.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (param.args.length > 0 && param.args[0] instanceof View) {
+                                addWindowRootIfNotExists((View) param.args[0]);
+                            }
+                        }
+                    }
+            );
+            Log.i(TAG, "WindowManager 根视图监控已启用");
+        } catch (Throwable e) {
+            Log.e(TAG, "挂钩 WindowManager.addView 错误: ", e);
+        }
+    }
+
+    private static void addWindowRootIfNotExists(View root) {
+        for (WeakReference<View> ref : windowRoots) {
+            if (ref.get() == root) {
+                return;
+            }
+        }
+        windowRoots.add(new WeakReference<>(root));
+        Log.i(TAG, "已捕获 WindowManager 根视图: " + root.getClass().getName()
+                + ", 总数: " + windowRoots.size());
+        triggerPendingActivityHandler("WindowManager 根视图已添加");
+    }
+
+    /**
      * 挂钩对话框构造函数
      */
     private static void hookDialogConstructor(Class<?>... parameterTypes) {
@@ -280,6 +343,9 @@ public class SimplePageManager {
     private static void enableWindowMonitor() {
         Log.i(TAG, "启用窗口监控被调用，类加载器: " + (mClassLoader != null ? mClassLoader.getClass().getName() : "null"));
         
+        // Dialog 与 WindowManager 两条采集路径都要装：前者保留原行为，后者覆盖独立浮层
+        hookWindowManagerAddView();
+
         // Hook Dialog 不同构造函数
         hookDialogConstructor(Context.class);
         hookDialogConstructor(Context.class, int.class);
