@@ -3,11 +3,13 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.os.Bundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -17,7 +19,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.util.TodayReportClient
@@ -70,7 +74,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                     null to (t.message ?: t.javaClass.simpleName)
                 }
             }
-            report = result.first
+            report = result.first ?: report
             error = result.second
             loading = false
         }
@@ -97,13 +101,40 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
         ) {
             SmallTitle(text = "状态")
             CardColumn {
-                ArrowPreference(
-                    title = statusTitle(report, error, loading),
-                    summary = statusSummary(report, error, loading)
-                )
+                // 状态行单独排版：需要一个带颜色的圆点区分正常/限停/异常，
+                // ArrowPreference 的标题不支持分段着色
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "●",
+                        color = statusColor(report, error, loading),
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = statusTitle(report, error, loading),
+                            color = MiuixTheme.colorScheme.onBackground,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = statusSummary(report, error, loading),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
                 ArrowPreference(
                     title = if (loading) "刷新中…" else "刷新",
-                    summary = "进入页面自动拉取一次，之后点这里手动刷新",
+                    summary = if (error != null && report != null) {
+                        "上次数据仍保留，当前显示的可能已过期"
+                    } else {
+                        "进入页面自动拉取一次，之后点这里手动刷新"
+                    },
                     onClick = { load() }
                 )
             }
@@ -111,14 +142,25 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
             Spacer(Modifier.height(12.dp))
             SmallTitle(text = "模块（本次启动以来）")
             CardColumn {
+                // 运行中的置顶，其余按最近活动倒序：用户最想看「现在在干嘛」
                 val modules = report?.modules.orEmpty()
+                    .sortedWith(
+                        compareByDescending<TodayReportClient.Module> { it.state == "running" }
+                            .thenByDescending { it.at }
+                    )
                 if (modules.isEmpty()) {
                     ArrowPreference(title = "暂无执行记录", summary = emptyHint(report, error, loading))
                 } else {
-                    modules.forEach { module ->
+                    modules.take(MAX_MODULES).forEach { module ->
                         ArrowPreference(
                             title = module.name,
                             summary = moduleSummary(module)
+                        )
+                    }
+                    if (modules.size > MAX_MODULES) {
+                        ArrowPreference(
+                            title = "还有 ${modules.size - MAX_MODULES} 个模块未显示",
+                            summary = "完整记录见日志页"
                         )
                     }
                 }
@@ -131,10 +173,16 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                 if (cooldowns.isEmpty()) {
                     ArrowPreference(title = "当前没有接口冷却", summary = "命中限流/繁忙后，对应接口会在这里倒计时")
                 } else {
-                    cooldowns.forEach { cooldown ->
+                    cooldowns.take(MAX_COOLDOWNS).forEach { cooldown ->
                         ArrowPreference(
                             title = cooldown.name,
                             summary = "还剩 ${minutesOf(cooldown.remainMs)} 分钟"
+                        )
+                    }
+                    if (cooldowns.size > MAX_COOLDOWNS) {
+                        ArrowPreference(
+                            title = "还有 ${cooldowns.size - MAX_COOLDOWNS} 个接口在冷却",
+                            summary = "未过期的冷却才会列出"
                         )
                     }
                 }
@@ -161,14 +209,34 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
     }
 }
 
+/** 模块列表最多展示这么多条，超出折叠提示，避免一屏堆几十行 */
+private const val MAX_MODULES = 12
+
+/** 冷却同理：宿主最多给 20 条，这里只露最紧要的几条 */
+private const val MAX_COOLDOWNS = 8
+
+/** 顶部状态点颜色：异常/限停用 error，正常用主色，加载中与无数据用次要色 */
+@Composable
+private fun statusColor(
+    report: TodayReportClient.Report?,
+    error: String?,
+    loading: Boolean
+): Color = when {
+    error != null -> MiuixTheme.colorScheme.error
+    loading && report == null -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+    report == null -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+    report.suspended || !report.online -> MiuixTheme.colorScheme.error
+    else -> MiuixTheme.colorScheme.primary
+}
+
 /** 顶部状态：优先报错误，其次是限停/离线，最后才是正常 */
 private fun statusTitle(
     report: TodayReportClient.Report?,
     error: String?,
     loading: Boolean
 ): String = when {
-    error != null -> "宿主未响应"
-    loading && report == null -> "读取中…"
+    report == null && error != null -> "宿主未响应"
+    report == null && loading -> "读取中…"
     report == null -> "暂无数据"
     report.suspended -> "风控限停中"
     !report.online -> "宿主离线"
@@ -180,9 +248,10 @@ private fun statusSummary(
     error: String?,
     loading: Boolean
 ): String = when {
-    error != null -> error
-    loading && report == null -> "正在向宿主请求快照"
+    report == null && error != null -> error
+    report == null && loading -> "正在向宿主请求快照"
     report == null -> "请确认宿主在线并已配对"
+    error != null -> "刷新失败：$error（以下为上次数据）"
     report.suspended -> {
         val until = if (report.suspendUntil > 0) "，至 ${timeOf(report.suspendUntil)}" else ""
         report.suspendTip.ifBlank { "已暂停全部任务" } + until
@@ -201,7 +270,8 @@ private fun emptyHint(
     error: String?,
     loading: Boolean
 ): String = when {
-    error != null -> "取不到数据，无法判断"
+    error != null && report == null -> "取不到数据，无法判断"
+    error != null -> "刷新失败，以下是上次数据"
     loading -> "读取中…"
     report != null && !report.online -> "宿主离线，任务未执行"
     else -> "本次启动以来还没有模块跑过，或宿主刚重启"
