@@ -105,15 +105,18 @@ object ThemeStore {
                 withPreview.backgroundDark,
                 withPreview.preview
             ).distinct()
+            val frameworkAssets = listOf("crystal_shield", "crystal_suitcase", "crystal_banner")
+                .flatMap { base -> listOf("$base.webp", "$base.png", "$base.jpg", "$base.jpeg") }
+                .filter { File(tempDir, it).isFile }
             for (name in referenced) {
                 if (!File(tempDir, name).isFile) throw ThemeImportException("主题包缺少引用的文件：$name")
             }
-            withPreview.backgroundLight?.let { validateImage(File(tempDir, it), "浅色背景图") }
-            withPreview.backgroundDark?.let { validateImage(File(tempDir, it), "深色背景图") }
-            withPreview.preview?.let { validateImage(File(tempDir, it), "预览图") }
+            for (name in referenced) validateImage(File(tempDir, name), "主题图片")
+            for (name in frameworkAssets) validateImage(File(tempDir, name), "主题插画")
 
             val allFiles = tempDir.listFiles()?.filter { it.isFile }.orEmpty()
-            val unreferenced = allFiles.firstOrNull { it.name != THEME_JSON_NAME && it.name !in referenced }
+            val allowedExtra = (referenced + frameworkAssets).toSet()
+            val unreferenced = allFiles.firstOrNull { it.name != THEME_JSON_NAME && it.name !in allowedExtra }
             if (unreferenced != null) {
                 throw ThemeImportException("主题包包含未引用的文件：${unreferenced.name}")
             }

@@ -90,7 +90,7 @@ internal fun CrystalOverview(state: String, detail: String, onCheck: () -> Unit,
                 Spacer(Modifier.height(4.dp))
                 Text("今日统计 · $accountCount 个账号合计", fontSize = 12.sp, color = Color.White)
             }
-            Image(painterResource(R.drawable.crystal_shield), null, Modifier.size(86.dp).graphicsLayer {
+            ThemeAssetImage("crystal_shield", Modifier.size(86.dp).graphicsLayer {
                 translationY = -5.dp.toPx() * kotlin.math.sin(motion.value * Math.PI).toFloat()
             })
         }
@@ -194,7 +194,7 @@ internal fun CrystalGuideBanner(open: () -> Unit) {
     val shape = RoundedCornerShape(CrystalPalette.radius)
     Box(Modifier.fillMaxWidth().shadow(10.dp, shape, spotColor = CrystalPalette.link.copy(alpha = .42f))
         .clip(shape).background(CrystalPalette.promotion).clickable(role = Role.Button, onClick = open)) {
-        Image(painterResource(R.drawable.crystal_banner), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        ThemeAssetImage("crystal_banner", Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Row(Modifier.fillMaxWidth().heightIn(min = 74.dp)
             .background(Brush.horizontalGradient(listOf(CrystalPalette.navy.copy(alpha = .70f), Color.Transparent)))
             .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

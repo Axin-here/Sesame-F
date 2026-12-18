@@ -13,6 +13,8 @@
 
 六个包沿用 [schema 2](../主题包格式规范.md)。客户端只识别表中的布局名，布局代码随应用编译。旧客户端使用包里的通用组件树，显示效果会不同。未声明布局名或使用未知值时沿用原版渲染。打开「仅替换首页」后，日志、配置和设置继续走原版页面。
 
-专属首页的历史图表使用此应用在统计刷新时保存的每日合计，缺失日期不补值。图片中的数字是预览示意。每日目标和历史快照分别保存在应用私有的 daily-goals 和 dashboard-days 偏好中，切换这六套主题时共享。
+每个包除原始 `theme.json`、`light.png`、`dark.png`、`preview.png` 外，还带有可选 WebP 插画 `crystal_shield.webp`、`crystal_suitcase.webp`、`crystal_banner.webp`；宿主 APK 不内置这些图片，兼容层从当前激活主题包读取，缺少图片时留空显示。
+
+专属首页的历史图表使用此应用在统计刷新时保存的每日合计，缺失日期不补值。图片中的数字是预览示意。每日目标和历史快照分别保存在应用私有的 `sesame_theme_daily_goals` 和 `sesame_theme_dashboard_days` 偏好中，切换这六套主题时共享。
 
 底栏使用 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 的背景采样库和适配过的导航组件，见 [Apache-2.0 许可](../../licenses/LICENSE-AndroidLiquidGlass.txt)。本地依赖 app/libs/backdrop.aar 的 SHA-256 为 D4A83E9A5303345321BA7C2C09BF1CABED611F17726532BFACB7CD890733B095。

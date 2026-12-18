@@ -42,18 +42,31 @@ internal fun snapshot(a:MiuixMainActivity):DailyTotals? {
     fun value(type:DataType)=s.dataOf(TimeType.DAY,type)
     return DailyTotals(value(DataType.COLLECTED),value(DataType.HELPED),value(DataType.WATERED),value(DataType.WATERINGCOUNT))
 }
+private const val DAYS_PREFS = "sesame_theme_dashboard_days"
+private const val LEGACY_DAYS_PREFS = "dashboard-days"
+
+private fun daysPrefs(c:Context) = c.applicationContext.getSharedPreferences(DAYS_PREFS,0)
+
 internal fun recordDay(c:Context, totals:DailyTotals?) {
     if(totals==null) return
-    val sp=c.getSharedPreferences("dashboard-days",0)
+    val sp=daysPrefs(c)
+    val legacy=c.applicationContext.getSharedPreferences(LEGACY_DAYS_PREFS,0)
+    if(sp.all.isEmpty() && legacy.all.isNotEmpty()) {
+        // 一次性迁移旧版本存于全局偏好的历史快照，之后只写主题命名空间
+        sp.edit().apply { legacy.all.forEach { (k,v) -> if(v is String) putString(k,v) } }.apply()
+    }
     val today=LocalDate.now()
     val editor=sp.edit().putString(today.toString(),totals.values().joinToString(","))
     if(sp.all.size>365) sp.all.keys.filter { it < today.minusDays(365).toString() }.forEach { editor.remove(it) }
     editor.apply()
 }
-internal fun history(c:Context):Map<LocalDate,DailyTotals> =
-    c.getSharedPreferences("dashboard-days",0).all.mapNotNull { (key,raw) ->
+internal fun history(c:Context):Map<LocalDate,DailyTotals> {
+    val scoped=daysPrefs(c).all
+    val source=if(scoped.isNotEmpty()) scoped else c.applicationContext.getSharedPreferences(LEGACY_DAYS_PREFS,0).all
+    return source.mapNotNull { (key,raw) ->
         runCatching {
             val n=raw.toString().split(',').map { it.toInt() }
             LocalDate.parse(key) to DailyTotals(n[0],n[1],n[2],n[3])
         }.getOrNull()
     }.toMap()
+}

@@ -76,8 +76,8 @@ internal fun CrystalHeader(title: String, caption: String, icon: ImageVector) {
                 modifier = Modifier.background(Color.White.copy(alpha = .16f), CircleShape)
                     .padding(horizontal = 10.dp, vertical = 4.dp))
         }
-        Image(painterResource(if (icon == Icons.Rounded.Tune) R.drawable.crystal_suitcase else R.drawable.crystal_shield),
-            null, Modifier.size(74.dp))
+        ThemeAssetImage(if (icon == Icons.Rounded.Tune) "crystal_suitcase" else "crystal_shield",
+            Modifier.size(74.dp))
     }
 }
 
@@ -339,8 +339,8 @@ internal fun RowScope.AccountTool(title: String, summary: String, icon: ImageVec
         }
         Spacer(Modifier.width(4.dp))
         if (icon == Icons.Rounded.Extension || icon == Icons.Rounded.Article) {
-            Image(painterResource(if (warm) R.drawable.crystal_suitcase else R.drawable.crystal_shield),
-                null, Modifier.size(42.dp))
+            ThemeAssetImage(if (warm) "crystal_suitcase" else "crystal_shield",
+                Modifier.size(42.dp))
         } else CrystalGlyph(icon, tone, size = 36.dp)
     }
 }

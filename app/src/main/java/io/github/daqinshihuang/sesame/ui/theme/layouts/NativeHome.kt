@@ -124,7 +124,7 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
                     Column(Modifier.weight(1f)) {
                         Status(state,true,refresh);Gap(10);Hint("今日收取",Color.White);Amount(v?.collected,Color.White)
                     }
-                    Image(painterResource(R.drawable.crystal_shield),null,Modifier.size(119.dp))
+                    ThemeAssetImage("crystal_shield", Modifier.size(119.dp))
                 }
                 Gap(6);Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(.25f)));Gap(10);Metrics(v,true)
             }
@@ -293,7 +293,7 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
             Status(state,false,refresh);Gap(10);Hint("今日收取");Amount(v?.collected)
             Hint("帮收 "+v?.helped.display()+" · 浇水 "+v?.watered.display())
         }
-        Image(painterResource(R.drawable.crystal_suitcase),null,Modifier.fillMaxWidth(.44f).aspectRatio(1f))
+        ThemeAssetImage("crystal_suitcase", Modifier.fillMaxWidth(.44f).aspectRatio(1f))
     }
     Gap()
     @Composable fun tile(i:Int,color:Color,modifier:Modifier,desc:String="") {
@@ -338,8 +338,9 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
 }
 
 @Composable private fun MintPage(a:MiuixMainActivity,v:DailyTotals?,go:(Int)->Unit) {
-    val sp=remember { a.getSharedPreferences("daily-goals",0) }
-    var goals by remember { mutableStateOf(listOf(1500,500,360).mapIndexed { i,n -> sp.getInt("goal$i",n).coerceAtLeast(1) }) }
+    val sp=remember { a.applicationContext.getSharedPreferences("sesame_theme_daily_goals",0) }
+    val legacy=remember { a.applicationContext.getSharedPreferences("daily-goals",0) }
+    var goals by remember { mutableStateOf(listOf(1500,500,360).mapIndexed { i,n -> sp.getInt("goal$i",legacy.getInt("goal$i",n)).coerceAtLeast(1) }) }
     var edit by remember { mutableStateOf(false) }
     val sweep=entrance(goals to v,70)
     val labels=listOf("收取","帮收","浇水")
