@@ -35,7 +35,8 @@ object ThemeParser {
         BINDING_MONET to ThemeSettingType.BOOLEAN,
         BINDING_GLASS_LEVEL to ThemeSettingType.CHOICE,
         BINDING_GLASS_REFRACTION to ThemeSettingType.CHOICE,
-        BINDING_CLASSIC_TEXT_STYLE to ThemeSettingType.CHOICE
+        BINDING_CLASSIC_TEXT_STYLE to ThemeSettingType.CHOICE,
+        BINDING_REPLACE_HOME_ONLY to ThemeSettingType.BOOLEAN
     )
     private val BINDING_VALUES = mapOf(
         BINDING_GLASS_LEVEL to setOf("off", "standard", "enhanced"),
@@ -47,7 +48,8 @@ object ThemeParser {
         BINDING_MONET to "true",
         BINDING_GLASS_LEVEL to "enhanced",
         BINDING_GLASS_REFRACTION to "medium",
-        BINDING_CLASSIC_TEXT_STYLE to "theme"
+        BINDING_CLASSIC_TEXT_STYLE to "theme",
+        BINDING_REPLACE_HOME_ONLY to "false"
     )
 
     /** 允许的声明式组件类型（容器类可带 children） */

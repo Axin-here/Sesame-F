@@ -77,13 +77,15 @@ const val BINDING_MONET = "monet"
 const val BINDING_GLASS_LEVEL = "glassLevel"
 const val BINDING_GLASS_REFRACTION = "glassRefraction"
 const val BINDING_CLASSIC_TEXT_STYLE = "classicTextStyle"
+const val BINDING_REPLACE_HOME_ONLY = "replaceHomeOnly"
 
 val SUPPORTED_SETTING_BINDINGS = listOf(
     BINDING_FLOATING_NAV,
     BINDING_MONET,
     BINDING_GLASS_LEVEL,
     BINDING_GLASS_REFRACTION,
-    BINDING_CLASSIC_TEXT_STYLE
+    BINDING_CLASSIC_TEXT_STYLE,
+    BINDING_REPLACE_HOME_ONLY
 )
 
 enum class ThemeSettingType(val jsonName: String) {

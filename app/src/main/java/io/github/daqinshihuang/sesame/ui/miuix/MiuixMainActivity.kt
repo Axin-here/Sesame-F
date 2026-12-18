@@ -551,7 +551,8 @@ fun MainScreen(activity: MiuixMainActivity) {
 
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val activeTheme = ThemePrefs.activeTheme
-    val declarativeTheme = activeTheme.takeIf { it.isDeclarative }
+    val homeOnlyOverride = ThemePrefs.replaceHomeOnly
+    val declarativeTheme = activeTheme.takeIf { it.isDeclarative && (!homeOnlyOverride || selectedTab == 0) }
     val tabPageId = when (selectedTab) {
         0 -> "home"
         1 -> "logs"

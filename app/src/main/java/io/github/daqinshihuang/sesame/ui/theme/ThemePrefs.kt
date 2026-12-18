@@ -136,9 +136,18 @@ object ThemePrefs {
         )
     }
 
+    /** 仅替换首页：开启后日志/配置/设置等沿用经典主题及其自己的设置 */
+    val replaceHomeOnly: Boolean
+        get() {
+            val pkg = activeTheme
+            if (!pkg.isDeclarative) return false
+            val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_REPLACE_HOME_ONLY } ?: return false
+            return (settingValues[def.key] ?: def.defaultValue) == "true"
+        }
+
     fun hostStyle(dark: Boolean): HostThemeStyle? {
         val pkg = activeTheme
-        if (!pkg.isDeclarative || classicTextStyle != "theme") return null
+        if (!pkg.isDeclarative || replaceHomeOnly || classicTextStyle != "theme") return null
         return HostThemeStyle(
             palette = resolveThemePalette(pkg.tokens, dark),
             dark = dark,
@@ -167,6 +176,8 @@ object ThemePrefs {
         prefs(app).edit().putString(settingKey(theme.prefId, key), normalized).apply()
         if (activeTheme.prefId == theme.prefId) {
             settingValues = settingValues + (key to normalized)
+            applyBindingsToApp(app)
+        } else if (replaceHomeOnly && theme.prefId == THEME_ID_CLASSIC) {
             applyBindingsToApp(app)
         }
     }
@@ -211,13 +222,19 @@ object ThemePrefs {
      * - 主题未声明液态玻璃档位：默认按经典风格关闭玻璃；声明了则用该主题自己的档位/强度。
      */
     private fun applyBindingsToApp(context: Context) {
-        val declared = activeTheme.effectiveSettings().associateBy { it.binding }
+        // 仅替换首页开启时，液态玻璃/底栏/取色按内置经典主题自己的设置生效
+        val source = if (replaceHomeOnly) BuiltInClassicTheme else activeTheme
+        val declared = source.effectiveSettings().associateBy { it.binding }
         fun valueOf(binding: String): String? {
             val def = declared[binding]
             if (def != null) {
-                return settingValues[def.key] ?: settingValueFor(activeTheme, def.key)
+                return if (source.prefId == activeTheme.prefId) {
+                    settingValues[def.key] ?: settingValueFor(source, def.key)
+                } else {
+                    settingValueFor(source, def.key)
+                }
             }
-            return activeTheme.fixedBindings[binding]
+            return source.fixedBindings[binding]
         }
         // 主题声明了底栏/取色才应用；未声明的导入主题不影响系统当前底栏与取色状态
         valueOf(BINDING_FLOATING_NAV)?.toBooleanStrictOrNull()?.let {
