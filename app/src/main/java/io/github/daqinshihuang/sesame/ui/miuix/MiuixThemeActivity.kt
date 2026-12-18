@@ -892,7 +892,7 @@ private fun ThemePreviewBox(theme: ThemePackage, dark: Boolean) {
                 filePath = preview.absolutePath,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit,
-                maxDimension = 512,
+                maxDimension = 1600,
                 fallbackColor = resolveThemePalette(theme.tokens, dark).background
             )
         }

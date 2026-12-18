@@ -172,11 +172,14 @@ object ThemePrefs {
     fun hostStyle(dark: Boolean): HostThemeStyle? {
         val pkg = activeTheme
         if (!pkg.isDeclarative || replaceHomeOnly || classicTextStyle != "theme") return null
+        // 原生布局主题的 background 图片是整页设计稿截图（含插画与示例文字），
+        // 直接铺到经典子页/设置页背景上会和真实内容重叠；经典页面只用主题配色底色。
+        val nativeLayout = io.github.daqinshihuang.sesame.ui.theme.layouts.resolveNativeLayout(pkg) != null
         return HostThemeStyle(
             palette = resolveThemePalette(pkg.tokens, dark),
             dark = dark,
             tokens = pkg.tokens,
-            backgroundPath = pkg.backgroundFile(dark)?.absolutePath
+            backgroundPath = if (nativeLayout) null else pkg.backgroundFile(dark)?.absolutePath
         )
     }
 
