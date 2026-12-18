@@ -93,7 +93,7 @@ import kotlin.math.roundToInt
 class MiuixThemeActivity : MiuixBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setAppContent { ThemeScreen(this) }
+        setAppContent { ThemeSectionFontScale("settings") { ThemeScreen(this) } }
     }
 }
 
@@ -361,12 +361,14 @@ private fun ThemeSettingsScreen(
     val definitions = theme.effectiveSettings()
 
     var showFontDialog by remember { mutableStateOf(false) }
+    var fontDialogSection by remember { mutableStateOf<String?>(null) }
     var fontSlider by remember { mutableFloatStateOf(currentFontPercent.toFloat()) }
     var fontText by remember { mutableStateOf(currentFontPercent.toString()) }
     var choiceDialog by remember { mutableStateOf<ThemeSettingDefinition?>(null) }
 
-    fun openFontDialog() {
-        val current = ThemePrefs.fontPercentFor(theme)
+    fun openFontDialog(section: String? = null) {
+        val current = ThemePrefs.fontPercentFor(theme, section)
+        fontDialogSection = section
         fontText = current.toString()
         fontSlider = current.toFloat()
         showFontDialog = true
@@ -431,10 +433,18 @@ private fun ThemeSettingsScreen(
             SmallTitle(text = "主题设置")
             CardColumn {
                 ArrowPreference(
-                    title = "字体大小",
-                    summary = "${currentFontPercent}%（缩放首页、日志、设置项等全部界面文字，仅属于「${theme.name}」）",
-                    onClick = { openFontDialog() }
+                    title = "全局字体大小",
+                    summary = "${currentFontPercent}%（缩放全部界面文字的基础比例，仅属于「${theme.name}」）",
+                    onClick = { openFontDialog(null) }
                 )
+                listOf("home" to "首页字体", "logs" to "日志字体", "config" to "配置字体", "settings" to "设置字体").forEach { (sec, label) ->
+                    val pct = ThemePrefs.fontPercentFor(theme, sec)
+                    ArrowPreference(
+                        title = label,
+                        summary = "${pct}%（在全局字体基础上单独调整${label.removeSuffix("字体")}界面文字比例）",
+                        onClick = { openFontDialog(sec) }
+                    )
+                }
                 definitions.forEach { def ->
                     when (def.type) {
                         ThemeSettingType.BOOLEAN -> {
@@ -503,14 +513,20 @@ private fun ThemeSettingsScreen(
     if (showFontDialog) {
         DialogBox(onDismiss = { showFontDialog = false }) {
             Text(
-                text = "字体大小",
+                text = when (fontDialogSection) {
+                    "home" -> "首页字体大小"
+                    "logs" -> "日志字体大小"
+                    "config" -> "配置字体大小"
+                    "settings" -> "设置字体大小"
+                    else -> "全局字体大小"
+                },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 color = MiuixTheme.colorScheme.onBackground
             )
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 SliderPreference(
                     title = "缩放比例",
-                    summary = "缩放首页、日志、配置与设置项等全部界面文字（仅当前主题）",
+                    summary = if (fontDialogSection == null) "缩放全部界面文字的基础比例（仅当前主题）" else "在全局字体比例之上，单独缩放该界面文字（仅当前主题）",
                     value = fontSlider,
                     valueRange = THEME_FONT_PERCENT_MIN.toFloat()..THEME_FONT_PERCENT_MAX.toFloat(),
                     valueText = "${fontSlider.roundToInt()}%",
@@ -552,7 +568,8 @@ private fun ThemeSettingsScreen(
                             ThemePrefs.setFontPercentFor(
                                 context,
                                 theme,
-                                parsed.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+                                parsed.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX),
+                                fontDialogSection
                             )
                             showFontDialog = false
                         }

@@ -446,12 +446,14 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setAppContent {
-            LogScreen(
-                this,
-                LogType.fromIntent(intent),
-                onBack = { finish() },
-                categoryDropdown = intent.getBooleanExtra(LogType.EXTRA_CATEGORY_DROPDOWN, false)
-            )
+            ThemeSectionFontScale("logs") {
+                LogScreen(
+                    this,
+                    LogType.fromIntent(intent),
+                    onBack = { finish() },
+                    categoryDropdown = intent.getBooleanExtra(LogType.EXTRA_CATEGORY_DROPDOWN, false)
+                )
+            }
         }
     }
 }

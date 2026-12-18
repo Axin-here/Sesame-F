@@ -3,6 +3,8 @@ package io.github.daqinshihuang.sesame.ui.miuix
 import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +34,7 @@ import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundSampler
 import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
 import io.github.daqinshihuang.sesame.ui.theme.ThemeNode
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
+import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedLogCategory
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatPage
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
@@ -347,4 +350,12 @@ private fun buildEnvironmentRows(
         }) to frameworkDisplay,
         "GitHub 构建校验" to buildText
     )
+}
+
+@Composable
+fun ThemeSectionFontScale(section: String, content: @Composable () -> Unit) {
+    val d = LocalDensity.current
+    val scale = ThemePrefs.sectionFontScale(section)
+    val scaled = remember(d, scale) { Density(d.density, d.fontScale * scale) }
+    CompositionLocalProvider(LocalDensity provides scaled) { content() }
 }

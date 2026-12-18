@@ -23,6 +23,7 @@ object ThemePrefs {
     private const val KEY_ACTIVE_ID = "active_theme_id"
     private const val KEY_BUILTIN_MIGRATED = "builtin_themes_migrated"
     private const val KEY_FONT_PREFIX = "font:"
+    val FONT_SECTIONS = listOf("home", "logs", "config", "settings")
     private const val KEY_SETTING_PREFIX = "setting:"
 
     private var loaded = false
@@ -163,9 +164,15 @@ object ThemePrefs {
     }
 
     /** 读取某个主题自己的字体百分比 */
-    fun fontPercentFor(theme: ThemePackage): Int =
-        (allFontPercents[theme.prefId] ?: theme.defaultFontPercent)
+    fun fontPercentFor(theme: ThemePackage, section: String? = null): Int {
+        val fallback = if (section == null) theme.defaultFontPercent else THEME_FONT_PERCENT_DEFAULT
+        return (allFontPercents[fontValueKey(theme.prefId, section)] ?: fallback)
             .coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+    }
+
+    fun sectionFontScale(section: String): Float =
+        (fontPercent.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX) / 100f) *
+            (fontPercentFor(activeTheme, section) / 100f)
 
     /** 修改某个主题自己的设置项；仅当该主题正在启用时立即应用到界面 */
     fun setSettingFor(context: Context, theme: ThemePackage, key: String, value: String) {
@@ -183,14 +190,12 @@ object ThemePrefs {
     }
 
     /** 修改某个主题自己的字体百分比；仅当该主题正在启用时立即应用到界面 */
-    fun setFontPercentFor(context: Context, theme: ThemePackage, percent: Int) {
+    fun setFontPercentFor(context: Context, theme: ThemePackage, percent: Int, section: String? = null) {
         val app = context.applicationContext
         val clamped = percent.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
-        allFontPercents = allFontPercents + (theme.prefId to clamped)
-        prefs(app).edit().putInt(fontKey(theme.prefId), clamped).apply()
-        if (activeTheme.prefId == theme.prefId) {
-            fontPercent = clamped
-        }
+        allFontPercents = allFontPercents + (fontValueKey(theme.prefId, section) to clamped)
+        prefs(app).edit().putInt(fontKey(theme.prefId, section), clamped).apply()
+        if (activeTheme.prefId == theme.prefId && section == null) fontPercent = clamped
     }
 
     /** 把某个主题自己的字体与设置项清空，恢复主题包/内置定义的默认值 */
@@ -200,7 +205,8 @@ object ThemePrefs {
         for (def in theme.effectiveSettings()) {
             editor.remove(settingKey(theme.prefId, def.key))
         }
-        editor.remove(fontKey(theme.prefId))
+        editor.remove(fontKey(theme.prefId, null))
+        for (section in FONT_SECTIONS) editor.remove(fontKey(theme.prefId, section))
         editor.apply()
         reloadAllThemeValues(app)
         if (activeTheme.prefId == theme.prefId) {
@@ -303,8 +309,12 @@ object ThemePrefs {
                 val stored = sp.getString(settingKey(theme.prefId, def.key), null)
                 values[valueKey(theme.prefId, def.key)] = normalizeValue(def, stored ?: def.defaultValue)
             }
-            val storedFont = sp.getInt(fontKey(theme.prefId), theme.defaultFontPercent)
-            fonts[theme.prefId] = storedFont.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+            val storedFont = sp.getInt(fontKey(theme.prefId, null), theme.defaultFontPercent)
+            fonts[fontValueKey(theme.prefId, null)] = storedFont.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+            for (section in FONT_SECTIONS) {
+                val f = sp.getInt(fontKey(theme.prefId, section), THEME_FONT_PERCENT_DEFAULT)
+                fonts[fontValueKey(theme.prefId, section)] = f.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+            }
         }
         allSettingValues = values
         allFontPercents = fonts
@@ -352,7 +362,11 @@ object ThemePrefs {
 
     private fun settingKey(prefId: String, key: String): String = "$KEY_SETTING_PREFIX$prefId|$key"
 
-    private fun fontKey(prefId: String): String = "$KEY_FONT_PREFIX$prefId"
+    private fun fontKey(prefId: String, section: String? = null): String =
+        if (section == null) "$KEY_FONT_PREFIX$prefId" else "$KEY_FONT_PREFIX$prefId:$section"
+
+    private fun fontValueKey(prefId: String, section: String? = null): String =
+        "$prefId|font|${section ?: ""}"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

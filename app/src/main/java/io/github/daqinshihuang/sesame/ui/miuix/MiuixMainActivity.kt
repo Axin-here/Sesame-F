@@ -609,16 +609,18 @@ fun MainScreen(activity: MiuixMainActivity) {
         if (customPage != null && declarativeTheme != null) {
             // 声明式 UI 主题页面：由主题包 JSON 描述的组件树渲染，与上游 Miuix 页面/配色解耦
             Box(Modifier.fillMaxSize()) {
-                ThemeDeclarativePageHost(
-                    activity = activity,
-                    theme = declarativeTheme,
-                    page = customPage,
-                    onOpenTab = { tab ->
-                        selectedTab = tab
-                        if (tab == 0) activity.refreshStatistics()
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                ThemeSectionFontScale(tabPageId) {
+                    ThemeDeclarativePageHost(
+                        activity = activity,
+                        theme = declarativeTheme,
+                        page = customPage,
+                        onOpenTab = { tab ->
+                            selectedTab = tab
+                            if (tab == 0) activity.refreshStatistics()
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 // 声明式主题页面上方同样保留悬浮底栏（除非该页面被 nav.hideOn 隐藏）
                 if (floatingNav && !hideBottomNav) {
                     FloatingGlassNavBar(
@@ -686,11 +688,12 @@ fun MainScreen(activity: MiuixMainActivity) {
                     if (selectedTab == 1) {
                         // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
                         // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
-                        LogScreen(
-                            activity, LogType.RUNTIME, embedded = true,
-                            // 底部留出悬浮底栏高度，最后一行日志不被遮住；滚动时内容从底栏下方穿过
-                            bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
-                        )
+                        ThemeSectionFontScale("logs") {
+                            LogScreen(
+                                activity, LogType.RUNTIME, embedded = true,
+                                bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
+                            )
+                        }
                     } else {
                         Column(
                             Modifier
@@ -701,10 +704,12 @@ fun MainScreen(activity: MiuixMainActivity) {
                                 // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
                                 .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
                         ) {
-                            when (selectedTab) {
-                                0 -> HomeTab(activity)
-                                2 -> ConfigTab(activity)
-                                3 -> SettingsTab(activity)
+                            ThemeSectionFontScale(when (selectedTab) { 0 -> "home"; 2 -> "config"; else -> "settings" }) {
+                                when (selectedTab) {
+                                    0 -> HomeTab(activity)
+                                    2 -> ConfigTab(activity)
+                                    3 -> SettingsTab(activity)
+                                }
                             }
                         }
                     }
@@ -1730,7 +1735,10 @@ fun SettingsTab(activity: MiuixMainActivity) {
             AppConfig.save()
             darkMode = it
             followSystem = false
-            activity.recreate()
+            // 延后到当前点击事件结束后再重建，避免部分机型在 Compose 回调中直接 recreate 闪退
+            activity.window.decorView.post {
+                runCatching { activity.recreate() }
+            }
         }
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看切换", logViewByRun) {
@@ -1742,7 +1750,9 @@ fun SettingsTab(activity: MiuixMainActivity) {
             AppConfig.INSTANCE.followSystem = it
             AppConfig.save()
             followSystem = it
-            activity.recreate()
+            activity.window.decorView.post {
+                runCatching { activity.recreate() }
+            }
         }
         var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
         BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
