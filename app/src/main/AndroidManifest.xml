@@ -165,16 +165,6 @@
             android:resizeableActivity="true" />
 
         <activity
-            android:name=".ui.miuix.MiuixDdSettingsActivity"
-            android:exported="false"
-            android:resizeableActivity="true" />
-
-        <activity
-            android:name=".ui.miuix.MiuixDdGroupsActivity"
-            android:exported="false"
-            android:resizeableActivity="true" />
-
-        <activity
             android:name=".ui.miuix.MiuixAboutActivity"
             android:exported="false"
             android:resizeableActivity="true" />
@@ -204,19 +194,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/provider_paths" />
         </provider>
-
-        <!-- 钉钉保活：开机与定时闹钟拉起 -->
-        <receiver
-            android:name=".dingtalk.DdAutoRecoveryReceiver"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="com.alibaba.android.rimet.sesame.dd.recovery" />
-            </intent-filter>
-        </receiver>
 
         <!-- 支付宝保活：系统闹钟由模块进程静态接收器接住，再转发/拉起支付宝主进程，避免进程被杀后闹钟落空 -->
         <receiver

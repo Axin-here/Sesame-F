@@ -14,8 +14,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
-import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
-import io.github.daqinshihuang.sesame.dingtalk.DdStatistics
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
@@ -940,22 +938,10 @@ fun StatisticsTable(activity: MiuixMainActivity) {
 /** 单个账号（或合计）的统计表：行=项目、列=今日/本月/今年 */
 @Composable
 private fun StatisticsGrid(statistics: Statistics) {
-    // 钉钉贴贴统计是全局单文件（不分账号），三列直接取日/月/年的贴收、贴送
-    val dd = remember { runCatching { DdStatistics.load() }.getOrDefault(DdStatistics.INSTANCE) }
-    val ddOf: (TimeType, Boolean) -> Int = { timeType, received ->
-        val period = when (timeType) {
-            TimeType.DAY -> dd.day
-            TimeType.MONTH -> dd.month
-            TimeType.YEAR -> dd.year
-        }
-        if (received) period.received else period.sent
-    }
     val rows: List<Pair<String, (TimeType) -> Int>> = listOf(
         "收" to { t -> statistics.dataOf(t, DataType.COLLECTED) },
         "帮" to { t -> statistics.dataOf(t, DataType.HELPED) },
         "浇" to { t -> statistics.dataOf(t, DataType.WATERED) },
-        "贴收" to { t -> ddOf(t, true) },
-        "贴送" to { t -> ddOf(t, false) },
         "被水" to { t -> statistics.dataOf(t, DataType.WATEREDCOUNT) },
         "浇水" to { t -> statistics.dataOf(t, DataType.WATERINGCOUNT) }
     )
@@ -1048,17 +1034,6 @@ fun LogRecordSettings(
             AppConfig.save()
             onReloadConfig()
             if (!it) FileUtil.clearLog("info")
-        }
-        var tieTie by remember { mutableStateOf(AppConfig.INSTANCE.enableViewTieTieLog ?: true) }
-        LogSwitchRow(
-            "贴浇记录", tieTie,
-            onClick = { onOpenLog(LogType.TIETIE) },
-            summary = "钉钉贴贴/浇水流水，仅控制展示"
-        ) {
-            tieTie = it
-            AppConfig.INSTANCE.enableViewTieTieLog = it
-            AppConfig.save()
-            onReloadConfig()
         }
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
@@ -1458,28 +1433,6 @@ fun ConfigTab(activity: MiuixMainActivity) {
                     ArrowPreference(title = title, summary = summary, onClick = openSettings)
                 }
             }
-        }
-    }
-    // 钉钉（贴贴）：与支付宝同结构；没有钉钉账号配置时只显示「默认」
-    val ddUsers = remember { runCatching { DdConfigV2.listUserIds() }.getOrDefault(emptyList<String>()) }
-    SmallTitle(text = "钉钉")
-    CardColumn {
-        ArrowPreference(
-            title = "默认",
-            summary = if (ddUsers.isEmpty()) "尚未读取到钉钉账号，仅默认配置可用" else null,
-            onClick = { context.startActivity(Intent(context, MiuixDdSettingsActivity::class.java)) }
-        )
-        ddUsers.forEach { uid ->
-            ArrowPreference(
-                title = uid,
-                onClick = {
-                    context.startActivity(
-                        Intent(context, MiuixDdSettingsActivity::class.java).apply {
-                            putExtra(MiuixDdSettingsActivity.EXTRA_USER_ID, uid)
-                        }
-                    )
-                }
-            )
         }
     }
     Spacer(Modifier.height(16.dp))
