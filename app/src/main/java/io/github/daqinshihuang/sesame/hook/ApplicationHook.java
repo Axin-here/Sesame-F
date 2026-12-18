@@ -74,6 +74,7 @@ import io.github.daqinshihuang.sesame.rpc.bridge.RpcBridge;
 import io.github.daqinshihuang.sesame.rpc.bridge.RpcVersion;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.RpcIntervalLimit;
 import io.github.daqinshihuang.sesame.util.ClassUtil;
+import io.github.daqinshihuang.sesame.util.DevicePerf;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
 import io.github.daqinshihuang.sesame.util.KeepAliveHelper;
@@ -1022,16 +1023,37 @@ public class ApplicationHook {
         try {
             AlipayMiniMarkHelper.init(classLoader);
             AuthCodeHelper.init(classLoader);
-            // 抓包 Hook 常装且只读，记录由调试开关或手动会话实时控制。
-            MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
-            // 类加载是高频路径：启动 10 秒后再检查，只有抓包真正开启才挂监听。
-            new Handler(Looper.getMainLooper()).postDelayed(
-                    ApplicationHook::ensureDeferredNetworkHook, 10_000L);
+            // 抓包 Hook 要遍历并 hook 30 多个宿主网络类，是冷启动同步路径上最重的一段；
+            // 它只服务调试，默认关闭，因此推迟到启动完成之后，且关闭时连装都不装。
+            // 验证码 Hook 只有几个框架类方法，安装开销很小，保持同步以保证首屏弹窗就能处理。
+            scheduleDeferredCaptureHook();
             // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
             installFeatureHooks();
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#initializeHostContext", t);
         }
+    }
+
+    /**
+     * 延迟安装抓包 Hook：开关打开时模块 App 的 reloadConfig 会立即补装，不必重启支付宝；
+     * 这里只负责「重启时开关本来就没关」的场景，并把安装挪出冷启动路径。
+     */
+    private void scheduleDeferredCaptureHook() {
+        if (!miniDebugEnabled()) {
+            return;
+        }
+        long delay = DevicePerf.deferredHookDelayMs(context);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            try {
+                if (!miniDebugEnabled()) {
+                    return;
+                }
+                MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
+                ensureDeferredNetworkHook();
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG + "#延迟安装抓包 Hook", t);
+            }
+        }, delay);
     }
 
     private static void setWakenAtTimeAlarm() {
@@ -3066,10 +3088,22 @@ public class ApplicationHook {
         String childProcess = lpparam.processName;
         try {
             AppConfig.load();
-            MiniProgramCaptureHook.install(childLoader, childProcess, ApplicationHook::miniDebugEnabled);
+            // 抓包默认关闭。原先每个子进程启动都立即 hook 30 多个宿主网络类，
+            // 支付宝一次冷启动会拉起多个子进程，叠加起来就是明显的启动卡顿；
+            // 现在关闭时只留一个轻量文件监听（用于开关打开后补装），其余什么都不装。
+            installChildCaptureObserver(childLoader, childProcess);
             if (miniDebugEnabled()) {
-                ensureDeferredNetworkHook();
+                scheduleChildCaptureInstall(childLoader, childProcess);
             }
+            Log.i(TAG, "child capture observer installed: " + childProcess);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + " child capture", t);
+        }
+    }
+
+    /** 子进程：监听公共配置变化，抓包开关打开后立即补装 Hook，关闭时复位 WebView 调试 */
+    private static void installChildCaptureObserver(final ClassLoader childLoader, final String childProcess) {
+        try {
             // App 的配置保存与这里共享同一文件。inotify 监听比周期轮询更及时，也不会在关闭时空转。
             captureConfigObserver = new android.os.FileObserver(FileUtil.MAIN_DIRECTORY_FILE.getAbsolutePath(),
                     android.os.FileObserver.CLOSE_WRITE | android.os.FileObserver.MOVED_TO
@@ -3082,6 +3116,7 @@ public class ApplicationHook {
                     try {
                         AppConfig.load();
                         if (miniDebugEnabled()) {
+                            MiniProgramCaptureHook.install(childLoader, childProcess, ApplicationHook::miniDebugEnabled);
                             ensureDeferredNetworkHook();
                         } else {
                             MiniProgramCaptureHook.resetWebViewDebugging();
@@ -3092,10 +3127,25 @@ public class ApplicationHook {
                 }
             };
             captureConfigObserver.startWatching();
-            Log.i(TAG, "child capture installed: " + childProcess);
         } catch (Throwable t) {
-            Log.printStackTrace(TAG + " child capture", t);
+            Log.printStackTrace(TAG + " child capture observer", t);
         }
+    }
+
+    /** 子进程里延迟安装抓包 Hook：启动时开关已打开也不要挤在冷启动路径上 */
+    private static void scheduleChildCaptureInstall(final ClassLoader childLoader, final String childProcess) {
+        long delay = DevicePerf.deferredHookDelayMs(context);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            try {
+                if (!miniDebugEnabled()) {
+                    return;
+                }
+                MiniProgramCaptureHook.install(childLoader, childProcess, ApplicationHook::miniDebugEnabled);
+                ensureDeferredNetworkHook();
+            } catch (Throwable t) {
+                Log.printStackTrace(TAG + "#延迟安装子进程抓包 Hook", t);
+            }
+        }, delay);
     }
 
     /** PC 调试或手动小程序会话任一开启即记录；手动会话不会开放 RPC 调试门禁。 */
@@ -4063,9 +4113,12 @@ public class ApplicationHook {
      * <p>标记只消费一次，超过 {@link #PENDING_PROFILE_TTL} 视为过期。
      */
     private static void checkPendingProfile(Context context) {
-        // 节流：onResume 与 onWindowFocusChanged 频繁触发，500ms 内只做一次磁盘检查；标记 TTL 20s，此延迟不影响消费
+        // 节流：onResume 与 onWindowFocusChanged 频繁触发，只按间隔做一次磁盘检查；标记 TTL 20s。
+        // 低端机的 Android/media stat 更慢，间隔再放宽一点，最多让跳转晚 1.5 秒。
         long now = System.currentTimeMillis();
-        if (now - pendingProfileLastCheckAt < PENDING_PROFILE_CHECK_INTERVAL_MS) {
+        long interval = DevicePerf.isLowEnd(context)
+                ? PENDING_PROFILE_CHECK_INTERVAL_MS * 3 : PENDING_PROFILE_CHECK_INTERVAL_MS;
+        if (now - pendingProfileLastCheckAt < interval) {
             return;
         }
         pendingProfileLastCheckAt = now;

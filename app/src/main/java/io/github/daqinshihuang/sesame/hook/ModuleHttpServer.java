@@ -98,8 +98,8 @@ public class ModuleHttpServer extends NanoHTTPD {
     private void logAccess(String uri, Response response, long costMs) {
         try {
             int status = response.getStatus() != null ? response.getStatus().getRequestStatus() : 0;
-            // 日志页拉取是秒级轮询：成功时不记，否则运行日志会被 http 200 行刷满
-            if (status < 400 && uri != null && uri.startsWith("/logs/")) {
+            // 探活与日志页拉取都是秒级轮询：成功时不记，否则运行日志会被 http 200 行持续刷写
+            if (status < 400 && uri != null && (uri.startsWith("/logs/") || "/status".equals(uri))) {
                 return;
             }
             String line = "http " + status + " " + uri + " " + costMs + "ms";

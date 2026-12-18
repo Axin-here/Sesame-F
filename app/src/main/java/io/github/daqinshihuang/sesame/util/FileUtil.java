@@ -678,9 +678,13 @@ public class FileUtil {
                 return;
             }
             sharedStorageChecked = true;
-            // 始终探测「真正的共享目录」：本进程可能已经因为上次降级而用着私有目录
+            // 始终探测「真正的共享目录」：本进程可能已经因为上次降级而用着私有目录。
+            // 日志目录在类初始化时已经探测过一次，这里直接复用结论，避免开机时重复写盘
             File shared = getMainDirectoryFile();
-            String reason = probeWritable(shared);
+            Boolean known = hostSharedLogWritable;
+            String reason = known == null
+                    ? probeWritable(shared)
+                    : (known ? null : "共享目录不可写");
             hostSharedLogWritable = reason == null;
             if (reason == null) {
                 // 共享目录恢复可用：清掉降级标记；本进程若是从标记的私有目录起步，这里切回去

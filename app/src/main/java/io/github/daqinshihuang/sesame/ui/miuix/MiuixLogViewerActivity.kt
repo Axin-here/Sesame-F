@@ -684,7 +684,9 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // 玻璃头自身不被录制，避免采样到自己。
     val density = LocalDensity.current
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
-    val glassActive = LiquidGlass.effectiveLevel != GlassLevel.OFF
+    // 是否需要把列表录进玻璃头的背景层：低版本/低端机不做采样，
+    // 顶栏退化成不透明表面色，省掉每帧整表录制（滑动掉帧的主要来源）
+    val glassActive = LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.backdropSampling
     val logBackdrop = rememberGraphicsLayer()
     var headerPx by remember { mutableIntStateOf(0) }
     val headerDp = with(density) { headerPx.toDp() }

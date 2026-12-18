@@ -558,7 +558,8 @@ fun MainScreen(activity: MiuixMainActivity) {
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
     // 页面本身是纯色底，用独立采样层提供同样的真实模糊/折射采样源。
     val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
-    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF && LiquidGlass.supported
+    val useGlassBackdrop = floatingNav && LiquidGlass.effectiveLevel != GlassLevel.OFF
+            && LiquidGlass.realGlassSupported
 
     Scaffold(
         bottomBar = {
