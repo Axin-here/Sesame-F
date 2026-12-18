@@ -171,7 +171,8 @@ public class ApplicationHook {
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "manualTask", "status", "openProfile", "forestQuery", "walkPath",
-            "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList", "deleteFriend", "pushConfig"));
+            "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList", "deleteFriend", "pushConfig",
+            "forestThrottle"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -201,6 +202,8 @@ public class ApplicationHook {
      * 落在 restart 的 10 秒窗口里就会被吞掉。
      */
     private static final long CONTROL_MIN_INTERVAL_REFRESH_NOTICE = 1_000L;
+    /** 结束风控：连续调档位是正常操作，沿用短窗口，避免第二次调整被默认 10 秒窗口吞掉 */
+    private static final long CONTROL_MIN_INTERVAL_FOREST_THROTTLE = 1_000L;
     private static final java.util.Map<String, java.util.concurrent.atomic.AtomicLong> lastControlAt =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** 令牌未恢复前，探活可能持续失败；总记录每分钟只留一条，详细排障仍看抓包日志。 */
@@ -2862,6 +2865,8 @@ public class ApplicationHook {
                 return CONTROL_MIN_INTERVAL_SYNC_ACCOUNTS;
             case "refreshNotice":
                 return CONTROL_MIN_INTERVAL_REFRESH_NOTICE;
+            case "forestThrottle":
+                return CONTROL_MIN_INTERVAL_FOREST_THROTTLE;
             case "restart":
             case "reloadConfig":
             default:
@@ -3006,6 +3011,25 @@ public class ApplicationHook {
                     }
                 }, "Sesame-EnergyDynamic").start();
                 return null;
+            case "forestThrottle": {
+                /*
+                 * 设置页「结束风控」：模块 App 进程只能改共享目录里的降档文件，
+                 * 宿主内存中的档位必须在这里同步降，否则本轮收能量仍按旧档位执行。
+                 * data 承载目标档位（0/1/2），userId 为账号（空表示默认键）。
+                 */
+                final int targetLevel;
+                try {
+                    targetLevel = Integer.parseInt(data == null ? "0" : data.trim());
+                } catch (NumberFormatException e) {
+                    return "bad level";
+                }
+                new Thread(() -> {
+                    int now = io.github.daqinshihuang.sesame.model.task.antForest.ForestCollectThrottle
+                            .setLevel(userId, targetLevel);
+                    Log.record("森林收取🌲结束风控请求已处理#当前档位L" + now);
+                }, "Sesame-ForestThrottle").start();
+                return null;
+            }
             case "walkPath":
                 if (group == null || !WALK_PATH_METHODS.contains(group)) {
                     return "unknown method";

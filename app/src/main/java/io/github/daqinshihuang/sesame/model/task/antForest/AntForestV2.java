@@ -24,6 +24,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.EmptyModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.ListModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.RiskThrottleModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.StringModelField;
@@ -219,7 +220,8 @@ public class AntForestV2 extends ModelTask {
     ChoiceModelField robExpandCardPlanMode;      // 翻倍卡 | 使用方案
     IntegerModelField robExpandCardMaxRouteDays; // 翻倍卡 | 路线最多天数
     SelectAndCountModelField robExpandCardLimits; // 翻倍卡 | 每日次数与各倍率天数上限
-    BooleanModelField fetchEnergyDynamic;        // 获取能量动态(写 energy 明细日志)
+    private BooleanModelField forestThrottleManual;    // 风控降速 | 手动结束风控
+    private BooleanModelField fetchEnergyDynamic;        // 获取能量动态(写 energy 明细日志)
     private BooleanModelField NORMALForestHuntHelp;
     private BooleanModelField ACTIVITYForestHuntHelp;
 
@@ -230,13 +232,19 @@ public class AntForestV2 extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(collectEnergy = new BooleanModelField("collectEnergy", "收集能量", false));
-        // 风控降速按账号落盘，命中后要等自然衰减才回满速；换设备或想立刻恢复时给一个手动的出口。
-        // 名称里带上当前档位，用户点之前就能看出自己是不是在被降速。
-        String currentUid = UserIdMap.getCurrentUid();
-        int throttleLevel = ForestCollectThrottle.level(currentUid);
-        modelFields.addField(new EmptyModelField("forestThrottleReset",
-                "风控降速 | 清除降速记录（当前 L" + throttleLevel + "）",
-                () -> ForestCollectThrottle.reset(UserIdMap.getCurrentUid())));
+        // 风控降速按账号落盘：命中自动升档、无命中自然衰减，这是默认的自动状态。
+        // 只有打开「手动结束风控」后，下面才会展开降档面板，避免误点把保护机制关掉。
+        modelFields.addField(forestThrottleManual = new BooleanModelField("forestThrottleManual",
+                "风控降速 | 手动结束风控", false)
+                .setDescription("关闭即默认自动状态：命中风控自动升档，10 分钟无命中降一级，30 分钟干净回满速；打开后才能手动结束风控。"));
+        modelFields.addField(new RiskThrottleModelField("forestThrottleEnd", "结束风控",
+                () -> ForestCollectThrottle.level(UserIdMap.getCurrentUid()),
+                target -> ForestCollectThrottle.setLevel(UserIdMap.getCurrentUid(), target),
+                UserIdMap::getCurrentUid)
+                .setDependsOn("forestThrottleManual")
+                .setDescription("使用说明：展开后选择要降到的档位，只能往下降——当前 L3 可填 0、1、2，当前 L2 可填 0、1，当前 L1 只能填 0；L0 表示满速、无需操作。"
+                        + "档位含义：L0 满速；L1 间隔×1.5、批量上限 3、重试 1 次；L2 间隔×2.5、批量 2、不再重试并跳过剩余好友；L3 停止本轮收能量并冷却 12 分钟。"
+                        + "降到 L0 即恢复满速；调整后若再次命中风控，仍会自动升档。"));
         modelFields.addField(teamPriority = new BooleanModelField("teamPriority", "组队收集能量优先", false));
         modelFields.addField(dontCollectList = new SelectModelField("dontCollectList", "不收取能量列表", new LinkedHashSet<>(), AlipayUser::getList));
         modelFields.addField(batchRobEnergy = new BooleanModelField("batchRobEnergy", "一键收取", false));

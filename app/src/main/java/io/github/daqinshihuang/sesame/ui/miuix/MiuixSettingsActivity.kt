@@ -53,6 +53,7 @@ import io.github.daqinshihuang.sesame.data.ModelGroup
 import io.github.daqinshihuang.sesame.data.modelFieldExt.ChoiceModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.EmptyModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField
+import io.github.daqinshihuang.sesame.data.modelFieldExt.RiskThrottleModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountOneModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField
@@ -600,6 +601,68 @@ private fun FieldItemBody(
         field.type == "EMPTY" -> {
             val emf = field as? EmptyModelField
             ArrowPreference(title = field.name ?: "", onClick = { emf?.clickRunner?.run() })
+        }
+
+        field.type == "RISK_THROTTLE" -> {
+            val rtf = field as? RiskThrottleModelField
+            val context = LocalContext.current
+            // 当前档位实时读取：调整后立刻刷新标题里的「当前 Lx」
+            var level by remember(field.code) { mutableStateOf(rtf?.currentLevel ?: 0) }
+            if (expandedFieldKey != fieldKey) {
+                expanded = false
+                expandedFieldKey = null
+            }
+            ArrowPreference(
+                title = "${field.name}（当前 L$level）",
+                summary = if (level > 0) {
+                    (0 until level).joinToString("、") { "L$it" } + " 可调整"
+                } else "当前满速，无需结束风控",
+                onClick = {
+                    expanded = !expanded
+                    expandedFieldKey = fieldKey
+                }
+            )
+            if (expanded) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    if (level <= 0) {
+                        Text(
+                            text = "当前未被降速，无需操作。",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    } else {
+                        // 只允许往下降：当前 L3 列出 0/1/2，当前 L2 列出 0/1，点选即生效
+                        (0 until level).forEach { target ->
+                            RadioButtonPreference(
+                                title = when (target) {
+                                    0 -> "L0 恢复满速"
+                                    1 -> "L1 轻度降速（间隔×1.5、批量3、重试1次）"
+                                    else -> "L2 中度降速（间隔×2.5、批量2、不重试、跳过剩余好友）"
+                                },
+                                selected = false,
+                                onClick = {
+                                    val applied = rtf?.applyLevel(target) ?: target
+                                    // 本进程改的是共享目录里的降档文件，宿主内存中的档位要经控制通道同步降，
+                                    // 否则本轮收能量仍按旧档位执行
+                                    HostBridge.send(
+                                        context, "forestThrottle",
+                                        rtf?.uid, null, target.toString(), false
+
+                                    )
+                                    level = rtf?.currentLevel ?: applied
+                                    expanded = false
+                                    ToastUtil.show(
+                                        context,
+                                        if (applied <= target) "已调整为 L$applied"
+                                        else "当前已是 L$applied，未做调整"
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         field.type == "LIST" -> {

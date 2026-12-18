@@ -76,26 +76,42 @@ public final class ForestCollectThrottle {
     }
 
     /**
-     * 手动清除某个账号的降档记录，立刻回到满速。
-     * <p>正常路径是等它自然衰减（10 分钟降一级、30 分钟回满），换设备或长时间没跑之后
-     * 用户可能不想再等，这里提供一次性重置；只清当前账号，不动其它账号的状态。
+     * 手动把档位降到指定等级，即设置页的「结束风控」。
+     * <p>只允许往下降（L3 可降到 0/1/2，L2 可降到 0/1），不能借此升到更高档位；
+     * 降到 0 时直接清掉该账号的降档记录，等效于恢复满速。
      *
-     * @return 清除前的档位，0 表示本来就没降档
+     * @return 生效后的档位；目标不低于当前档位时不做改动，返回当前档位
      */
-    public static int reset(String uid) {
+    public static int setLevel(String uid, int target) {
         ensureLoaded();
+        int clamped = Math.max(LEVEL_NONE, Math.min(LEVEL_MODERATE, target));
         String key = key(uid);
-        State removed = STATES.remove(key);
-        if (removed == null) {
+        State state = STATES.get(key);
+        if (state == null) {
             return LEVEL_NONE;
         }
-        int before;
-        synchronized (removed) {
-            before = removed.level;
+        int result;
+        synchronized (state) {
+            long now = System.currentTimeMillis();
+            int current = decayLocked(state, now);
+            if (clamped >= current) {
+                return current;
+            }
+            state.level = clamped;
+            state.hits = clamped;
+            state.expireAt = 0L;
+            // 衰减计时从手动调整这一刻重新算起，避免刚降完又被旧命中时间再降一级
+            state.lastHitAt = now;
+            state.updatedAt = now;
+            result = clamped;
+            if (clamped == LEVEL_NONE) {
+                STATES.remove(key);
+            }
+            persist();
         }
-        persist();
-        Log.record("森林收取🌲已清除风控降速记录（原档位 L" + before + "），恢复满速");
-        return before;
+        Log.record("森林收取🌲手动结束风控：档位调整为 L" + result
+                + (result == LEVEL_NONE ? "（已恢复满速）" : ""));
+        return result;
     }
 
     /** 收取间隔倍数，1.0 表示不降档 */
