@@ -126,6 +126,12 @@ android {
             merges += "META-INF/xposed/**"
         }
     }
+    sourceSets {
+        main {
+            // 更新记录页的 release_notes.json 由 generateReleaseNotes 从 changelog/*.md 生成
+            assets.srcDir(new File(layout.buildDirectory.get().asFile, "generated/releaseNotes/assets"))
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -176,6 +182,80 @@ dependencies {
     // 自研 kyant 实现完整保留在归档分支 archive/kyant-liquid-glass，可随时取回或 revert 回滚。
     implementation "top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc06"
     implementation "androidx.compose.material:material-icons-extended:1.7.8"
+}
+
+// 更新记录页数据：把仓库 changelog/v*.md 打成 assets/release_notes.json，避免手工维护两份文案。
+def generateReleaseNotes = tasks.register("generateReleaseNotes") {
+    def changelogDir = rootProject.file("changelog")
+    def projectDirForGit = rootProject.projectDir
+    def outDir = layout.buildDirectory.dir("generated/releaseNotes/assets")
+    inputs.dir(changelogDir)
+    outputs.dir(outDir)
+    doLast {
+        def parseVersion = { String v ->
+            def m = v =~ /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/
+            if (!m.matches()) {
+                return [0, 0, 0, v]
+            }
+            return [m.group(1) as int, m.group(2) as int, m.group(3) as int, m.group(4) ?: ""]
+        }
+        def compareVersion = { String va, String vb ->
+            def pa = parseVersion(va)
+            def pb = parseVersion(vb)
+            def c = pa[0] <=> pb[0]
+            if (c != 0) return c
+            c = pa[1] <=> pb[1]
+            if (c != 0) return c
+            c = pa[2] <=> pb[2]
+            if (c != 0) return c
+            if (pa[3] == pb[3]) return 0
+            if (pa[3].isEmpty()) return 1
+            if (pb[3].isEmpty()) return -1
+            return pa[3] <=> pb[3]
+        }
+        def files = (changelogDir.listFiles() ?: [] as File[]).findAll {
+            it.isFile() && it.name ==~ /^v.+\.md$/
+        }
+        // 版本号从高到低
+        files.sort { a, b ->
+            def va = a.name.replaceFirst(/^v/, "").replaceFirst(/\.md$/, "")
+            def vb = b.name.replaceFirst(/^v/, "").replaceFirst(/\.md$/, "")
+            compareVersion(vb, va)
+        }
+        def tagDates = [:]
+        try {
+            def proc = new ProcessBuilder(
+                    "git", "for-each-ref", "--format=%(refname:short)|%(creatordate:short)", "refs/tags")
+                    .directory(projectDirForGit)
+                    .redirectErrorStream(true)
+                    .start()
+            proc.inputStream.getText("UTF-8").eachLine { line ->
+                def parts = line.split("\\|")
+                if (parts.length == 2) {
+                    tagDates[parts[0]] = parts[1]
+                }
+            }
+            proc.waitFor()
+        } catch (Exception ignored) {
+            // 非 git 环境/浅克隆没有标签日期时仍可生成，只是不显示日期
+        }
+        def items = files.collect { f ->
+            def ver = f.name.replaceFirst(/^v/, "").replaceFirst(/\.md$/, "")
+            [
+                    version: ver,
+                    date   : tagDates["v" + ver] ?: "",
+                    body   : f.getText("UTF-8").trim()
+            ]
+        }
+        def out = outDir.get().asFile
+        out.mkdirs()
+        new File(out, "release_notes.json").text = groovy.json.JsonOutput.toJson(items)
+    }
+}
+tasks.configureEach { task ->
+    if (task.name == "preBuild") {
+        task.dependsOn(generateReleaseNotes)
+    }
 }
 
 // 构建产物归档：每次 assembleNormalDebug / assembleNormalRelease 后复制到项目根目录的 dist/<当前分支>/，

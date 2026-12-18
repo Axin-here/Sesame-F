@@ -127,7 +127,7 @@ internal val hasUpdateState = mutableStateOf(false)
 private val sliderModeState = mutableStateOf(AppConfig.INSTANCE.sliderMode ?: true)
 
 /** null 表示仍在下载校验文件或计算本机 APK 哈希 */
-private val githubBuildState = mutableStateOf<GitHubApkVerifier.State?>(null)
+internal val githubBuildState = mutableStateOf<GitHubApkVerifier.State?>(null)
 
 class MiuixMainActivity : MiuixBaseActivity() {
 
@@ -549,6 +549,17 @@ fun MainScreen(activity: MiuixMainActivity) {
     var selectedTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+    val activeTheme = ThemePrefs.activeTheme
+    val declarativeTheme = activeTheme.takeIf { it.isDeclarative }
+    val tabPageId = when (selectedTab) {
+        0 -> "home"
+        1 -> "logs"
+        2 -> "config"
+        3 -> "settings"
+        else -> ""
+    }
+    val customPage = declarativeTheme?.pages?.get(tabPageId)
+    val hideBottomNav = declarativeTheme != null && tabPageId in declarativeTheme.navHideOn
     val floatingNav = LiquidGlass.floatingNavEnabled
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -563,8 +574,8 @@ fun MainScreen(activity: MiuixMainActivity) {
 
     Scaffold(
         bottomBar = {
-            // 关闭「悬浮底栏」时回退到库自带的贴底导航栏
-            if (!floatingNav) {
+            // 关闭「悬浮底栏」时回退到库自带的贴底导航栏；声明式主题可指定某些页面隐藏底栏
+            if (!floatingNav && !hideBottomNav) {
                 NavigationBar {
                     val icons = listOf(
                         Icons.Filled.Home to "首页",
@@ -586,13 +597,49 @@ fun MainScreen(activity: MiuixMainActivity) {
                 }
             }
         },
-        containerColor = pageBackground,
+        containerColor = if (customPage != null) Color.Transparent else pageBackground,
         // 底部不再预留系统导航栏的高度：内容与页面底色一直铺到屏幕底部，
         // 三键导航栏透明悬浮在内容之上，滚动时内容从按键下方穿过。
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal
         )
     ) { padding ->
+        if (customPage != null && declarativeTheme != null) {
+            // 声明式 UI 主题页面：由主题包 JSON 描述的组件树渲染，与上游 Miuix 页面/配色解耦
+            Box(Modifier.fillMaxSize()) {
+                ThemeDeclarativePageHost(
+                    activity = activity,
+                    theme = declarativeTheme,
+                    page = customPage,
+                    onOpenTab = { tab ->
+                        selectedTab = tab
+                        if (tab == 0) activity.refreshStatistics()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                // 声明式主题页面上方同样保留悬浮底栏（除非该页面被 nav.hideOn 隐藏）
+                if (floatingNav && !hideBottomNav) {
+                    FloatingGlassNavBar(
+                        backdrop = null,
+                        items = listOf(
+                            GlassNavItem(Icons.Filled.Home, "首页"),
+                            GlassNavItem(Icons.Filled.Description, "日志"),
+                            GlassNavItem(Icons.Filled.Tune, "配置"),
+                            GlassNavItem(Icons.Filled.Settings, "设置")
+                        ),
+                        selectedIndex = selectedTab,
+                        onSelect = { tab ->
+                            selectedTab = tab
+                            if (tab == 0) activity.refreshStatistics()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 12.dp + navBarInset)
+                    )
+                }
+            }
+        } else {
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (useGlassBackdrop) {
@@ -661,7 +708,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                     }
                 }
 
-                if (floatingNav) {
+                if (floatingNav && !hideBottomNav) {
                     FloatingGlassNavBar(
                         backdrop = if (useGlassBackdrop) contentBackdrop else null,
                         items = listOf(
@@ -684,6 +731,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                     )
                 }
             }
+        }
         }
     }
 }
@@ -1740,7 +1788,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
     CardColumn {
         ArrowPreference(
             title = "主题",
-            summary = "${ThemePrefs.activeTheme.name} · 全局字体 ${ThemePrefs.fontPercent}%",
+            summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}%",
             onClick = { context.startActivity(Intent(context, MiuixThemeActivity::class.java)) }
         )
     }

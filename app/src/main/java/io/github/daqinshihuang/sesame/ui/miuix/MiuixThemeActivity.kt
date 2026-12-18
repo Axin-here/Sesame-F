@@ -1,12 +1,18 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import io.github.daqinshihuang.sesame.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,15 +54,19 @@ import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_MONET
 import io.github.daqinshihuang.sesame.ui.theme.BuiltInClassicTheme
+import io.github.daqinshihuang.sesame.ui.theme.BuiltInThemes
 import io.github.daqinshihuang.sesame.ui.theme.PreparedThemeImport
 import io.github.daqinshihuang.sesame.ui.theme.THEME_FONT_PERCENT_MAX
 import io.github.daqinshihuang.sesame.ui.theme.THEME_FONT_PERCENT_MIN
+import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
+import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_CLASSIC
+import io.github.daqinshihuang.sesame.ui.theme.THEME_ID_LIQUID_GLASS
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingDefinition
 import io.github.daqinshihuang.sesame.ui.theme.ThemeSettingType
 import io.github.daqinshihuang.sesame.ui.theme.ThemeStore
-import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
+import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,11 +83,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 /**
- * 设置 → 外观 → 主题：管理全局主题包（经典内置 + 导入主题），并提供当前主题自己的设置项。
+ * 设置 → 外观 → 主题：管理全局主题包（内置经典/液态玻璃 + 导入主题）。
  *
- * - 主题包可改全局背景、所有界面的 Miuix 配色、玻璃卡片圆角/底色、字号比例；
- * - 主题可声明自己的设置项（悬浮底栏/动态取色/液态玻璃/折射强度），按主题独立保存；
- * - 全局字体百分比属于每个主题自己的设置，作用于首页、日志、配置、设置项等所有界面。
+ * 每个主题都把设置项存在自己里面：卡片上的「设置」进入该主题自己的设置页，
+ * 字体大小与主题声明的设置项都按主题独立保存，切换主题时自动加载并生效。
  */
 class MiuixThemeActivity : MiuixBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,19 +102,14 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     LaunchedEffect(context) { ThemePrefs.ensureLoaded(context) }
 
     val activeId = ThemePrefs.themeId
-    val activeTheme = ThemePrefs.activeTheme
     val installedThemes = ThemePrefs.installedThemes
-    val fontPercent = ThemePrefs.fontPercent
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.35f
 
+    var settingsThemeId by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PreparedThemeImport?>(null) }
     var pendingDelete by remember { mutableStateOf<ThemePackage?>(null) }
     var exportPackage by remember { mutableStateOf<ThemePackage?>(null) }
-    var showFontDialog by remember { mutableStateOf(false) }
-    var fontSlider by remember { mutableFloatStateOf(fontPercent.toFloat()) }
-    var fontText by remember { mutableStateOf(fontPercent.toString()) }
-    var choiceDialog by remember { mutableStateOf<ThemeSettingDefinition?>(null) }
 
     fun select(prefId: String) {
         if (ThemePrefs.themeId == prefId) return
@@ -197,10 +202,18 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
         }
     }
 
-    fun openFontDialog() {
-        fontText = ThemePrefs.fontPercent.toString()
-        fontSlider = ThemePrefs.fontPercent.toFloat()
-        showFontDialog = true
+    val settingsTheme = settingsThemeId?.let { id ->
+        BuiltInThemes.firstOrNull { it.prefId == id }
+            ?: installedThemes.firstOrNull { it.prefId == id }
+    }
+
+    if (settingsTheme != null) {
+        BackHandler { settingsThemeId = null }
+        ThemeSettingsScreen(
+            theme = settingsTheme,
+            onBack = { settingsThemeId = null }
+        )
+        return
     }
 
     Scaffold(
@@ -216,14 +229,23 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                 .padding(top = 8.dp, bottom = 28.dp)
         ) {
             SmallTitle(text = "内置主题")
-            ThemeOptionCard(
-                title = BuiltInClassicTheme.name,
-                subtitle = "内置 · ${BuiltInClassicTheme.version}",
-                description = BuiltInClassicTheme.description,
-                selected = activeId == BuiltInClassicTheme.prefId,
-                onClick = { select(BuiltInClassicTheme.prefId) }
-            ) {
-                ThemePreviewBox(theme = BuiltInClassicTheme, dark = dark)
+            BuiltInThemes.forEachIndexed { index, theme ->
+                if (index > 0) Spacer(Modifier.height(10.dp))
+                ThemeOptionCard(
+                    title = theme.name,
+                    subtitle = "内置 · ${theme.version}",
+                    description = theme.description,
+                    selected = activeId == theme.prefId,
+                    onClick = { select(theme.prefId) },
+                    actions = {
+                        TextButton(
+                            text = "设置",
+                            onClick = { settingsThemeId = theme.prefId }
+                        )
+                    }
+                ) {
+                    ThemePreviewBox(theme = theme, dark = dark)
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -252,6 +274,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         selected = activeId == pkg.prefId,
                         onClick = { select(pkg.prefId) },
                         actions = {
+                            TextButton(text = "设置", onClick = { settingsThemeId = pkg.prefId })
                             TextButton(text = "导出", onClick = { startExport(pkg) })
                             TextButton(text = "删除", onClick = { if (!busy) pendingDelete = pkg })
                         }
@@ -259,69 +282,6 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         ThemePreviewBox(theme = pkg, dark = dark)
                     }
                 }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            SmallTitle(text = "主题设置")
-            CardColumn {
-                ArrowPreference(
-                    title = "全局字体大小",
-                    summary = "${fontPercent}%（作用于首页、日志、设置等全部界面）",
-                    onClick = { openFontDialog() }
-                )
-                val definitions = activeTheme.effectiveSettings()
-                definitions.forEach { def ->
-                    when (def.type) {
-                        ThemeSettingType.BOOLEAN -> {
-                            val checked = ThemePrefs.settingValue(def.key) == "true"
-                            val summary = if (def.binding == BINDING_MONET && !LiquidGlass.monetSupported) {
-                                "当前系统低于 Android 12，不支持动态取色"
-                            } else {
-                                def.summary
-                            }
-                            BooleanSwitch(
-                                title = def.title,
-                                checked = checked,
-                                summary = summary.ifBlank { null }
-                            ) { checkedValue ->
-                                ThemePrefs.setSetting(context, def.key, checkedValue.toString())
-                            }
-                        }
-                        ThemeSettingType.CHOICE -> {
-                            val current = ThemePrefs.settingValue(def.key)
-                            val option = def.options.firstOrNull { it.value == current } ?: def.options.firstOrNull()
-                            val baseSummary = if (option != null) {
-                                listOf(option.label, option.summary).filter { it.isNotBlank() }.joinToString("：")
-                            } else {
-                                def.summary
-                            }
-                            val summary = if (def.binding == BINDING_GLASS_LEVEL) {
-                                val level = LiquidGlass.level
-                                when {
-                                    level == GlassLevel.ENHANCED && LiquidGlass.effectiveLevel != level ->
-                                        "当前设备不支持背景模糊，已按「标准」渲染"
-                                    else -> baseSummary
-                                }
-                            } else {
-                                baseSummary
-                            }
-                            ArrowPreference(
-                                title = def.title,
-                                summary = summary.ifBlank { def.summary },
-                                onClick = { choiceDialog = def }
-                            )
-                        }
-                    }
-                }
-            }
-            if (activeTheme.isClassic) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "提示：导入的主题可以在自己的 theme.json 里声明专属设置项，选中该主题后会在这里显示，并按主题分别保存取值。",
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
             }
 
             Spacer(Modifier.height(16.dp))
@@ -340,7 +300,176 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "主题包可统一调整所有界面的配色、全局背景图、玻璃卡片圆角与底色、状态栏图标明暗和全局字号比例，并可声明自己的设置项；只提供数据，不执行代码。主题文件保存在应用私有目录，不占 APK 体积。",
+                text = "每个主题的设置都在自己的「设置」里：字体大小以及它自己声明的设置项；各主题独立保存，互不影响。主题包只提供数据，不执行代码，保存在应用私有目录，不占 APK 体积。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+
+    pendingImport?.let { prepared ->
+        ConfirmDialog(
+            title = "覆盖已有主题",
+            text = "已存在 id 为「${prepared.theme.id}」的主题，继续导入会替换它（新主题：${prepared.theme.name}）。",
+            onConfirm = {
+                pendingImport = null
+                commitPrepared(prepared)
+            },
+            onDismiss = {
+                pendingImport = null
+                ThemeStore.discardImport(prepared)
+            }
+        )
+    }
+
+    pendingDelete?.let { pkg ->
+        ConfirmDialog(
+            title = "删除主题",
+            text = "确定删除「${pkg.name}」吗？删除后无法恢复；若正在使用该主题会自动回退到默认内置主题。",
+            onConfirm = {
+                pendingDelete = null
+                deleteTheme(pkg)
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
+}
+
+/** 某个主题自己的设置页：字体大小 + 该主题声明的设置项（按主题独立保存） */
+@Composable
+private fun ThemeSettingsScreen(
+    theme: ThemePackage,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.35f
+    val isActive = ThemePrefs.activeTheme.prefId == theme.prefId
+    val currentFontPercent = ThemePrefs.fontPercentFor(theme)
+    val definitions = theme.effectiveSettings()
+
+    var showFontDialog by remember { mutableStateOf(false) }
+    var fontSlider by remember { mutableFloatStateOf(currentFontPercent.toFloat()) }
+    var fontText by remember { mutableStateOf(currentFontPercent.toString()) }
+    var choiceDialog by remember { mutableStateOf<ThemeSettingDefinition?>(null) }
+
+    fun openFontDialog() {
+        val current = ThemePrefs.fontPercentFor(theme)
+        fontText = current.toString()
+        fontSlider = current.toFloat()
+        showFontDialog = true
+    }
+
+    Scaffold(
+        topBar = { LogTopBar(title = "${theme.name} · 设置", onBack = onBack) },
+        containerColor = MiuixTheme.colorScheme.surface
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 28.dp)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    Modifier
+                        .width(78.dp)
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                ) {
+                    ThemePreviewBox(theme = theme, dark = dark)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = theme.name,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = if (isActive) "当前使用中" else "未启用：以下设置会独立保存，切换到该主题后生效",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    if (theme.description.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = theme.description,
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "主题设置")
+            CardColumn {
+                ArrowPreference(
+                    title = "字体大小",
+                    summary = "${currentFontPercent}%（缩放首页、日志、设置项等全部界面文字，仅属于「${theme.name}」）",
+                    onClick = { openFontDialog() }
+                )
+                definitions.forEach { def ->
+                    when (def.type) {
+                        ThemeSettingType.BOOLEAN -> {
+                            val checked = ThemePrefs.settingValueFor(theme, def.key) == "true"
+                            val summary = if (def.binding == BINDING_MONET && !LiquidGlass.monetSupported) {
+                                "当前系统低于 Android 12，不支持动态取色"
+                            } else {
+                                def.summary
+                            }
+                            BooleanSwitch(
+                                title = def.title,
+                                checked = checked,
+                                summary = summary.ifBlank { null }
+                            ) { checkedValue ->
+                                ThemePrefs.setSettingFor(context, theme, def.key, checkedValue.toString())
+                            }
+                        }
+                        ThemeSettingType.CHOICE -> {
+                            val current = ThemePrefs.settingValueFor(theme, def.key)
+                            val option = def.options.firstOrNull { it.value == current } ?: def.options.firstOrNull()
+                            val baseSummary = if (option != null) {
+                                listOf(option.label, option.summary).filter { it.isNotBlank() }.joinToString("：")
+                            } else {
+                                def.summary
+                            }
+                            val summary = if (def.binding == BINDING_GLASS_LEVEL && isActive) {
+                                val level = LiquidGlass.level
+                                if (level == GlassLevel.ENHANCED && LiquidGlass.effectiveLevel != level) {
+                                    "当前设备不支持背景模糊，已按「标准」渲染"
+                                } else {
+                                    baseSummary
+                                }
+                            } else {
+                                baseSummary
+                            }
+                            ArrowPreference(
+                                title = def.title,
+                                summary = summary.ifBlank { def.summary },
+                                onClick = { choiceDialog = def }
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "以上设置只保存在「${theme.name}」自己的配置里，不会影响其它主题。",
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -351,14 +480,14 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     if (showFontDialog) {
         DialogBox(onDismiss = { showFontDialog = false }) {
             Text(
-                text = "全局字体大小",
+                text = "字体大小",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 color = MiuixTheme.colorScheme.onBackground
             )
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 SliderPreference(
                     title = "缩放比例",
-                    summary = "作用于首页、日志、配置与设置项等全部界面",
+                    summary = "缩放首页、日志、配置与设置项等全部界面文字（仅当前主题）",
                     value = fontSlider,
                     valueRange = THEME_FONT_PERCENT_MIN.toFloat()..THEME_FONT_PERCENT_MAX.toFloat(),
                     valueText = "${fontSlider.roundToInt()}%",
@@ -397,8 +526,9 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         text = "确定",
                         onClick = {
                             val parsed = fontText.toIntOrNull() ?: fontSlider.roundToInt()
-                            ThemePrefs.setFontPercent(
+                            ThemePrefs.setFontPercentFor(
                                 context,
+                                theme,
                                 parsed.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
                             )
                             showFontDialog = false
@@ -410,7 +540,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     }
 
     choiceDialog?.let { def ->
-        val current = ThemePrefs.settingValue(def.key)
+        val current = ThemePrefs.settingValueFor(theme, def.key)
         DialogBox(onDismiss = { choiceDialog = null }) {
             Text(
                 text = def.title,
@@ -423,39 +553,12 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                     summary = option.summary.ifBlank { null },
                     selected = current == option.value,
                     onClick = {
-                        ThemePrefs.setSetting(context, def.key, option.value)
+                        ThemePrefs.setSettingFor(context, theme, def.key, option.value)
                         choiceDialog = null
                     }
                 )
             }
         }
-    }
-
-    pendingImport?.let { prepared ->
-        ConfirmDialog(
-            title = "覆盖已有主题",
-            text = "已存在 id 为「${prepared.theme.id}」的主题，继续导入会替换它（新主题：${prepared.theme.name}）。",
-            onConfirm = {
-                pendingImport = null
-                commitPrepared(prepared)
-            },
-            onDismiss = {
-                pendingImport = null
-                ThemeStore.discardImport(prepared)
-            }
-        )
-    }
-
-    pendingDelete?.let { pkg ->
-        ConfirmDialog(
-            title = "删除主题",
-            text = "确定删除「${pkg.name}」吗？删除后无法恢复；若正在使用该主题会自动回退到经典主题。",
-            onConfirm = {
-                pendingDelete = null
-                deleteTheme(pkg)
-            },
-            onDismiss = { pendingDelete = null }
-        )
     }
 }
 
@@ -549,49 +652,85 @@ private fun ThemeOptionCard(
                     )
                 }
                 if (actions != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) { actions() }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        actions()
+                    }
                 }
             }
         }
     }
 }
 
-/** 主题缩略预览：背景图/底色 + 主题配色的小卡片与标题 */
+/** 主题缩略预览：优先使用主题包提供的 preview 图；内置主题用真实界面截图缩略图 */
 @Composable
 private fun ThemePreviewBox(theme: ThemePackage, dark: Boolean) {
-    val base = MiuixTheme.colorScheme
-    val overrides = theme.colors(dark)
-    fun c(key: String, fallback: Color): Color = overrides[key] ?: fallback
-    val bgPath = theme.backgroundFile(dark)?.absolutePath
-    val overlay = if (dark) theme.style.overlayDark else theme.style.overlayLight
-    val background = c("background", base.background)
-    val onBackground = c("onBackground", base.onBackground)
-    val surface = c("surfaceContainer", c("surface", base.surface))
-    val outline = c("outline", base.outline)
-    val primary = c("primary", base.primary)
-    val secondary = c("secondary", base.secondary)
-    val tertiary = c("primaryVariant", base.primaryVariant)
-    val corner = (theme.style.cardCornerDp / 2f).coerceIn(4f, 16f)
+    if (theme.builtIn && theme.id == THEME_ID_CLASSIC) {
+        BuiltInPreviewImage(R.drawable.theme_preview_classic)
+        return
+    }
+    if (theme.builtIn && theme.id == THEME_ID_LIQUID_GLASS) {
+        BuiltInPreviewImage(R.drawable.theme_preview_liquid_glass)
+        return
+    }
+    val preview = theme.previewFile()
+    if (preview != null) {
+        Box(Modifier.fillMaxSize().background(resolveThemePalette(theme.tokens, dark).background)) {
+            ThemeBackgroundImage(
+                filePath = preview.absolutePath,
+                modifier = Modifier.fillMaxSize(),
+                maxDimension = 512,
+                fallbackColor = resolveThemePalette(theme.tokens, dark).background
+            )
+        }
+        return
+    }
+    ThemeTokenPreview(theme, dark)
+}
 
+/** 内置主题真实界面缩略图 */
+@Composable
+private fun BuiltInPreviewImage(resId: Int) {
+    Box(Modifier.fillMaxSize().background(Color(0xFFF3F5F8))) {
+        Image(
+            painter = painterResource(resId),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+    }
+}
+
+/** 导入主题/自定义 token 的通用缩略预览 */
+@Composable
+private fun ThemeTokenPreview(theme: ThemePackage, dark: Boolean) {
+    val palette = resolveThemePalette(theme.tokens, dark)
+    val tokens = theme.tokens
+    val bgPath = theme.backgroundFile(dark)?.absolutePath
+    val corner = (tokens.cardRadiusDp / 2f).coerceIn(4f, 16f)
     Box(Modifier.fillMaxSize()) {
         if (bgPath != null) {
             ThemeBackgroundImage(
                 filePath = bgPath,
                 modifier = Modifier.fillMaxSize(),
                 maxDimension = 384,
-                fallbackColor = background
+                fallbackColor = palette.background
             )
         } else {
-            Box(Modifier.fillMaxSize().background(background))
-        }
-        if (overlay != null && overlay.alpha > 0f) {
-            Box(Modifier.fillMaxSize().background(overlay))
+            Box(Modifier.fillMaxSize().background(palette.background))
         }
         Column(Modifier.fillMaxSize().padding(7.dp)) {
             BasicText(
                 text = "芝麻粒-F",
-                style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = onBackground),
+                style = TextStyle(
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (bgPath != null) palette.titleOnBackdrop else palette.textPrimary
+                ),
                 maxLines = 1
             )
             Spacer(Modifier.height(5.dp))
@@ -599,19 +738,19 @@ private fun ThemePreviewBox(theme: ThemePackage, dark: Boolean) {
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(corner.dp))
-                    .background(surface)
-                    .border(0.5.dp, outline.copy(alpha = 0.35f), RoundedCornerShape(corner.dp))
+                    .background(palette.surface)
+                    .border(0.5.dp, palette.outline.copy(alpha = 0.35f), RoundedCornerShape(corner.dp))
                     .padding(6.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(2.dp)).background(primary))
-                    Box(Modifier.height(3.dp).weight(1f).clip(RoundedCornerShape(2.dp)).background(onBackground.copy(alpha = 0.55f)))
+                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(2.dp)).background(palette.green))
+                    Box(Modifier.height(3.dp).weight(1f).clip(RoundedCornerShape(2.dp)).background(palette.textPrimary.copy(alpha = 0.55f)))
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(3.dp)).background(primary.copy(alpha = 0.22f)))
-                    Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(3.dp)).background(secondary.copy(alpha = 0.22f)))
-                    Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(3.dp)).background(tertiary.copy(alpha = 0.22f)))
+                    Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(3.dp)).background(palette.blue.copy(alpha = 0.22f)))
+                    Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(3.dp)).background(palette.green.copy(alpha = 0.22f)))
+                    Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(3.dp)).background(palette.purple.copy(alpha = 0.22f)))
                 }
             }
             Spacer(Modifier.height(5.dp))
@@ -621,15 +760,15 @@ private fun ThemePreviewBox(theme: ThemePackage, dark: Boolean) {
                         .weight(1f)
                         .height(20.dp)
                         .clip(RoundedCornerShape(corner.coerceAtMost(8f).dp))
-                        .background(primary.copy(alpha = 0.16f))
+                        .background(palette.blue.copy(alpha = 0.16f))
                 )
                 Box(
                     Modifier
                         .weight(1f)
                         .height(20.dp)
                         .clip(RoundedCornerShape(corner.coerceAtMost(8f).dp))
-                        .background(surface)
-                        .border(0.5.dp, outline.copy(alpha = 0.3f), RoundedCornerShape(corner.coerceAtMost(8f).dp))
+                        .background(palette.surface)
+                        .border(0.5.dp, palette.outline.copy(alpha = 0.3f), RoundedCornerShape(corner.coerceAtMost(8f).dp))
                 )
             }
         }

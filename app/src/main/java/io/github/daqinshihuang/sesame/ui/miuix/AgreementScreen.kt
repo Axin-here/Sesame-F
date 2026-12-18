@@ -257,11 +257,10 @@ private fun Header() {
 /** 条款卡片：序号 + 标题 + 正文，条间用极细分割线分隔 */
 @Composable
 private fun TermsCard() {
-    val cardShape = glassCardShape()
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(liquidGlassCardBrush(), cardShape)
+            .background(liquidGlassCardBrush(), GlassCardShape)
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         TERMS.forEachIndexed { index, term ->

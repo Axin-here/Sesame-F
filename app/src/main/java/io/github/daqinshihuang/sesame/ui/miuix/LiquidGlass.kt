@@ -88,7 +88,6 @@ import top.yukonga.miuix.kmp.material.GlassStyle
 import top.yukonga.miuix.kmp.material.GlassStyles
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 
 /**
  * 液态玻璃：MIUIX 官方 miuix-glass / miuix-blur 提供背景采样、磨砂、折射、高光与投影，
@@ -134,12 +133,8 @@ internal data class GlassSpec(
     val borderWeak: Float
 )
 
-/** 卡片圆角：默认 24dp，可由当前主题包 style.cardCornerDp 覆盖（0–40dp） */
-@Composable
-fun glassCardShape(): RoundedCornerShape {
-    val corner = ThemePrefs.activeTheme.style.cardCornerDp.coerceIn(0f, 40f)
-    return remember(corner) { RoundedCornerShape(corner.dp) }
-}
+/** 卡片圆角：全项目统一，改这一处即可全局对齐 */
+val GlassCardShape = RoundedCornerShape(24.dp)
 
 /** 卡片专用的独立背景采样源，避免消费卡片自身所在的 LayerBackdrop。 */
 internal val LocalLiquidGlassBackdrop = compositionLocalOf<Backdrop?> { null }
@@ -242,27 +237,8 @@ object LiquidGlass {
      * 阴影勾勒出来，又不会把卡片压成灰面板），深色主题用深灰。所有卡片/底栏的玻璃填充都基于
      * 这个颜色，而不是 scheme.surface。
      */
-    internal fun glassSurface(dark: Boolean): Color {
-        // 主题包可覆盖玻璃卡片底色；未覆盖时沿用原有内置色
-        val style = ThemePrefs.activeTheme.style
-        val themed = if (dark) style.glassSurfaceDark else style.glassSurfaceLight
-        if (themed != null) return themed
-        return if (dark) Color(0xFF1C1D21) else Color(0xFFEFF2F6)
-    }
-
-    /** 由当前主题的设置项写入生效状态（不修改旧版全局偏好），供切换主题/改设置时调用 */
-    fun applyThemeValues(
-        nav: Boolean? = null,
-        monet: Boolean? = null,
-        glassLevel: GlassLevel? = null,
-        glassRefraction: GlassRefraction? = null
-    ) {
-        if (nav != null) floatingNavEnabled = nav
-        if (monet != null) monetEnabled = monet
-        if (glassLevel != null) level = glassLevel
-        if (glassRefraction != null) refraction = glassRefraction
-        loaded = true
-    }
+    internal fun glassSurface(dark: Boolean): Color =
+        if (dark) Color(0xFF1C1D21) else Color(0xFFEFF2F6)
 
     /** 降级卡片参数：surfaceTop/Bottom 故意取相等，列表行填充为纯色，避免 GPU 渐变条带。 */
     internal fun cardSpec(level: GlassLevel): GlassSpec = when (level) {
@@ -345,8 +321,7 @@ fun GlassCardColumn(
     val scheme = MiuixTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.35f
     val glassBase = LiquidGlass.glassSurface(dark)
-    val cornerDp = ThemePrefs.activeTheme.style.cardCornerDp.coerceIn(0f, 40f).dp
-    val shape = remember(cornerDp) { RoundedCornerShape(cornerDp) }
+    val shape = remember { GlassCardShape }
     val density = LocalDensity.current
 
     val glassModifier = if (realGlass) {
@@ -354,7 +329,7 @@ fun GlassCardColumn(
         // 标准档关闭折射光照（shading=false），增强档开启。
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
-            shape = GlassShape(cornerRadius = cornerDp),
+            shape = GlassShape(cornerRadius = 24.dp),
             style = liquidGlassStyle(dark),
             material = liquidGlassMaterial(dark),
             // 官方边缘光会随折射软化；清晰描边由最上层单独绘制
@@ -373,7 +348,7 @@ fun GlassCardColumn(
             )
             .clip(shape)
             .drawBehind {
-                val radius = with(density) { cornerDp.toPx() }
+                val radius = with(density) { 24.dp.toPx() }
                 val corner = CornerRadius(radius)
                 if (glass) {
                     // 模拟方案必须使用不透明填充，避免柔和投影透过卡片形成色带。
@@ -463,7 +438,7 @@ fun GlassCardColumn(
             // 白度按面积调低（胶囊约 0.9，大卡片 0.44~0.52），避免整块变白、背景透不出来。
             Box(
                 Modifier.matchParentSize().drawBehind {
-                    val radius = with(density) { cornerDp.toPx() }
+                    val radius = with(density) { 24.dp.toPx() }
                     val corner = CornerRadius(radius)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
@@ -504,7 +479,7 @@ fun GlassCardColumn(
             Box(
                 Modifier.matchParentSize().drawBehind {
                     val strokeW = with(density) { 1.dp.toPx() }
-                    val radius = with(density) { cornerDp.toPx() }
+                    val radius = with(density) { 24.dp.toPx() }
                     drawRoundRect(
                         brush = if (specular) {
                             Brush.verticalGradient(

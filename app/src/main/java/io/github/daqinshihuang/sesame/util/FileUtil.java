@@ -835,6 +835,14 @@ public class FileUtil {
         return getFile(getUserDataDirectoryFile(userId), "statistics.json");
     }
 
+    /**
+     * 账号维度的按日统计历史（首页趋势图用）；与 statistics.json 同目录。
+     * <p>纯增量文件：不存在时由写入方创建，读取方不建文件。
+     */
+    public static File getDailyStatsFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "daily_stats_history.json");
+    }
+
     /** 未按账号分目录的旧统计文件：只作一次性迁移的来源，迁完不再使用 */
     public static File getLegacyStatisticsFile() {
         return getFile(MAIN_DIRECTORY_FILE, "statistics.json");

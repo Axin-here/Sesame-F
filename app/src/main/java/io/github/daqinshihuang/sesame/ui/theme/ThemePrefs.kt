@@ -10,55 +10,60 @@ import io.github.daqinshihuang.sesame.ui.miuix.GlassRefraction
 import io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass
 
 /**
- * 全局主题偏好与按主题独立保存的设置项。
+ * 全局主题偏好与「按主题独立保存」的设置项。
  *
- * - 当前主题 id 与各主题的字体百分比/设置项取值存于 SharedPreferences；
- * - 主题包声明的设置项（悬浮底栏/动态取色/液态玻璃/折射强度）取值为每个主题各自一份，
- *   切换主题时自动加载该主题的设置并生效；
- * - 首次升级时把旧版全局外壳偏好快照到经典主题，保证老用户原有设置不变。
+ * - 所有主题（内置经典、内置液态玻璃、每个导入主题）各自拥有一份设置项取值与字体百分比；
+ * - 在某个主题自己的设置页里修改，只影响该主题保存的值；只有当前启用主题的修改会立刻应用到界面；
+ * - 切换主题时自动加载该主题的设置并写入 LiquidGlass 生效状态；
+ * - 首次升级把旧版全局外观偏好快照给内置经典 / 内置液态玻璃主题，并按旧玻璃开关选中对应内置主题。
  */
 object ThemePrefs {
     private const val PREFS_NAME = "sesame_theme_state"
     private const val KEY_ACTIVE_ID = "active_theme_id"
-    private const val KEY_CLASSIC_MIGRATED = "classic_settings_migrated"
+    private const val KEY_BUILTIN_MIGRATED = "builtin_themes_migrated"
     private const val KEY_FONT_PREFIX = "font:"
     private const val KEY_SETTING_PREFIX = "setting:"
 
     private var loaded = false
 
-    var themeId by mutableStateOf(THEME_ID_CLASSIC)
+    var themeId by mutableStateOf(DefaultBuiltInTheme.prefId)
         private set
 
     var installedThemes by mutableStateOf<List<ThemePackage>>(emptyList())
         private set
 
-    var activeTheme by mutableStateOf(BuiltInClassicTheme)
+    var activeTheme by mutableStateOf(DefaultBuiltInTheme)
         private set
 
     /** 当前主题生效的全局字体百分比（40–300） */
     var fontPercent by mutableStateOf(THEME_FONT_PERCENT_DEFAULT)
         private set
 
-    /** 当前主题声明的设置项当前取值：key -> 字符串值 */
+    /** 当前主题声明设置项的生效取值：key -> 字符串值 */
     var settingValues by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    /** 全部主题（内置 + 已导入）的设置项取值缓存，供各自主题设置页读取并触发重组 */
+    private var allSettingValues by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /** 全部主题的字体百分比缓存 */
+    private var allFontPercents by mutableStateOf<Map<String, Int>>(emptyMap())
+
     val fontScale: Float
         get() = fontPercent / 100f
-
-    val isThemed: Boolean
-        get() = !activeTheme.isClassic
 
     fun ensureLoaded(context: Context) {
         val app = context.applicationContext
         val sp = prefs(app)
         if (!loaded) {
             LiquidGlass.ensureLoaded(app)
-            themeId = sp.getString(KEY_ACTIVE_ID, THEME_ID_CLASSIC)?.takeIf { it.isNotBlank() } ?: THEME_ID_CLASSIC
-            migrateClassicSettingsIfNeeded(sp)
+            migrateBuiltInSettingsIfNeeded(sp)
+            val stored = sp.getString(KEY_ACTIVE_ID, null)
+            themeId = stored?.takeIf { it.isNotBlank() } ?: DefaultBuiltInTheme.prefId
             loaded = true
         }
         refreshInstalledInternal(app)
+        reloadAllThemeValues(app)
         val resolved = resolve(themeId)
         if (resolved.prefId != themeId) {
             themeId = resolved.prefId
@@ -67,10 +72,11 @@ object ThemePrefs {
         applyActive(app, resolved)
     }
 
-    /** 导入/删除主题后刷新已安装列表，并在当前主题失效时回退经典主题 */
+    /** 导入/删除主题后刷新已安装列表，并在当前主题失效时回退默认内置主题 */
     fun refreshInstalled(context: Context) {
         val app = context.applicationContext
         refreshInstalledInternal(app)
+        reloadAllThemeValues(app)
         val resolved = resolve(themeId)
         if (resolved.prefId != themeId) {
             themeId = resolved.prefId
@@ -82,82 +88,117 @@ object ThemePrefs {
     fun setThemeId(context: Context, prefId: String) {
         val app = context.applicationContext
         refreshInstalledInternal(app)
+        reloadAllThemeValues(app)
         val resolved = resolve(prefId)
         themeId = resolved.prefId
         prefs(app).edit().putString(KEY_ACTIVE_ID, themeId).apply()
         applyActive(app, resolved)
     }
 
-    fun setSetting(context: Context, key: String, value: String) {
-        val app = context.applicationContext
-        val def = activeTheme.effectiveSettings().firstOrNull { it.key == key } ?: return
-        val normalized = normalizeValue(def, value)
-        settingValues = settingValues + (key to normalized)
-        prefs(app).edit().putString(settingKey(activeTheme.prefId, key), normalized).apply()
-        applyBindingsToApp(app)
+    /** 读取某个主题自己的设置项值（当前值或主题包默认值） */
+    fun settingValueFor(theme: ThemePackage, key: String): String {
+        val def = theme.effectiveSettings().firstOrNull { it.key == key } ?: return ""
+        return allSettingValues[valueKey(theme.prefId, key)] ?: normalizeValue(def, def.defaultValue)
     }
 
-    fun setFontPercent(context: Context, percent: Int) {
+    /** 读取某个主题自己的字体百分比 */
+    fun fontPercentFor(theme: ThemePackage): Int =
+        (allFontPercents[theme.prefId] ?: theme.defaultFontPercent)
+            .coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+
+    /** 修改某个主题自己的设置项；仅当该主题正在启用时立即应用到界面 */
+    fun setSettingFor(context: Context, theme: ThemePackage, key: String, value: String) {
+        val app = context.applicationContext
+        val def = theme.effectiveSettings().firstOrNull { it.key == key } ?: return
+        val normalized = normalizeValue(def, value)
+        allSettingValues = allSettingValues + (valueKey(theme.prefId, key) to normalized)
+        prefs(app).edit().putString(settingKey(theme.prefId, key), normalized).apply()
+        if (activeTheme.prefId == theme.prefId) {
+            settingValues = settingValues + (key to normalized)
+            applyBindingsToApp(app)
+        }
+    }
+
+    /** 修改某个主题自己的字体百分比；仅当该主题正在启用时立即应用到界面 */
+    fun setFontPercentFor(context: Context, theme: ThemePackage, percent: Int) {
         val app = context.applicationContext
         val clamped = percent.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
-        fontPercent = clamped
-        prefs(app).edit().putInt(fontKey(activeTheme.prefId), clamped).apply()
-    }
-
-    fun settingValue(key: String): String {
-        settingValues[key]?.let { return it }
-        val def = activeTheme.effectiveSettings().firstOrNull { it.key == key } ?: return ""
-        return def.defaultValue
+        allFontPercents = allFontPercents + (theme.prefId to clamped)
+        prefs(app).edit().putInt(fontKey(theme.prefId), clamped).apply()
+        if (activeTheme.prefId == theme.prefId) {
+            fontPercent = clamped
+        }
     }
 
     private fun applyActive(context: Context, pkg: ThemePackage) {
         activeTheme = pkg
-        val sp = prefs(context)
         val defs = pkg.effectiveSettings()
-        val values = LinkedHashMap<String, String>()
-        for (def in defs) {
-            val stored = sp.getString(settingKey(pkg.prefId, def.key), null)
-            values[def.key] = normalizeValue(def, stored ?: def.defaultValue)
-        }
-        settingValues = values
-        val storedFont = sp.getInt(fontKey(pkg.prefId), pkg.defaultFontPercent)
-        fontPercent = storedFont.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+        settingValues = defs.associate { def -> def.key to settingValueFor(pkg, def.key) }
+        fontPercent = fontPercentFor(pkg)
         applyBindingsToApp(context)
     }
 
+    /**
+     * 只应用当前主题**显式声明**的设置项：
+     * - 主题未声明底栏/动态取色：保持当前应用状态不变（“不影响悬浮底栏”）；
+     * - 主题未声明液态玻璃档位：默认按经典风格关闭玻璃；声明了则用该主题自己的档位/强度。
+     */
     private fun applyBindingsToApp(context: Context) {
-        val sp = prefs(context)
         val declared = activeTheme.effectiveSettings().associateBy { it.binding }
-        fun bindingValue(binding: String): String? {
+        fun valueOf(binding: String): String? {
             val def = declared[binding]
-            if (def != null) return normalizeValue(def, settingValues[def.key] ?: def.defaultValue)
-            // 当前主题未声明该设置项时，回退到经典主题保存的值（或内置默认）
-            val classicDef = defaultThemeSettings.firstOrNull { it.binding == binding } ?: return null
-            val stored = sp.getString(settingKey(THEME_ID_CLASSIC, classicDef.key), null)
-            return normalizeValue(classicDef, stored ?: classicDef.defaultValue)
+            if (def != null) {
+                return settingValues[def.key] ?: settingValueFor(activeTheme, def.key)
+            }
+            return activeTheme.fixedBindings[binding]
         }
-        LiquidGlass.applyThemeValues(
-            nav = bindingValue(BINDING_FLOATING_NAV)?.toBooleanStrictOrNull(),
-            monet = bindingValue(BINDING_MONET)?.toBooleanStrictOrNull(),
-            glassLevel = bindingValue(BINDING_GLASS_LEVEL)?.let { glassLevelFromValue(it) },
-            glassRefraction = bindingValue(BINDING_GLASS_REFRACTION)?.let { glassRefractionFromValue(it) }
-        )
+        // 主题声明了底栏/取色才应用；未声明的导入主题不影响系统当前底栏与取色状态
+        valueOf(BINDING_FLOATING_NAV)?.toBooleanStrictOrNull()?.let {
+            LiquidGlass.setFloatingNavEnabled(context, it)
+        }
+        valueOf(BINDING_MONET)?.toBooleanStrictOrNull()?.let {
+            LiquidGlass.setMonetEnabled(context, it)
+        }
+        // 未声明液态玻璃的主题按“经典风格”处理（关闭玻璃），需要玻璃由液态玻璃主题或主题包显式声明
+        val glassLevel = valueOf(BINDING_GLASS_LEVEL)?.let { glassLevelFromValue(it) } ?: GlassLevel.OFF
+        LiquidGlass.setLevel(context, glassLevel)
+        val refraction = valueOf(BINDING_GLASS_REFRACTION)?.let { glassRefractionFromValue(it) }
+            ?: GlassRefraction.MEDIUM
+        LiquidGlass.setRefraction(context, refraction)
     }
 
-    private fun migrateClassicSettingsIfNeeded(sp: SharedPreferences) {
-        if (sp.getBoolean(KEY_CLASSIC_MIGRATED, false)) return
+    private fun migrateBuiltInSettingsIfNeeded(sp: SharedPreferences) {
+        if (sp.getBoolean(KEY_BUILTIN_MIGRATED, false)) return
+        val oldLevel = LiquidGlass.level
+        val oldRefraction = LiquidGlass.refraction
+        val oldNav = LiquidGlass.floatingNavEnabled
+        val oldMonet = LiquidGlass.monetEnabled
         val editor = sp.edit()
-        for (def in defaultThemeSettings) {
-            val value = when (def.binding) {
-                BINDING_FLOATING_NAV -> LiquidGlass.floatingNavEnabled.toString()
-                BINDING_MONET -> LiquidGlass.monetEnabled.toString()
-                BINDING_GLASS_LEVEL -> glassLevelValue(LiquidGlass.level)
-                BINDING_GLASS_REFRACTION -> glassRefractionValue(LiquidGlass.refraction)
-                else -> def.defaultValue
+        // 内置经典主题：承接旧版底栏/动态取色偏好，液态玻璃关闭
+        editor.putString(settingKey(THEME_ID_CLASSIC, "floatingNav"), oldNav.toString())
+        editor.putString(settingKey(THEME_ID_CLASSIC, "monet"), oldMonet.toString())
+        // 内置液态玻璃主题：完整承接旧版液态玻璃档位/强度与底栏/取色
+        editor.putString(settingKey(THEME_ID_LIQUID_GLASS, "floatingNav"), oldNav.toString())
+        editor.putString(settingKey(THEME_ID_LIQUID_GLASS, "monet"), oldMonet.toString())
+        editor.putString(
+            settingKey(THEME_ID_LIQUID_GLASS, "glassLevel"),
+            when (oldLevel) {
+                GlassLevel.STANDARD -> "standard"
+                GlassLevel.ENHANCED -> "enhanced"
+                GlassLevel.OFF -> "enhanced"
             }
-            editor.putString(settingKey(THEME_ID_CLASSIC, def.key), value)
+        )
+        editor.putString(
+            settingKey(THEME_ID_LIQUID_GLASS, "glassRefraction"),
+            glassRefractionValue(oldRefraction)
+        )
+        if (sp.getString(KEY_ACTIVE_ID, null).isNullOrBlank()) {
+            editor.putString(
+                KEY_ACTIVE_ID,
+                if (oldLevel == GlassLevel.OFF) THEME_ID_CLASSIC else THEME_ID_LIQUID_GLASS
+            )
         }
-        editor.putBoolean(KEY_CLASSIC_MIGRATED, true).apply()
+        editor.putBoolean(KEY_BUILTIN_MIGRATED, true).apply()
     }
 
     private fun refreshInstalledInternal(context: Context) {
@@ -169,12 +210,29 @@ object ThemePrefs {
         if (list != installedThemes) installedThemes = list
     }
 
+    private fun reloadAllThemeValues(context: Context) {
+        val sp = prefs(context)
+        val values = HashMap<String, String>()
+        val fonts = HashMap<String, Int>()
+        for (theme in BuiltInThemes + installedThemes) {
+            for (def in theme.effectiveSettings()) {
+                val stored = sp.getString(settingKey(theme.prefId, def.key), null)
+                values[valueKey(theme.prefId, def.key)] = normalizeValue(def, stored ?: def.defaultValue)
+            }
+            val storedFont = sp.getInt(fontKey(theme.prefId), theme.defaultFontPercent)
+            fonts[theme.prefId] = storedFont.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
+        }
+        allSettingValues = values
+        allFontPercents = fonts
+    }
+
     private fun resolve(prefId: String): ThemePackage {
+        BuiltInThemes.firstOrNull { it.prefId == prefId }?.let { return it }
         if (prefId.startsWith(THEME_ID_PREFIX_IMPORTED)) {
             val id = prefId.removePrefix(THEME_ID_PREFIX_IMPORTED)
             installedThemes.firstOrNull { it.id == id }?.let { return it }
         }
-        return BuiltInClassicTheme
+        return DefaultBuiltInTheme
     }
 
     private fun normalizeValue(def: ThemeSettingDefinition, raw: String): String = when (def.type) {
@@ -184,12 +242,6 @@ object ThemePrefs {
             else -> def.defaultValue
         }
         ThemeSettingType.CHOICE -> if (def.options.any { it.value == raw }) raw else def.defaultValue
-    }
-
-    private fun glassLevelValue(level: GlassLevel): String = when (level) {
-        GlassLevel.OFF -> "off"
-        GlassLevel.STANDARD -> "standard"
-        GlassLevel.ENHANCED -> "enhanced"
     }
 
     private fun glassLevelFromValue(value: String): GlassLevel? = when (value) {
@@ -211,6 +263,8 @@ object ThemePrefs {
         "strong" -> GlassRefraction.STRONG
         else -> null
     }
+
+    private fun valueKey(prefId: String, key: String): String = "$prefId|$key"
 
     private fun settingKey(prefId: String, key: String): String = "$KEY_SETTING_PREFIX$prefId|$key"
 

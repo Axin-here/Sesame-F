@@ -163,6 +163,9 @@ enum class LogType(val displayName: String) {
         /** 一级页跳转时携带的 extra key,值为 LogType.name */
         const val EXTRA_LOG_TYPE = "sesame_log_type"
 
+        /** 声明式主题打开日志页时携带该 extra，分类条改用点击展开列表 */
+        const val EXTRA_CATEGORY_DROPDOWN = "sesame_log_category_dropdown"
+
         fun fromIntent(intent: Intent?): LogType {
             val name = intent?.getStringExtra(EXTRA_LOG_TYPE)
             return entries.firstOrNull { it.name == name } ?: RUNTIME
@@ -443,7 +446,12 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setAppContent {
-            LogScreen(this, LogType.fromIntent(intent), onBack = { finish() })
+            LogScreen(
+                this,
+                LogType.fromIntent(intent),
+                onBack = { finish() },
+                categoryDropdown = intent.getBooleanExtra(LogType.EXTRA_CATEGORY_DROPDOWN, false)
+            )
         }
     }
 }
@@ -458,7 +466,7 @@ class MiuixLogViewerActivity : MiuixBaseActivity() {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() -> Unit)? = null, embedded: Boolean = false, bottomInset: Dp = 0.dp) {
+fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() -> Unit)? = null, embedded: Boolean = false, bottomInset: Dp = 0.dp, categoryDropdown: Boolean = false) {
     val context = LocalContext.current
     // 页内分类标签：初始选 initialLogType 对应的 tab，若被设置页禁用则取第一个启用的
     val initialTab = remember {
@@ -473,6 +481,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     var currentTabName by rememberSaveable {
         mutableStateOf((retainedTab?.takeIf { it.enabled } ?: initialTab).name)
     }
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
     val currentTab = LogTab.entries.firstOrNull { it.name == currentTabName && it.enabled }
         ?: LogTab.enabledEntries.firstOrNull() ?: LogTab.RUNTIME
     LaunchedEffect(currentTab, embedded) {
@@ -966,7 +975,78 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             tabListState.scrollToItem(index)
                         }
                     }
-                    if (!searchExpanded) {
+                    if (!searchExpanded && categoryDropdown) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                GlassCapsule(modifier = Modifier.clickable { categoryMenuExpanded = !categoryMenuExpanded }) {
+                                    Text(
+                                        text = currentTab.label,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (categoryMenuExpanded) "▴" else "▾",
+                                        fontSize = 12.sp,
+                                        color = MiuixTheme.colorScheme.primary
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "点击切换分类",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+                            if (categoryMenuExpanded) {
+                                Spacer(Modifier.height(6.dp))
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MiuixTheme.colorScheme.surface)
+                                        .padding(6.dp)
+                                ) {
+                                    enabledTabs.forEach { tab ->
+                                        val selected = tab == currentTab
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    if (tab != currentTab) {
+                                                        currentTabName = tab.name
+                                                        searchQuery = ""
+                                                        selectedTag = null
+                                                    }
+                                                    categoryMenuExpanded = false
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = tab.label,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) MiuixTheme.colorScheme.primary
+                                                else MiuixTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (selected) {
+                                                Text(
+                                                    text = "当前",
+                                                    fontSize = 12.sp,
+                                                    color = MiuixTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!searchExpanded && !categoryDropdown) {
                         LazyRow(
                             Modifier.fillMaxWidth(),
                             state = tabListState,

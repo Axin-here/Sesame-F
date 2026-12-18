@@ -31,17 +31,16 @@ object ThemeStore {
     private const val THEMES_DIR_NAME = "app_themes"
     private const val THEME_JSON_NAME = "theme.json"
     private const val MAX_ENTRIES = 16
-    private const val MAX_JSON_BYTES = 128L * 1024
+    private const val MAX_JSON_BYTES = 512L * 1024
     private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024
     private const val MAX_TOTAL_UNCOMPRESSED_BYTES = 30L * 1024 * 1024
     private const val MAX_IMAGE_DIMENSION = 4096
     private const val MAX_IMAGE_PIXELS = 12L * 1024 * 1024
-    private const val CLASSIC_TEMPLATE_ID = "classic-template"
+    private const val TEMPLATE_ID = "theme-template"
     private val ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 
     fun themesDir(context: Context): File = File(context.applicationContext.filesDir, THEMES_DIR_NAME)
 
-    /** 列出已安装主题；损坏/不合法的目录直接忽略 */
     fun listInstalled(
         context: Context,
         appVersion: String = BuildConfig.VERSION_NAME
@@ -64,7 +63,7 @@ object ThemeStore {
         id: String,
         appVersion: String = BuildConfig.VERSION_NAME
     ): ThemePackage? {
-        if (!ID_REGEX.matches(id) || id.equals(THEME_ID_CLASSIC, true)) return null
+        if (!ID_REGEX.matches(id) || isBuiltInThemeId(id)) return null
         val dir = File(themesDir(context), id)
         if (!dir.isDirectory) return null
         return try {
@@ -74,10 +73,6 @@ object ThemeStore {
         }
     }
 
-    /**
-     * 解压并校验主题包到临时目录，返回待提交结果。
-     * 不直接覆盖已安装主题；由调用方在用户确认后 commitImport，或 discardImport 清理。
-     */
     fun prepareImport(
         context: Context,
         uri: Uri,
@@ -134,7 +129,6 @@ object ThemeStore {
         }
     }
 
-    /** 把已校验的临时目录原子替换到正式主题目录 */
     fun commitImport(context: Context, prepared: PreparedThemeImport): ThemePackage {
         if (prepared.consumed) throw ThemeImportException("该导入已处理")
         prepared.consumed = true
@@ -162,7 +156,6 @@ object ThemeStore {
         }
     }
 
-    /** 放弃未提交的导入，清理临时目录 */
     fun discardImport(prepared: PreparedThemeImport) {
         if (prepared.consumed) return
         prepared.consumed = true
@@ -170,25 +163,18 @@ object ThemeStore {
     }
 
     fun deleteInstalled(context: Context, id: String): Boolean {
-        if (!ID_REGEX.matches(id) || id.equals(THEME_ID_CLASSIC, true)) return false
+        if (!ID_REGEX.matches(id) || isBuiltInThemeId(id)) return false
         val dir = File(themesDir(context), id)
         if (!dir.exists()) return false
         return dir.deleteRecursively()
     }
 
-    /** 导出主题包为 .sftheme（zip）；经典主题导出为模板包 */
+    /** 导出主题包为 .sftheme（zip）；内置主题导出声明式主题模板 */
     fun exportTheme(context: Context, pkg: ThemePackage, outputUri: Uri) {
         val exportPkg: ThemePackage
         val filesToZip: List<Pair<String, File>>
-        if (pkg.isClassic) {
-            exportPkg = pkg.copy(
-                id = CLASSIC_TEMPLATE_ID,
-                name = "经典模板",
-                description = "由内置经典主题导出的完整模板，可修改 colors/style/settings/background 后重新导入",
-                settings = pkg.effectiveSettings(),
-                builtIn = false,
-                dirPath = null
-            )
+        if (pkg.builtIn) {
+            exportPkg = createTemplatePackage(pkg)
             filesToZip = emptyList()
         } else {
             exportPkg = pkg.copy(builtIn = false, dirPath = null)
@@ -216,7 +202,7 @@ object ThemeStore {
     }
 
     fun suggestedExportFileName(pkg: ThemePackage): String {
-        val base = if (pkg.isClassic) "经典模板" else pkg.name
+        val base = if (pkg.builtIn) "主题模板" else pkg.name
         val safe = base
             .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
             .trim('_')
@@ -224,6 +210,95 @@ object ThemeStore {
             .take(40)
         return "$safe.sftheme"
     }
+
+    /** 声明式主题模板：给第三方开发者的起点（含 token、示例页面与默认设置项） */
+    fun createTemplatePackage(from: ThemePackage = BuiltInClassicTheme): ThemePackage = ThemePackage(
+        id = TEMPLATE_ID,
+        name = "主题模板",
+        author = "Sesame-F",
+        version = "1.0",
+        description = "声明式主题模板：修改 tokens / pages / settings 后重新导入",
+        tokens = ThemeTokens(),
+        pages = mapOf(
+            "home" to ThemeNode(
+                type = "column",
+                props = mapOf(
+                    "scroll" to true,
+                    "paddingHorizontal" to 12L,
+                    "paddingTop" to 8L,
+                    "paddingBottom" to 20L,
+                    "align" to "center"
+                ),
+                children = listOf(
+                    ThemeNode(
+                        type = "column",
+                        props = mapOf("maxWidth" to 560L, "gap" to 0L),
+                        children = listOf(
+                            ThemeNode(type = "illustratedHeader"),
+                            ThemeNode(type = "spacer", props = mapOf("height" to 10L)),
+                            ThemeNode(type = "statsOverview"),
+                            ThemeNode(type = "spacer", props = mapOf("height" to 10L)),
+                            ThemeNode(type = "accountStatsCard"),
+                            ThemeNode(type = "spacer", props = mapOf("height" to 12L)),
+                            ThemeNode(
+                                type = "shortcutGrid",
+                                props = mapOf(
+                                    "columns" to 3L,
+                                    "items" to listOf(
+                                        mapOf(
+                                            "title" to "森林记录",
+                                            "subtitle" to "查看森林相关数据",
+                                            "icon" to "forest",
+                                            "color" to "green",
+                                            "action" to "openLog:FOREST"
+                                        ),
+                                        mapOf(
+                                            "title" to "庄园记录",
+                                            "subtitle" to "查看庄园相关数据",
+                                            "icon" to "egg",
+                                            "color" to "orange",
+                                            "action" to "openLog:FARM"
+                                        ),
+                                        mapOf(
+                                            "title" to "其他记录",
+                                            "subtitle" to "查看其他相关数据",
+                                            "icon" to "checklist",
+                                            "color" to "blue",
+                                            "action" to "openLog:OTHER"
+                                        ),
+                                        mapOf(
+                                            "title" to "更新记录",
+                                            "subtitle" to "查看版本更新内容",
+                                            "icon" to "history",
+                                            "color" to "green",
+                                            "action" to "openUpdates"
+                                        ),
+                                        mapOf(
+                                            "title" to "配置",
+                                            "subtitle" to "管理账号与任务配置",
+                                            "icon" to "tune",
+                                            "color" to "purple",
+                                            "action" to "openTab:2"
+                                        ),
+                                        mapOf(
+                                            "title" to "设置",
+                                            "subtitle" to "调整功能与系统选项",
+                                            "icon" to "settings",
+                                            "color" to "blue",
+                                            "action" to "openTab:3"
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        navHideOn = setOf("home"),
+        settings = defaultThemeSettings,
+        defaultFontPercent = 100
+    )
 
     private fun parseThemeDir(dir: File, appVersion: String): ThemePackage? {
         val jsonFile = File(dir, THEME_JSON_NAME)

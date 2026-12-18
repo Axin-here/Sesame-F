@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.ui.theme
 import androidx.compose.ui.graphics.Color
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import java.util.Locale
 
@@ -10,22 +11,25 @@ import java.util.Locale
 class ThemeImportException(message: String) : Exception(message)
 
 /**
- * 主题包 theme.json 的解析、校验与导出序列化。
- * 纯数据逻辑，不触碰 Android 文件系统，便于 JVM 单元测试。
+ * 声明式主题包 theme.json（schema 2）的解析、校验与序列化。
+ * 主题 = 设计 token + 页面 UI 树（pages）+ 自己的设置项；不执行代码、不依赖 Miuix 组件。
  */
 object ThemeParser {
-    private const val MAX_JSON_CHARS = 128 * 1024
-    private const val MAX_ID_LENGTH = 40
+    private const val MAX_JSON_CHARS = 512 * 1024
     private const val MAX_NAME_LENGTH = 60
     private const val MAX_AUTHOR_LENGTH = 60
     private const val MAX_VERSION_LENGTH = 24
     private const val MAX_DESCRIPTION_LENGTH = 200
     private const val MAX_SETTINGS = 12
+    private const val MAX_TREE_DEPTH = 16
+    private const val MAX_TREE_NODES = 600
 
     private val ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*$")
     private val SETTING_KEY_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*$")
+    private val COLOR_KEY_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*$")
+    private val PAGE_ID_REGEX = Regex("^[A-Za-z][A-Za-z0-9]*$")
     private val ASSET_NAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.(png|jpe?g|webp)$", RegexOption.IGNORE_CASE)
-    private val COLOR_KEYS = THEME_COLOR_KEYS.toSet()
+
     private val BINDING_TYPES = mapOf(
         BINDING_FLOATING_NAV to ThemeSettingType.BOOLEAN,
         BINDING_MONET to ThemeSettingType.BOOLEAN,
@@ -43,17 +47,21 @@ object ThemeParser {
         BINDING_GLASS_REFRACTION to "medium"
     )
 
+    /** 允许的声明式组件类型（容器类可带 children） */
+    private val CONTAINER_WIDGETS = setOf("column", "row", "card")
+    private val LEAF_WIDGETS = setOf(
+        "text", "icon", "spacer", "divider", "button", "pill",
+        "illustratedHeader", "statsOverview", "accountStatsCard", "shortcutGrid", "logsPage"
+    )
+
     private val mapper = ObjectMapper()
 
     fun isSafeAssetName(name: String?): Boolean =
         name != null && name.length <= 80 && ASSET_NAME_REGEX.matches(name)
 
-    fun parse(
-        jsonText: String,
-        currentAppVersion: String = ""
-    ): ThemePackage {
+    fun parse(jsonText: String, currentAppVersion: String = ""): ThemePackage {
         if (jsonText.isBlank()) throw ThemeImportException("theme.json 为空")
-        if (jsonText.length > MAX_JSON_CHARS) throw ThemeImportException("theme.json 过大（上限 128KB）")
+        if (jsonText.length > MAX_JSON_CHARS) throw ThemeImportException("theme.json 过大（上限 512KB）")
         val root = try {
             mapper.readTree(jsonText.removePrefix("\uFEFF"))
         } catch (t: Throwable) {
@@ -64,19 +72,20 @@ object ThemeParser {
         val schemaNode = root.get("schema") ?: throw ThemeImportException("theme.json 缺少 schema")
         if (!schemaNode.isIntegralNumber) throw ThemeImportException("schema 必须是整数")
         val schema = schemaNode.asInt()
-        if (schema < 1) throw ThemeImportException("schema 必须大于 0")
         if (schema > THEME_SCHEMA) {
             throw ThemeImportException("主题包版本过高（schema=$schema），请升级应用后再导入")
         }
+        if (schema != THEME_SCHEMA) {
+            throw ThemeImportException("不支持的 schema=$schema，请使用新版主题包格式（schema=$THEME_SCHEMA）")
+        }
 
-        val id = requireText(root, "id", "id", MAX_ID_LENGTH)
+        val id = requireText(root, "id", "id", 40)
         if (!ID_REGEX.matches(id)) {
             throw ThemeImportException("id 只能包含字母、数字、点、下划线和短横线，且需以字母或数字开头")
         }
-        if (id.equals(THEME_ID_CLASSIC, ignoreCase = true)) {
+        if (isBuiltInThemeId(id)) {
             throw ThemeImportException("id「$id」是内置保留名，请换一个")
         }
-
         val name = requireText(root, "name", "name", MAX_NAME_LENGTH)
         val author = optionalText(root, "author", "author", MAX_AUTHOR_LENGTH).takeIf { it.isNotBlank() } ?: "未知作者"
         val version = optionalText(root, "version", "version", MAX_VERSION_LENGTH).takeIf { it.isNotBlank() } ?: "1.0"
@@ -97,16 +106,6 @@ object ThemeParser {
         val backgroundDark = optionalAssetName(backgroundNode, "dark", "background.dark")
         val preview = optionalAssetName(root, "preview", "preview")
 
-        val colorsNode = root.get("colors")
-        if (colorsNode != null && !colorsNode.isNull && !colorsNode.isObject) {
-            throw ThemeImportException("colors 必须是对象")
-        }
-        val colorsLight = parseColors(colorsNode?.get("light"), "colors.light")
-        val colorsDark = parseColors(colorsNode?.get("dark"), "colors.dark")
-
-        val style = parseStyle(root.get("style"))
-        val settings = parseSettings(root.get("settings"))
-
         val fontNode = root.get("fontPercent")
         val fontPercent = if (fontNode == null || fontNode.isNull) {
             THEME_FONT_PERCENT_DEFAULT
@@ -117,6 +116,40 @@ object ThemeParser {
                 throw ThemeImportException("fontPercent 需在 ${THEME_FONT_PERCENT_MIN}–${THEME_FONT_PERCENT_MAX} 之间")
             }
             percent
+        }
+
+        val tokens = parseTokens(root.get("tokens"))
+        val settings = parseSettings(root.get("settings"))
+        val pagesNode = root.get("pages") ?: throw ThemeImportException("theme.json 缺少 pages（声明式 UI 页面）")
+        if (!pagesNode.isObject || pagesNode.size() == 0) {
+            throw ThemeImportException("pages 必须是非空对象（至少定义一个页面，如 home）")
+        }
+        val budget = intArrayOf(0)
+        val pages = LinkedHashMap<String, ThemeNode>()
+        val fields = pagesNode.fields()
+        while (fields.hasNext()) {
+            val entry = fields.next()
+            val pageId = entry.key
+            if (!PAGE_ID_REGEX.matches(pageId)) {
+                throw ThemeImportException("页面 id「$pageId」只能包含字母和数字，且以字母开头")
+            }
+            pages[pageId] = parseNode(entry.value, "pages.$pageId", 0, budget)
+        }
+
+        val navNode = root.get("nav")
+        val hideOn = LinkedHashSet<String>()
+        if (navNode != null && !navNode.isNull) {
+            if (!navNode.isObject) throw ThemeImportException("nav 必须是对象")
+            val hideNode = navNode.get("hideOn")
+            if (hideNode != null && !hideNode.isNull) {
+                if (!hideNode.isArray) throw ThemeImportException("nav.hideOn 必须是数组")
+                for (item in hideNode) {
+                    if (!item.isTextual) throw ThemeImportException("nav.hideOn 每项必须是字符串")
+                    val pageId = item.asText().trim()
+                    if (!PAGE_ID_REGEX.matches(pageId)) throw ThemeImportException("nav.hideOn 页面 id 非法：$pageId")
+                    hideOn.add(pageId)
+                }
+            }
         }
 
         return ThemePackage(
@@ -130,122 +163,126 @@ object ThemeParser {
             backgroundLight = backgroundLight,
             backgroundDark = backgroundDark,
             preview = preview,
-            colorsLight = colorsLight,
-            colorsDark = colorsDark,
-            style = style,
+            tokens = tokens,
+            pages = pages,
+            navHideOn = hideOn,
             settings = settings,
             defaultFontPercent = fontPercent,
             builtIn = false
         )
     }
 
-    /** 把主题包序列化为可再导入的完整 theme.json（导出导入主题/经典模板用） */
-    fun toJson(pkg: ThemePackage): String {
-        val root: ObjectNode = mapper.createObjectNode()
-        root.put("schema", THEME_SCHEMA)
-        root.put("id", pkg.id)
-        root.put("name", pkg.name)
-        root.put("author", pkg.author)
-        root.put("version", pkg.version)
-        if (pkg.description.isNotBlank()) root.put("description", pkg.description)
-        pkg.minAppVersion?.takeIf { it.isNotBlank() }?.let { root.put("minAppVersion", it) }
-        if (pkg.backgroundLight != null || pkg.backgroundDark != null) {
-            val bg = root.putObject("background")
-            pkg.backgroundLight?.let { bg.put("light", it) }
-            pkg.backgroundDark?.let { bg.put("dark", it) }
-        }
-        pkg.preview?.let { root.put("preview", it) }
-        root.put("fontPercent", pkg.defaultFontPercent)
-        val style = root.putObject("style")
-        style.put("cardCornerDp", pkg.style.cardCornerDp)
-        pkg.style.glassSurfaceLight?.let { style.put("glassSurfaceLight", colorToHex(it)) }
-        pkg.style.glassSurfaceDark?.let { style.put("glassSurfaceDark", colorToHex(it)) }
-        pkg.style.overlayLight?.let { style.put("overlayLight", colorToHex(it)) }
-        pkg.style.overlayDark?.let { style.put("overlayDark", colorToHex(it)) }
-        style.put("statusBarIcons", pkg.style.statusBarIcons.jsonName)
-        val colors = root.putObject("colors")
-        colors.set<JsonNode>("light", colorsToNode(pkg.colorsLight))
-        colors.set<JsonNode>("dark", colorsToNode(pkg.colorsDark))
-        pkg.settings?.let { defs ->
-            val array = root.putArray("settings")
-            for (def in defs) {
-                val node = array.addObject()
-                node.put("key", def.key)
-                node.put("binding", def.binding)
-                node.put("type", def.type.jsonName)
-                node.put("title", def.title)
-                if (def.summary.isNotBlank()) node.put("summary", def.summary)
-                if (def.options.isNotEmpty()) {
-                    val opts = node.putArray("options")
-                    for (opt in def.options) {
-                        val o = opts.addObject()
-                        o.put("value", opt.value)
-                        o.put("label", opt.label)
-                        if (opt.summary.isNotBlank()) o.put("summary", opt.summary)
-                    }
-                }
-                node.put("default", def.defaultValue)
-            }
-        }
-        return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root)
-    }
-
-    private fun colorsToNode(colors: Map<String, Color>): ObjectNode {
-        val node = mapper.createObjectNode()
-        for (key in THEME_COLOR_KEYS) {
-            val color = colors[key] ?: continue
-            node.put(key, colorToHex(color))
-        }
-        return node
-    }
-
-    private fun parseColors(node: JsonNode?, prefix: String): Map<String, Color> {
-        if (node == null || node.isNull) return emptyMap()
-        if (!node.isObject) throw ThemeImportException("$prefix 必须是对象")
-        val result = LinkedHashMap<String, Color>()
-        val fields = node.fields()
-        while (fields.hasNext()) {
-            val entry = fields.next()
-            val key = entry.key
-            if (key !in COLOR_KEYS) {
-                throw ThemeImportException("未知颜色字段：$prefix.$key（允许：${THEME_COLOR_KEYS.joinToString(", ")}）")
-            }
-            val value = entry.value
-            if (value == null || !value.isTextual) {
-                throw ThemeImportException("$prefix.$key 必须是颜色字符串")
-            }
-            result[key] = parseThemeColor(value.asText(), "$prefix.$key")
-        }
-        return result
-    }
-
-    private fun parseStyle(node: JsonNode?): ThemeStyle {
-        val base = ThemeStyle()
+    private fun parseTokens(node: JsonNode?): ThemeTokens {
+        val base = ThemeTokens()
         if (node == null || node.isNull) return base
-        if (!node.isObject) throw ThemeImportException("style 必须是对象")
-        fun colorField(key: String): Color? {
-            val value = node.get(key) ?: return null
-            if (value.isNull) return null
-            if (!value.isTextual) throw ThemeImportException("style.$key 必须是颜色字符串")
-            return parseThemeColor(value.asText(), "style.$key")
+        if (!node.isObject) throw ThemeImportException("tokens 必须是对象")
+        val colorsNode = node.get("colors")
+        if (colorsNode != null && !colorsNode.isNull && !colorsNode.isObject) {
+            throw ThemeImportException("tokens.colors 必须是对象")
         }
-        val corner = node.get("cardCornerDp")?.takeIf { !it.isNull }?.let { value ->
-            if (!value.isNumber) throw ThemeImportException("style.cardCornerDp 必须是数字")
-            value.asDouble().toFloat().coerceIn(0f, 40f)
-        } ?: base.cardCornerDp
-        val statusIcons = node.get("statusBarIcons")?.takeIf { !it.isNull }?.let { value ->
-            if (!value.isTextual) throw ThemeImportException("style.statusBarIcons 必须是字符串")
-            StatusBarIconMode.fromJson(value.asText())
-                ?: throw ThemeImportException("style.statusBarIcons 只能是 light / dark / auto")
+        fun parseColorMap(sub: JsonNode?, prefix: String): Map<String, Color> {
+            if (sub == null || sub.isNull) return emptyMap()
+            if (!sub.isObject) throw ThemeImportException("$prefix 必须是对象")
+            val result = LinkedHashMap<String, Color>()
+            val it = sub.fields()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (!COLOR_KEY_REGEX.matches(e.key)) throw ThemeImportException("$prefix 颜色键非法：${e.key}")
+                if (result.size >= 128) throw ThemeImportException("$prefix 颜色数量过多")
+                if (!e.value.isTextual) throw ThemeImportException("$prefix.${e.key} 必须是颜色字符串")
+                result[e.key] = parseThemeColor(e.value.asText(), "$prefix.${e.key}")
+            }
+            return result
+        }
+        val colorsLight = parseColorMap(colorsNode?.get("light"), "tokens.colors.light")
+        val colorsDark = parseColorMap(colorsNode?.get("dark"), "tokens.colors.dark")
+        fun num(key: String, default: Float, min: Float, max: Float): Float {
+            val v = node.get(key) ?: return default
+            if (v.isNull) return default
+            if (!v.isNumber) throw ThemeImportException("tokens.$key 必须是数字")
+            return v.asDouble().toFloat().coerceIn(min, max)
+        }
+        fun color(key: String): Color? {
+            val v = node.get(key) ?: return null
+            if (v.isNull) return null
+            if (!v.isTextual) throw ThemeImportException("tokens.$key 必须是颜色字符串")
+            return parseThemeColor(v.asText(), "tokens.$key")
+        }
+        val statusIcons = node.get("statusBarIcons")?.takeIf { !it.isNull }?.let { v ->
+            if (!v.isTextual) throw ThemeImportException("tokens.statusBarIcons 必须是字符串")
+            StatusBarIconMode.fromJson(v.asText())
+                ?: throw ThemeImportException("tokens.statusBarIcons 只能是 light / dark / auto")
         } ?: base.statusBarIcons
-        return ThemeStyle(
-            cardCornerDp = corner,
-            glassSurfaceLight = colorField("glassSurfaceLight"),
-            glassSurfaceDark = colorField("glassSurfaceDark"),
-            overlayLight = colorField("overlayLight"),
-            overlayDark = colorField("overlayDark"),
+        return ThemeTokens(
+            colorsLight = colorsLight,
+            colorsDark = colorsDark,
+            cardRadiusDp = num("cardRadiusDp", base.cardRadiusDp, 0f, 40f),
+            smallCardRadiusDp = num("smallCardRadiusDp", base.smallCardRadiusDp, 0f, 40f),
+            dialogRadiusDp = num("dialogRadiusDp", base.dialogRadiusDp, 0f, 40f),
+            cardShadow = color("cardShadow") ?: base.cardShadow,
+            titleShadow = color("titleShadow") ?: base.titleShadow,
+            darkScrimTop = color("darkScrimTop") ?: base.darkScrimTop,
+            darkScrimBottom = color("darkScrimBottom") ?: base.darkScrimBottom,
             statusBarIcons = statusIcons
         )
+    }
+
+    private fun parseNode(node: JsonNode, path: String, depth: Int, budget: IntArray): ThemeNode {
+        if (depth > MAX_TREE_DEPTH) throw ThemeImportException("$path 组件嵌套层级过深（上限 $MAX_TREE_DEPTH）")
+        budget[0]++
+        if (budget[0] > MAX_TREE_NODES) throw ThemeImportException("主题页面组件数量过多（上限 $MAX_TREE_NODES）")
+        if (!node.isObject) throw ThemeImportException("$path 必须是对象")
+        val type = requireText(node, "type", "$path.type", 40)
+        if (type !in CONTAINER_WIDGETS && type !in LEAF_WIDGETS) {
+            throw ThemeImportException("$path.type 不支持的组件：$type（支持：${(CONTAINER_WIDGETS + LEAF_WIDGETS).joinToString(", ")}）")
+        }
+        val props = LinkedHashMap<String, Any?>()
+        val fields = node.fields()
+        while (fields.hasNext()) {
+            val e = fields.next()
+            if (e.key == "type" || e.key == "children") continue
+            props[e.key] = toKotlinValue(e.value, "$path.${e.key}")
+        }
+        val childrenNode = node.get("children")
+        val children = ArrayList<ThemeNode>()
+        if (childrenNode != null && !childrenNode.isNull) {
+            if (type !in CONTAINER_WIDGETS) throw ThemeImportException("$path 类型 $type 不支持 children")
+            if (!childrenNode.isArray) throw ThemeImportException("$path.children 必须是数组")
+            var idx = 0
+            for (child in childrenNode) {
+                children.add(parseNode(child, "$path.children[$idx]", depth + 1, budget))
+                idx++
+            }
+        }
+        if (type in CONTAINER_WIDGETS && children.isEmpty()) {
+            throw ThemeImportException("$path 容器缺少 children")
+        }
+        return ThemeNode(type = type, props = props, children = children)
+    }
+
+    private fun toKotlinValue(node: JsonNode?, path: String): Any? {
+        if (node == null || node.isNull) return null
+        return when {
+            node.isTextual -> node.asText()
+            node.isBoolean -> node.asBoolean()
+            node.isIntegralNumber -> node.asLong()
+            node.isFloatingPointNumber -> node.asDouble()
+            node.isArray -> {
+                val list = ArrayList<Any?>()
+                for (item in node) list.add(toKotlinValue(item, path))
+                list
+            }
+            node.isObject -> {
+                val map = LinkedHashMap<String, Any?>()
+                val fields = node.fields()
+                while (fields.hasNext()) {
+                    val e = fields.next()
+                    map[e.key] = toKotlinValue(e.value, "$path.${e.key}")
+                }
+                map
+            }
+            else -> throw ThemeImportException("$path 包含不支持的 JSON 值")
+        }
     }
 
     private fun parseSettings(node: JsonNode?): List<ThemeSettingDefinition>? {
@@ -272,7 +309,6 @@ object ThemeParser {
             }
             val title = requireText(item, "title", "settings[].title", 30)
             val summary = optionalText(item, "summary", "settings[].summary", 120)
-
             if (type == ThemeSettingType.BOOLEAN) {
                 val opts = item.get("options")
                 if (opts != null && !opts.isNull && (!opts.isArray || opts.size() > 0)) {
@@ -286,16 +322,7 @@ object ThemeParser {
                         defaultNode.asText().trim().lowercase(Locale.ROOT)
                     else -> throw ThemeImportException("设置项 $key 的 default 必须是 true / false")
                 }
-                result.add(
-                    ThemeSettingDefinition(
-                        key = key,
-                        binding = binding,
-                        type = type,
-                        title = title,
-                        summary = summary,
-                        defaultValue = defaultValue
-                    )
-                )
+                result.add(ThemeSettingDefinition(key, binding, type, title, summary, emptyList(), defaultValue))
             } else {
                 val optsNode = item.get("options") ?: throw ThemeImportException("设置项 $key 需要 options")
                 if (!optsNode.isArray || optsNode.size() == 0) throw ThemeImportException("设置项 $key 的 options 必须是非空数组")
@@ -323,20 +350,134 @@ object ThemeParser {
                     if (v !in values) throw ThemeImportException("设置项 $key 的 default 必须是 options 中的值")
                     v
                 }
-                result.add(
-                    ThemeSettingDefinition(
-                        key = key,
-                        binding = binding,
-                        type = type,
-                        title = title,
-                        summary = summary,
-                        options = options,
-                        defaultValue = defaultValue
-                    )
-                )
+                result.add(ThemeSettingDefinition(key, binding, type, title, summary, options, defaultValue))
             }
         }
         return result
+    }
+
+    fun toJson(pkg: ThemePackage): String {
+        val root = mapper.createObjectNode()
+        root.put("schema", THEME_SCHEMA)
+        root.put("id", pkg.id)
+        root.put("name", pkg.name)
+        root.put("author", pkg.author)
+        root.put("version", pkg.version)
+        if (pkg.description.isNotBlank()) root.put("description", pkg.description)
+        pkg.minAppVersion?.takeIf { it.isNotBlank() }?.let { root.put("minAppVersion", it) }
+        if (pkg.backgroundLight != null || pkg.backgroundDark != null) {
+            val bg = root.putObject("background")
+            pkg.backgroundLight?.let { bg.put("light", it) }
+            pkg.backgroundDark?.let { bg.put("dark", it) }
+        }
+        pkg.preview?.let { root.put("preview", it) }
+        root.put("fontPercent", pkg.defaultFontPercent)
+
+        val tokens = root.putObject("tokens")
+        val colors = tokens.putObject("colors")
+        colors.set<JsonNode>("light", colorMapNode(pkg.tokens.colorsLight))
+        colors.set<JsonNode>("dark", colorMapNode(pkg.tokens.colorsDark))
+        tokens.put("cardRadiusDp", pkg.tokens.cardRadiusDp)
+        tokens.put("smallCardRadiusDp", pkg.tokens.smallCardRadiusDp)
+        tokens.put("dialogRadiusDp", pkg.tokens.dialogRadiusDp)
+        tokens.put("cardShadow", colorToHex(pkg.tokens.cardShadow))
+        tokens.put("titleShadow", colorToHex(pkg.tokens.titleShadow))
+        tokens.put("darkScrimTop", colorToHex(pkg.tokens.darkScrimTop))
+        tokens.put("darkScrimBottom", colorToHex(pkg.tokens.darkScrimBottom))
+        tokens.put("statusBarIcons", pkg.tokens.statusBarIcons.jsonName)
+
+        val pages = root.putObject("pages")
+        for ((pageId, node) in pkg.pages) {
+            pages.set<JsonNode>(pageId, nodeToJson(node))
+        }
+        if (pkg.navHideOn.isNotEmpty()) {
+            val nav = root.putObject("nav")
+            val hide = nav.putArray("hideOn")
+            for (pageId in pkg.navHideOn) hide.add(pageId)
+        }
+        pkg.settings?.let { defs ->
+            val array = root.putArray("settings")
+            for (def in defs) {
+                val node = array.addObject()
+                node.put("key", def.key)
+                node.put("binding", def.binding)
+                node.put("type", def.type.jsonName)
+                node.put("title", def.title)
+                if (def.summary.isNotBlank()) node.put("summary", def.summary)
+                if (def.options.isNotEmpty()) {
+                    val opts = node.putArray("options")
+                    for (opt in def.options) {
+                        val o = opts.addObject()
+                        o.put("value", opt.value)
+                        o.put("label", opt.label)
+                        if (opt.summary.isNotBlank()) o.put("summary", opt.summary)
+                    }
+                }
+                node.put("default", def.defaultValue)
+            }
+        }
+        return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root)
+    }
+
+    private fun nodeToJson(node: ThemeNode): ObjectNode {
+        val obj = mapper.createObjectNode()
+        obj.put("type", node.type)
+        for ((key, value) in node.props) writeValue(obj, key, value)
+        if (node.children.isNotEmpty()) {
+            val arr = obj.putArray("children")
+            for (child in node.children) arr.add(nodeToJson(child))
+        }
+        return obj
+    }
+
+    private fun writeValue(parent: ObjectNode, key: String, value: Any?) {
+        when (value) {
+            null -> parent.putNull(key)
+            is String -> parent.put(key, value)
+            is Boolean -> parent.put(key, value)
+            is Int -> parent.put(key, value)
+            is Long -> parent.put(key, value)
+            is Float -> parent.put(key, value.toDouble())
+            is Double -> parent.put(key, value)
+            is Number -> parent.put(key, value.toDouble())
+            is List<*> -> {
+                val arr = parent.putArray(key)
+                for (item in value) writeArrayValue(arr, item)
+            }
+            is Map<*, *> -> {
+                val obj = parent.putObject(key)
+                for ((k, v) in value) if (k != null) writeValue(obj, k.toString(), v)
+            }
+            else -> parent.put(key, value.toString())
+        }
+    }
+
+    private fun writeArrayValue(arr: ArrayNode, value: Any?) {
+        when (value) {
+            null -> arr.addNull()
+            is String -> arr.add(value)
+            is Boolean -> arr.add(value)
+            is Int -> arr.add(value)
+            is Long -> arr.add(value)
+            is Float -> arr.add(value.toDouble())
+            is Double -> arr.add(value)
+            is Number -> arr.add(value.toDouble())
+            is List<*> -> {
+                val sub = arr.addArray()
+                for (item in value) writeArrayValue(sub, item)
+            }
+            is Map<*, *> -> {
+                val obj = arr.addObject()
+                for ((k, v) in value) if (k != null) writeValue(obj, k.toString(), v)
+            }
+            else -> arr.add(value.toString())
+        }
+    }
+
+    private fun colorMapNode(colors: Map<String, Color>): ObjectNode {
+        val node = mapper.createObjectNode()
+        for ((key, color) in colors) node.put(key, colorToHex(color))
+        return node
     }
 
     private fun requireText(parent: JsonNode, key: String, field: String, maxLength: Int): String {
@@ -369,7 +510,6 @@ object ThemeParser {
         return name
     }
 
-    /** 解析 #RRGGBB / #AARRGGBB 颜色 */
     fun parseThemeColor(value: String, field: String): Color {
         val raw = value.trim()
         if (!raw.startsWith("#")) throw ThemeImportException("$field 颜色需以 # 开头")
@@ -382,7 +522,7 @@ object ThemeParser {
         return Color(argb.toInt())
     }
 
-    private fun colorToHex(color: Color): String {
+    fun colorToHex(color: Color): String {
         fun channel(v: Float): Int = (v * 255f + 0.5f).toInt().coerceIn(0, 255)
         return String.format(
             Locale.ROOT, "#%02X%02X%02X%02X",
@@ -390,7 +530,6 @@ object ThemeParser {
         )
     }
 
-    /** 比较版本号（忽略 -beta 等后缀，只比较数字段） */
     fun compareAppVersions(a: String, b: String): Int {
         fun parts(s: String): List<Int> = s.trim()
             .removePrefix("v").removePrefix("V")

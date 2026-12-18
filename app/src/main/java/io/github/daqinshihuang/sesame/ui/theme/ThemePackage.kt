@@ -3,25 +3,29 @@ package io.github.daqinshihuang.sesame.ui.theme
 import androidx.compose.ui.graphics.Color
 import java.io.File
 
-/** 内置经典主题：不覆盖任何配色/背景，保持上游 MIUIX 默认外观 */
+/** 内置经典主题：使用默认经典界面，液态玻璃关闭 */
 const val THEME_ID_CLASSIC = "classic"
+/** 内置液态玻璃主题：开启液态玻璃 */
+const val THEME_ID_LIQUID_GLASS = "liquid-glass"
+
+fun isBuiltInThemeId(id: String): Boolean =
+    id.equals(THEME_ID_CLASSIC, ignoreCase = true) ||
+        id.equals(THEME_ID_LIQUID_GLASS, ignoreCase = true)
+
 /** 导入主题在偏好里的前缀："imported:<id>" */
 const val THEME_ID_PREFIX_IMPORTED = "imported:"
-/** 当前主题包 schema 版本 */
-const val THEME_SCHEMA = 1
+/** 当前声明式 UI 主题包 schema 版本 */
+const val THEME_SCHEMA = 2
 
-/** 全局字体缩放百分比范围与默认值（覆盖所有界面，允许较小手机与大屏平板各自调节） */
+/** 字体缩放百分比范围与默认值（每个主题自己的设置项） */
 const val THEME_FONT_PERCENT_MIN = 40
 const val THEME_FONT_PERCENT_MAX = 300
 const val THEME_FONT_PERCENT_DEFAULT = 100
 
-/** 状态栏/导航栏图标明暗策略（作用于全部界面） */
+/** 状态栏/导航栏图标明暗策略（主题页面使用） */
 enum class StatusBarIconMode(val jsonName: String) {
-    /** 浅色（白色）图标，适合深色背景 */
     LIGHT("light"),
-    /** 深色图标，适合浅色背景 */
     DARK("dark"),
-    /** 深色模式用浅色图标；浅色模式按全局背景顶部亮度自动判断（无背景时按浅色背景用深色图标） */
     AUTO("auto");
 
     companion object {
@@ -31,22 +35,42 @@ enum class StatusBarIconMode(val jsonName: String) {
 }
 
 /**
- * 主题包可覆盖的全局 UI 风格参数。
- * 未提供的字段保持现有默认值（圆角 24dp、玻璃底色用内置值、无蒙层）。
+ * 声明式主题的设计 token：主题自己的配色、圆角、阴影、背景蒙层。
+ * 主题 UI 完全由这套 token 与 JSON 页面树驱动，不依赖/覆盖 Miuix 组件风格。
  */
-data class ThemeStyle(
-    /** 玻璃卡片圆角（dp），0–40 */
-    val cardCornerDp: Float = 24f,
-    /** 玻璃卡片底色（浅色/深色覆盖，可选） */
-    val glassSurfaceLight: Color? = null,
-    val glassSurfaceDark: Color? = null,
-    /** 铺在全局背景图上的蒙层（浅色/深色，可选） */
-    val overlayLight: Color? = null,
-    val overlayDark: Color? = null,
+data class ThemeTokens(
+    val colorsLight: Map<String, Color> = emptyMap(),
+    val colorsDark: Map<String, Color> = emptyMap(),
+    val cardRadiusDp: Float = 22f,
+    val smallCardRadiusDp: Float = 18f,
+    val dialogRadiusDp: Float = 20f,
+    val cardShadow: Color = Color(0x22052A44),
+    val titleShadow: Color = Color(0x66001E33),
+    val darkScrimTop: Color = Color(0xB3061C2E),
+    val darkScrimBottom: Color = Color(0x99061C2E),
     val statusBarIcons: StatusBarIconMode = StatusBarIconMode.AUTO
-)
+) {
+    fun colors(dark: Boolean): Map<String, Color> = if (dark) colorsDark else colorsLight
+}
 
-// ---------- 主题自定义设置项（按主题独立保存取值） ----------
+/**
+ * 声明式 UI 树节点。props 只包含 JSON 基础类型（String/Number/Boolean/List/Map），
+ * 渲染器根据 type 选择组件并把样式/动作/数据绑定到宿主能力上。
+ */
+data class ThemeNode(
+    val type: String,
+    val props: Map<String, Any?> = emptyMap(),
+    val children: List<ThemeNode> = emptyList()
+) {
+    fun str(key: String): String? = props[key]?.toString()
+    fun bool(key: String, default: Boolean = false): Boolean = props[key] as? Boolean ?: default
+    fun number(key: String): Double? = (props[key] as? Number)?.toDouble()
+    fun int(key: String, default: Int = 0): Int = (props[key] as? Number)?.toInt() ?: default
+    fun list(key: String): List<*> = props[key] as? List<*> ?: emptyList<Any?>()
+    fun map(key: String): Map<*, *> = props[key] as? Map<*, *> ?: emptyMap<String, Any?>()
+}
+
+// ---------- 主题自己的设置项（按主题独立保存取值） ----------
 
 const val BINDING_FLOATING_NAV = "floatingNav"
 const val BINDING_MONET = "monet"
@@ -71,10 +95,6 @@ data class ThemeSettingOption(
     val summary: String = ""
 )
 
-/**
- * 主题包声明的一个设置项；[binding] 绑定到应用现有的外观能力。
- * 取值为字符串：布尔为 "true"/"false"，选择项为对应 option.value。
- */
 data class ThemeSettingDefinition(
     val key: String,
     val binding: String,
@@ -85,7 +105,7 @@ data class ThemeSettingDefinition(
     val defaultValue: String
 )
 
-/** 没有在主题包里显式声明 settings 时使用的默认设置项（与上游外观设置对应） */
+/** 内置主题/迁移参考的默认外观设置定义 */
 val defaultThemeSettings: List<ThemeSettingDefinition> = listOf(
     ThemeSettingDefinition(
         key = "floatingNav",
@@ -132,7 +152,8 @@ val defaultThemeSettings: List<ThemeSettingDefinition> = listOf(
 )
 
 /**
- * 一个可导入的主题包。只包含数据（背景图、颜色覆盖、风格参数与设置项定义），不执行任何代码。
+ * 主题包：内置主题（经典 / 液态玻璃，使用默认界面）或导入的声明式 UI 主题包。
+ * 导入主题只提供数据（JSON UI 树 + 资源图 + token + 设置项定义），不执行代码。
  */
 data class ThemePackage(
     val schema: Int = THEME_SCHEMA,
@@ -142,31 +163,34 @@ data class ThemePackage(
     val version: String = "1.0",
     val description: String = "",
     val minAppVersion: String? = null,
-    /** 全局背景图（所有界面共用同一张底图）；可选 */
+    /** 主题 UI 背景图（声明式页面使用） */
     val backgroundLight: String? = null,
     val backgroundDark: String? = null,
     val preview: String? = null,
-    /** 浅色/深色下覆盖的 Miuix 颜色字段（key 见 THEME_COLOR_KEYS） */
-    val colorsLight: Map<String, Color> = emptyMap(),
-    val colorsDark: Map<String, Color> = emptyMap(),
-    val style: ThemeStyle = ThemeStyle(),
-    /** null 表示沿用默认设置项；空列表表示只保留全局字体大小 */
+    val tokens: ThemeTokens = ThemeTokens(),
+    /** pageId -> 声明式页面根节点；home / logs / config / settings 等，未定义的页面回退经典界面 */
+    val pages: Map<String, ThemeNode> = emptyMap(),
+    /** 这些页面隐藏底部导航栏（如插画首页用六入口替代底栏） */
+    val navHideOn: Set<String> = emptySet(),
+    /** 主题自己声明的设置项；空/未声明时只显示该主题自己的字体大小 */
     val settings: List<ThemeSettingDefinition>? = null,
-    /** 主题推荐的全局字体百分比（40–300，默认 100） */
+    /** 主题默认字体百分比（每个主题自己的设置，40–300） */
     val defaultFontPercent: Int = THEME_FONT_PERCENT_DEFAULT,
     val builtIn: Boolean = false,
+    /** 内置主题强制绑定的外观能力（不显示为设置项），例如经典主题强制关闭液态玻璃 */
+    val fixedBindings: Map<String, String> = emptyMap(),
     val dirPath: String? = null
 ) {
-    /** 写进 SharedPreferences 的主题标识；经典主题为 "classic"，导入主题为 "imported:<id>" */
     val prefId: String
         get() = if (builtIn) id else THEME_ID_PREFIX_IMPORTED + id
 
     val isClassic: Boolean
         get() = builtIn && id == THEME_ID_CLASSIC
 
-    fun colors(dark: Boolean): Map<String, Color> = if (dark) colorsDark else colorsLight
+    val isDeclarative: Boolean
+        get() = pages.isNotEmpty()
 
-    fun effectiveSettings(): List<ThemeSettingDefinition> = settings ?: defaultThemeSettings
+    fun effectiveSettings(): List<ThemeSettingDefinition> = settings ?: emptyList()
 
     fun resolveFile(name: String?): File? {
         val dir = dirPath ?: return null
@@ -180,7 +204,6 @@ data class ThemePackage(
 
     fun previewFile(): File? = resolveFile(preview)?.takeIf { it.isFile }
 
-    /** 实际用于浅色/深色模式的全局背景图；深色缺省回落到浅色图 */
     fun backgroundFile(dark: Boolean): File? {
         val light = backgroundLightFile()
         if (!dark) return light
@@ -188,12 +211,60 @@ data class ThemePackage(
     }
 }
 
-/** 内置经典主题：无背景/无颜色覆盖，带默认设置项 */
+private val floatingNavSetting: ThemeSettingDefinition =
+    defaultThemeSettings.first { it.binding == BINDING_FLOATING_NAV }
+private val monetSetting: ThemeSettingDefinition =
+    defaultThemeSettings.first { it.binding == BINDING_MONET }
+
+/** 内置经典主题自己的设置项：底栏与动态取色（液态玻璃强制关闭） */
+val classicThemeSettings: List<ThemeSettingDefinition> = listOf(floatingNavSetting, monetSetting)
+
+/** 内置液态玻璃主题自己的设置项：底栏/动态取色 + 液态玻璃档位与玻璃强度 */
+val liquidGlassThemeSettings: List<ThemeSettingDefinition> = listOf(
+    floatingNavSetting,
+    monetSetting,
+    ThemeSettingDefinition(
+        key = "glassLevel",
+        binding = BINDING_GLASS_LEVEL,
+        type = ThemeSettingType.CHOICE,
+        title = "液态玻璃效果",
+        summary = "真实背景磨砂或增强折射光照",
+        options = listOf(
+            ThemeSettingOption("standard", "标准", "真实背景磨砂（Android 13+），低版本半透明渐变"),
+            ThemeSettingOption("enhanced", "增强", "标准效果 + 边缘折射与光照（Android 13+）")
+        ),
+        defaultValue = "enhanced"
+    ),
+    defaultThemeSettings.first { it.binding == BINDING_GLASS_REFRACTION }
+)
+
+/** 内置经典主题：默认经典界面（液态玻璃关闭） */
 val BuiltInClassicTheme = ThemePackage(
     id = THEME_ID_CLASSIC,
     name = "经典",
     author = "Sesame-F",
     version = "1.0",
-    description = "MIUIX 默认外观",
+    description = "经典界面，关闭液态玻璃",
+    settings = classicThemeSettings,
+    fixedBindings = mapOf(
+        BINDING_GLASS_LEVEL to "off",
+        BINDING_GLASS_REFRACTION to "medium"
+    ),
     builtIn = true
 )
+
+/** 内置液态玻璃主题：默认界面（开启液态玻璃） */
+val BuiltInLiquidGlassTheme = ThemePackage(
+    id = THEME_ID_LIQUID_GLASS,
+    name = "液态玻璃",
+    author = "Sesame-F",
+    version = "1.0",
+    description = "液态玻璃界面",
+    settings = liquidGlassThemeSettings,
+    builtIn = true
+)
+
+val BuiltInThemes: List<ThemePackage> = listOf(BuiltInClassicTheme, BuiltInLiquidGlassTheme)
+
+/** 默认主题：默认开启液态玻璃 */
+val DefaultBuiltInTheme: ThemePackage = BuiltInLiquidGlassTheme

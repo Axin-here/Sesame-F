@@ -152,6 +152,8 @@ public final class FarmFertilizerStats {
         gain[0] += grams;
         gain[1]++;
         save();
+        // 同步归档到按日历史，首页趋势图的“获取肥料”折线读取这里
+        DailyStatsHistory.recordFertilizer(UserIdMap.getCurrentUid(), today(), gain[0]);
     }
 
     /**
@@ -197,6 +199,7 @@ public final class FarmFertilizerStats {
             Log.record("农场肥料📊服务端校准[今日获取:" + gained + "g(本地" + prevGained + "g) | 今日施肥:" + usedTimes + "次(本地" + prevSpread + "次)]");
         }
         save();
+        DailyStatsHistory.recordFertilizer(UserIdMap.getCurrentUid(), date, gain[0]);
     }
 
     /**
