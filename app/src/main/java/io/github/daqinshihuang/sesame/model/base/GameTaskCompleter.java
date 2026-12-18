@@ -132,11 +132,16 @@ public final class GameTaskCompleter {
             }
             String durationResp = request("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserPlayDurationAction",
                     "[{\"gameAppId\":\"" + appId + "\",\"playTime\":60,\"source\":\"" + chInfo + "\",\"statisticTag\":\"\"}]");
+            // 只有游戏中心确实接住了才算「已执行」：空响应或明确失败时不占当日配额，
+            // 否则每日 1 次的额度会被一次失败用掉，当天再没有重试机会，
+            // 日志还会让人误以为已经做过
+            boolean accepted = isSuccess(component) || isSuccess(eventResp);
             Log.farm("游戏任务▶️[" + name + "]#进入游戏中心 appId=" + appId
                     + " component=" + brief(component) + " event=" + brief(eventResp)
                     + " duration=" + brief(durationResp)
-                    + " 厂商=" + (vendorSupported ? "已上报(" + vendorOk + ")" : "无适配"));
-            return true;
+                    + " 厂商=" + (vendorSupported ? "已上报(" + vendorOk + ")" : "无适配")
+                    + (accepted ? "" : " 结果=未被接受，本次不占当日次数"));
+            return accepted;
         } catch (Throwable t) {
             Log.i(TAG, "completeGame err: " + t.getMessage());
             return false;
@@ -170,6 +175,18 @@ public final class GameTaskCompleter {
             return true;
         } catch (Throwable t) {
             Log.i(TAG, "completeThirdParty err: " + t.getMessage());
+            return false;
+        }
+    }
+
+    /** 游戏中心回包是否明确成功：空响应、非 JSON、success 缺失或为 false 都视为未成功 */
+    private static boolean isSuccess(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        try {
+            return new JSONObject(resp).optBoolean("success", false);
+        } catch (Exception e) {
             return false;
         }
     }
