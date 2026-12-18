@@ -555,6 +555,13 @@ fun MainScreen(activity: MiuixMainActivity) {
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val activeTheme = ThemePrefs.activeTheme
     val homeOnlyOverride = ThemePrefs.replaceHomeOnly
+    val layout = io.github.daqinshihuang.sesame.ui.theme.layouts.resolveNativeLayout(activeTheme)
+    if (layout != null && (!homeOnlyOverride || selectedTab == 0)) {
+        io.github.daqinshihuang.sesame.ui.theme.layouts.NativeThemeScreen(activity, layout, selectedTab) {
+            selectedTab = it
+        }
+        return
+    }
     val declarativeTheme = activeTheme.takeIf { it.isDeclarative && (!homeOnlyOverride || selectedTab == 0) }
     val tabPageId = when (selectedTab) {
         0 -> "home"
