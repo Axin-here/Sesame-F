@@ -330,7 +330,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 @Composable
 private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: () -> Unit) {
     val homePage = theme.pages["home"]
-    if (homePage != null) {
+    if (homePage != null && io.github.daqinshihuang.sesame.ui.theme.layouts.resolveNativeLayout(theme) == null) {
         androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.75f))) {
                 Box(Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(18.dp))) {

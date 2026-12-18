@@ -1,0 +1,18 @@
+# 六套可导入布局
+
+在「设置 → 外观 → 主题」中导入下表的单个文件，选中后生效。主题包不会自动安装。切换回内置主题即可恢复默认界面。
+
+| 文件 | pages.home.sesameLayout | 首页特色 |
+| --- | --- | --- |
+| [晶蓝轻透](sf43-blue.sftheme) | BLUE | 钻盾、快捷宫格、趋势 |
+| [日光琥珀](sf43-sun.sftheme) | SUN | 一周统计和日志时间线 |
+| [雾紫行囊](sf43-lilac.sftheme) | LILAC | 账号与分组工具卡 |
+| [深海极光](sf43-sea.sftheme) | SEA | 深色趋势图与分类列表 |
+| [薄荷年轮](sf43-mint.sftheme) | MINT | 三层进度环与每日目标 |
+| [朱砂月历](sf43-date.sftheme) | DATE | 月份切换和按日查询 |
+
+六个包沿用 [schema 2](../主题包格式规范.md)。客户端只识别表中的布局名，布局代码随应用编译。旧客户端使用包里的通用组件树，显示效果会不同。未声明布局名或使用未知值时沿用原版渲染。打开「仅替换首页」后，日志、配置和设置继续走原版页面。
+
+专属首页的历史图表使用此应用在统计刷新时保存的每日合计，缺失日期不补值。图片中的数字是预览示意。每日目标和历史快照分别保存在应用私有的 daily-goals 和 dashboard-days 偏好中，切换这六套主题时共享。
+
+底栏使用 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 的背景采样库和适配过的导航组件，见 [Apache-2.0 许可](../../licenses/LICENSE-AndroidLiquidGlass.txt)。本地依赖 app/libs/backdrop.aar 的 SHA-256 为 D4A83E9A5303345321BA7C2C09BF1CABED611F17726532BFACB7CD890733B095。

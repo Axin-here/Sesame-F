@@ -1,0 +1,59 @@
+package io.github.daqinshihuang.sesame.ui.theme.layouts
+
+import io.github.daqinshihuang.sesame.ui.miuix.*
+
+import android.content.Context
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import io.github.daqinshihuang.sesame.util.Statistics.DataType
+import io.github.daqinshihuang.sesame.util.Statistics.TimeType
+import java.time.LocalDate
+
+internal enum class HomeStyle(val label:String,val desc:String,val accent:Color,val top:Color,val bottom:Color,val ink:Color) {
+    BLUE("晶蓝轻透","钻盾浮图 · 快捷宫格",Color(0xFF2166EA),Color(0xFFCCE6FF),Color(0xFFF3F6FD),Color(0xFF132747)),
+    SUN("日光琥珀","周统计 · 动态时间轴",Color(0xFFA44A10),Color(0xFFFFF1CA),Color(0xFFF9F6EF),Color(0xFF332619)),
+    LILAC("雾紫行囊","账号优先 · 分组卡片",Color(0xFF6742D5),Color(0xFFE1D9FF),Color(0xFFF4F1FF),Color(0xFF30254C)),
+    SEA("深海极光","全宽趋势 · 分类列表",Color(0xFF68EEDB),Color(0xFF153645),Color(0xFF080F1C),Color(0xFFEEF7FF)),
+    MINT("薄荷年轮","每日目标 · 环形进度",Color(0xFF00765B),Color(0xFFC8F4E2),Color(0xFFF1FAF5),Color(0xFF103C37)),
+    DATE("朱砂月历","月历视图 · 每日统计",Color(0xFFC4422B),Color(0xFFF9F7F2),Color(0xFFF9F7F2),Color(0xFF27221E));
+    val key get() = "@"+name
+    val wash get() = Brush.verticalGradient(0f to top, .55f to bottom, 1f to bottom)
+}
+internal val LocalHomeStyle = compositionLocalOf { HomeStyle.BLUE }
+
+// Only aggregate daily totals are retained. An absent day stays absent, never interpolated.
+internal data class DailyTotals(val collected:Int,val helped:Int,val watered:Int,val times:Int) {
+    fun values() = listOf(collected,helped,watered,times)
+}
+internal fun snapshot(a:MiuixMainActivity):DailyTotals? {
+    if (a.statisticsPages.size < 2) return null
+    val s = a.statisticsPages.first().statistics
+    fun value(type:DataType)=s.dataOf(TimeType.DAY,type)
+    return DailyTotals(value(DataType.COLLECTED),value(DataType.HELPED),value(DataType.WATERED),value(DataType.WATERINGCOUNT))
+}
+internal fun recordDay(c:Context, totals:DailyTotals?) {
+    if(totals==null) return
+    val sp=c.getSharedPreferences("dashboard-days",0)
+    val today=LocalDate.now()
+    val editor=sp.edit().putString(today.toString(),totals.values().joinToString(","))
+    if(sp.all.size>365) sp.all.keys.filter { it < today.minusDays(365).toString() }.forEach { editor.remove(it) }
+    editor.apply()
+}
+internal fun history(c:Context):Map<LocalDate,DailyTotals> =
+    c.getSharedPreferences("dashboard-days",0).all.mapNotNull { (key,raw) ->
+        runCatching {
+            val n=raw.toString().split(',').map { it.toInt() }
+            LocalDate.parse(key) to DailyTotals(n[0],n[1],n[2],n[3])
+        }.getOrNull()
+    }.toMap()

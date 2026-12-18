@@ -188,6 +188,16 @@ dependencies {
     // 液态玻璃：官方 miuix-glass 体系（含 miuix-blur 采样引擎），替代自研 kyant 方案。
     // 自研 kyant 实现完整保留在归档分支 archive/kyant-liquid-glass，可随时取回或 revert 回滚。
     implementation "top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc06"
+    // 六套导入布局专用的背景采样和手势组件，默认主题仍使用 miuix-glass。
+    implementation "androidx.compose.foundation:foundation:1.13.0"
+    implementation "androidx.compose.animation:animation:1.13.0"
+    implementation files("libs/backdrop.aar")
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:2.11.0"
+    implementation "androidx.graphics:graphics-shapes:1.1.0"
+    implementation "androidx.navigationevent:navigationevent-compose:1.2.0"
+    implementation("io.github.kyant0:shapes:1.2.1") {
+        exclude group: "org.jetbrains.compose.ui"
+    }
     implementation "androidx.compose.material:material-icons-extended:1.7.8"
 }
 
