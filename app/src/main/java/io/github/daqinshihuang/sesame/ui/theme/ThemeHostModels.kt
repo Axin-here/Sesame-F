@@ -15,6 +15,7 @@ enum class IllustratedStatus(val label: String) {
 enum class IllustratedLogCategory(val tileTitle: String) {
     FOREST("森林记录"),
     FARM("庄园记录"),
+    RUNTIME("运行记录"),
     OTHER("其他记录")
 }
 
@@ -69,6 +70,8 @@ interface IllustratedHomeActions {
     fun openUpdates()
     fun openConfig()
     fun openSettings()
+    /** 打开主题管理页，避免自定义了设置页的主题把用户困在主题内 */
+    fun openTheme() {}
     fun openTab(index: Int) {
         when (index) {
             2 -> openConfig()

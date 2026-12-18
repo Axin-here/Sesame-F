@@ -1,5 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -30,11 +32,12 @@ fun ConfirmDialog(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         val shape = RoundedCornerShape(16.dp)
+        val dialogBg = LocalHostThemeStyle.current?.palette?.surface ?: MiuixTheme.colorScheme.surface
         Box(
             Modifier
                 .fillMaxWidth()
                 .shadow(20.dp, shape, clip = false)
-                .background(MiuixTheme.colorScheme.surface, shape)
+                .background(dialogBg, shape)
                 // 加深边缘：白底弹窗加一层中性描边，边界才完整
                 .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
                 .padding(16.dp)

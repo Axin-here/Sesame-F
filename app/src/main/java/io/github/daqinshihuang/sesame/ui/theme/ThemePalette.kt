@@ -159,6 +159,16 @@ fun resolveThemePalette(tokens: ThemeTokens, dark: Boolean): ThemePalette {
 val LocalThemePalette = compositionLocalOf { IllustratedLightPalette }
 val LocalThemeTokens = compositionLocalOf { ThemeTokens() }
 
+/** 声明式主题接管经典页面外观时的样式快照（由 MiuixBaseActivity 提供） */
+data class HostThemeStyle(
+    val palette: ThemePalette,
+    val dark: Boolean,
+    val tokens: ThemeTokens,
+    val backgroundPath: String?
+)
+
+val LocalHostThemeStyle = compositionLocalOf<HostThemeStyle?> { null }
+
 /** 主题自己的玻璃卡片容器（纯 Compose 实现，颜色/圆角/阴影全部来自主题 token） */
 @Composable
 fun ThemeCard(

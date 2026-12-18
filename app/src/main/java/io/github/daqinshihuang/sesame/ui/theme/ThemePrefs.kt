@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.ui.theme
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -42,6 +43,16 @@ object ThemePrefs {
     /** 当前主题声明设置项的生效取值：key -> 字符串值 */
     var settingValues by mutableStateOf<Map<String, String>>(emptyMap())
         private set
+
+    /** 经典布局页面的文字/强调色方案：theme=跟随当前主题，classic=保持内置经典配色 */
+    val classicTextStyle: String
+        get() {
+            val pkg = activeTheme
+            if (!pkg.isDeclarative) return "classic"
+            val def = pkg.effectiveSettings().firstOrNull { it.binding == BINDING_CLASSIC_TEXT_STYLE }
+                ?: return "classic"
+            return settingValues[def.key] ?: def.defaultValue
+        }
 
     /** 全部主题（内置 + 已导入）的设置项取值缓存，供各自主题设置页读取并触发重组 */
     private var allSettingValues by mutableStateOf<Map<String, String>>(emptyMap())
@@ -93,6 +104,47 @@ object ThemePrefs {
         themeId = resolved.prefId
         prefs(app).edit().putString(KEY_ACTIVE_ID, themeId).apply()
         applyActive(app, resolved)
+    }
+
+    /** 经典布局页面跟随主题时的文字/强调色 */
+    data class HostTint(
+        val background: Color,
+        val surface: Color,
+        val primary: Color,
+        val onPrimary: Color,
+        val secondary: Color,
+        val textPrimary: Color,
+        val textSecondary: Color,
+        val textMuted: Color,
+        val outline: Color
+    )
+
+    fun hostTint(dark: Boolean): HostTint? {
+        val pkg = activeTheme
+        if (!pkg.isDeclarative) return null
+        val palette = resolveThemePalette(pkg.tokens, dark)
+        return HostTint(
+            background = palette.background,
+            surface = palette.surface,
+            primary = palette.selectedGreen,
+            onPrimary = if (dark) palette.background else Color.White,
+            secondary = palette.textMuted,
+            textPrimary = palette.textPrimary,
+            textSecondary = palette.textSecondary,
+            textMuted = palette.textMuted,
+            outline = palette.outline
+        )
+    }
+
+    fun hostStyle(dark: Boolean): HostThemeStyle? {
+        val pkg = activeTheme
+        if (!pkg.isDeclarative || classicTextStyle != "theme") return null
+        return HostThemeStyle(
+            palette = resolveThemePalette(pkg.tokens, dark),
+            dark = dark,
+            tokens = pkg.tokens,
+            backgroundPath = pkg.backgroundFile(dark)?.absolutePath
+        )
     }
 
     /** 读取某个主题自己的设置项值（当前值或主题包默认值） */
@@ -189,8 +241,8 @@ object ThemePrefs {
         val oldNav = LiquidGlass.floatingNavEnabled
         val oldMonet = LiquidGlass.monetEnabled
         val editor = sp.edit()
-        // 内置经典主题：承接旧版底栏/动态取色偏好，液态玻璃关闭
-        editor.putString(settingKey(THEME_ID_CLASSIC, "floatingNav"), oldNav.toString())
+        // 内置经典主题：默认关闭悬浮底栏，承接旧版动态取色偏好，液态玻璃关闭
+        editor.putString(settingKey(THEME_ID_CLASSIC, "floatingNav"), "false")
         editor.putString(settingKey(THEME_ID_CLASSIC, "monet"), oldMonet.toString())
         // 内置液态玻璃主题：完整承接旧版液态玻璃档位/强度与底栏/取色
         editor.putString(settingKey(THEME_ID_LIQUID_GLASS, "floatingNav"), oldNav.toString())

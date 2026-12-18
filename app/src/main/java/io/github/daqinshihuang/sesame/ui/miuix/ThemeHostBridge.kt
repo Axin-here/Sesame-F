@@ -23,6 +23,7 @@ import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.RunType
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedDayValue
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.LocalThemeHostActivity
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedHomeActions
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedHomeState
@@ -72,7 +73,7 @@ fun ThemeDeclarativePageHost(
     val frameworkInjection = activity.frameworkInjection
     val frameworkRoot = activity.frameworkRoot
     val buildState = githubBuildState.value
-    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.35f
+    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
 
     val basePages = remember(statisticsPages) {
         statisticsPages.map { it.toIllustratedPage(emptyMap()) }
@@ -147,11 +148,13 @@ fun ThemeDeclarativePageHost(
                 val logType = when (category) {
                     IllustratedLogCategory.FOREST -> LogType.FOREST
                     IllustratedLogCategory.FARM -> LogType.FARM
+                    IllustratedLogCategory.RUNTIME -> LogType.RUNTIME
                     IllustratedLogCategory.OTHER -> LogType.OTHER
                 }
                 val enabled = when (category) {
                     IllustratedLogCategory.FOREST -> AppConfig.INSTANCE.enableForestLog ?: true
                     IllustratedLogCategory.FARM -> AppConfig.INSTANCE.enableFarmLog ?: true
+                    IllustratedLogCategory.RUNTIME -> true
                     IllustratedLogCategory.OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
                 }
                 if (!enabled) {
@@ -162,7 +165,6 @@ fun ThemeDeclarativePageHost(
                     context.startActivity(
                         Intent(context, MiuixLogViewerActivity::class.java)
                             .putExtra(LogType.EXTRA_LOG_TYPE, logType.name)
-                            .putExtra(LogType.EXTRA_CATEGORY_DROPDOWN, true)
                     )
                 } catch (t: Throwable) {
                     Log.debug("illustrated open log: $t")
@@ -180,6 +182,14 @@ fun ThemeDeclarativePageHost(
             override fun openConfig() = openTab(2)
 
             override fun openSettings() = openTab(3)
+
+            override fun openTheme() {
+                try {
+                    context.startActivity(Intent(context, MiuixThemeActivity::class.java))
+                } catch (t: Throwable) {
+                    Log.debug("illustrated open theme: $t")
+                }
+            }
         }
     }
 

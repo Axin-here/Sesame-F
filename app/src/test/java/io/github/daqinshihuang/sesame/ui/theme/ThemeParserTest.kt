@@ -376,6 +376,8 @@ class ThemeParserTest {
             listOf("floatingNav", "monet", "glassLevel", "glassRefraction"),
             BuiltInLiquidGlassTheme.effectiveSettings().map { it.binding }
         )
+        val classicNav = BuiltInClassicTheme.effectiveSettings().first { it.binding == BINDING_FLOATING_NAV }
+        assertEquals("false", classicNav.defaultValue)
         val glass = BuiltInLiquidGlassTheme.effectiveSettings().first { it.binding == BINDING_GLASS_LEVEL }
         assertEquals(listOf("standard", "enhanced"), glass.options.map { it.value })
         assertEquals("enhanced", glass.defaultValue)

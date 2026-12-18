@@ -236,6 +236,7 @@ private fun dispatchThemeAction(action: String?, actions: IllustratedHomeActions
         action == "openUpdates" -> actions.openUpdates()
         action == "openConfig" -> actions.openConfig()
         action == "openSettings" -> actions.openSettings()
+        action == "openTheme" -> actions.openTheme()
         action.startsWith("openTab:") -> {
             action.removePrefix("openTab:").trim().toIntOrNull()?.let { actions.openTab(it) }
         }
@@ -243,6 +244,7 @@ private fun dispatchThemeAction(action: String?, actions: IllustratedHomeActions
             when (action.removePrefix("openLog:").trim().uppercase()) {
                 "FOREST" -> actions.openLog(IllustratedLogCategory.FOREST)
                 "FARM" -> actions.openLog(IllustratedLogCategory.FARM)
+                "RUNTIME" -> actions.openLog(IllustratedLogCategory.RUNTIME)
                 "OTHER" -> actions.openLog(IllustratedLogCategory.OTHER)
             }
         }

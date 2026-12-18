@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.glass.GlassSpringSpec
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -316,10 +317,11 @@ fun GlassCardColumn(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
     val backdrop = LocalLiquidGlassBackdrop.current
+    val hostStyle = LocalHostThemeStyle.current
     val realGlass = glass && backdrop != null && LiquidGlass.supported
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
     val glassBase = LiquidGlass.glassSurface(dark)
     val shape = remember { GlassCardShape }
     val density = LocalDensity.current
@@ -419,10 +421,18 @@ fun GlassCardColumn(
                         style = Stroke(strokeW)
                     )
                 } else {
-                    drawRoundRect(brush = SolidColor(scheme.surface), cornerRadius = corner)
+                    val hostPalette = hostStyle?.palette
+                    drawRoundRect(
+                        brush = if (hostPalette != null) {
+                            Brush.verticalGradient(listOf(hostPalette.cardTop, hostPalette.cardBottom))
+                        } else {
+                            SolidColor(scheme.surface)
+                        },
+                        cornerRadius = corner
+                    )
                     val strokeW = with(density) { 1.dp.toPx() }
                     drawRoundRect(
-                        brush = SolidColor(scheme.surfaceContainer.copy(alpha = 0.6f)),
+                        brush = SolidColor(hostPalette?.cardBorder ?: scheme.surfaceContainer.copy(alpha = 0.6f)),
                         topLeft = Offset(strokeW / 2f, strokeW / 2f),
                         size = Size(size.width - strokeW, size.height - strokeW),
                         cornerRadius = CornerRadius((radius - strokeW / 2f).coerceAtLeast(0f)),
@@ -539,7 +549,8 @@ fun GlassSurface(
     val scheme = MiuixTheme.colorScheme
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF && backdrop != null
-    val darkGlass = scheme.surface.luminance() < 0.35f
+    val hostStyle = LocalHostThemeStyle.current
+    val darkGlass = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val blur = remember(level, darkGlass) {
         if (glass) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
@@ -550,12 +561,16 @@ fun GlassSurface(
             .onGloballyPositioned { offsetInParent = it.positionInParent() }
             .clip(shape)
             .background(
-                Brush.verticalGradient(
-                    listOf(
-                        glassBase.copy(alpha = if (glass) 0.32f else 0.97f),
-                        glassBase.copy(alpha = if (glass) 0.44f else 0.97f)
+                if (hostStyle != null && !glass) {
+                    Brush.verticalGradient(listOf(hostStyle.palette.cardTop, hostStyle.palette.cardBottom))
+                } else {
+                    Brush.verticalGradient(
+                        listOf(
+                            glassBase.copy(alpha = if (glass) 0.32f else 0.97f),
+                            glassBase.copy(alpha = if (glass) 0.44f else 0.97f)
+                        )
                     )
-                )
+                }
             )
     ) {
         if (backdrop != null && blur != null) {
@@ -616,7 +631,7 @@ fun FloatingGlassNavBar(
     val level = LiquidGlass.effectiveLevel
     val glass = level != GlassLevel.OFF
     val realGlass = glass && backdrop != null && LiquidGlass.supported
-    val darkGlass = scheme.surface.luminance() < 0.35f
+    val darkGlass = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val shape = remember { RoundedCornerShape(percent = 50) }
     val density = LocalDensity.current
@@ -1070,7 +1085,8 @@ fun GlassCapsule(
     val level = LiquidGlass.effectiveLevel
     val backdrop = LocalLiquidGlassBackdrop.current
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val hostStyle = LocalHostThemeStyle.current
+    val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
     val realGlass = level != GlassLevel.OFF && backdrop != null && LiquidGlass.supported
     val canRefract = level == GlassLevel.ENHANCED
     val shape = remember { RoundedCornerShape(percent = 50) }
@@ -1096,8 +1112,15 @@ fun GlassCapsule(
                 spotColor = Color(0x20000000)
             )
             .clip(shape)
-            .background(Color.White.copy(alpha = if (dark) 0.10f else 0.55f), shape)
-            .border(1.dp, Color.White.copy(alpha = if (dark) 0.18f else 0.65f), shape)
+            .background(
+                hostStyle?.palette?.pillBackground ?: Color.White.copy(alpha = if (dark) 0.10f else 0.55f),
+                shape
+            )
+            .border(
+                1.dp,
+                hostStyle?.palette?.cardBorder ?: Color.White.copy(alpha = if (dark) 0.18f else 0.65f),
+                shape
+            )
     }
 
     Row(
@@ -1122,18 +1145,23 @@ fun liquidGlassCardBrush(): Brush {
     val glass = level != GlassLevel.OFF
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
-    return remember(level, scheme) {
-        val dark = scheme.surface.luminance() < 0.35f
-        val glassBase = LiquidGlass.glassSurface(dark)
-        if (glass) {
-            Brush.verticalGradient(
-                listOf(
-                    glassBase.copy(alpha = spec.surfaceTop),
-                    glassBase.copy(alpha = spec.surfaceBottom)
-                )
-            )
+    val hostStyle = LocalHostThemeStyle.current
+    return remember(level, scheme, hostStyle) {
+        if (hostStyle != null) {
+            Brush.verticalGradient(listOf(hostStyle.palette.cardTop, hostStyle.palette.cardBottom))
         } else {
-            Brush.verticalGradient(listOf(scheme.surfaceContainer, scheme.surfaceContainer))
+            val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
+            val glassBase = LiquidGlass.glassSurface(dark)
+            if (glass) {
+                Brush.verticalGradient(
+                    listOf(
+                        glassBase.copy(alpha = spec.surfaceTop),
+                        glassBase.copy(alpha = spec.surfaceBottom)
+                    )
+                )
+            } else {
+                Brush.verticalGradient(listOf(scheme.surfaceContainer, scheme.surfaceContainer))
+            }
         }
     }
 }
@@ -1145,7 +1173,7 @@ fun liquidGlassCardBrush(): Brush {
 @Composable
 internal fun liquidTextFieldColors(): TextFieldColors {
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val dark = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
     val fill = scheme.onSurface
         .copy(alpha = if (dark) 0.06f else 0.015f)
         .compositeOver(scheme.surface)
@@ -1172,7 +1200,7 @@ fun LiquidGlassSearchField(
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.35f
+    val dark = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
     val shape = remember { RoundedCornerShape(16.dp) }
     // 与配置页搜索框完全一致：使用不透明玻璃基底，避免叠在玻璃头上时透出内层色块。
     val fill = scheme.onSurface

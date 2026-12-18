@@ -76,12 +76,14 @@ const val BINDING_FLOATING_NAV = "floatingNav"
 const val BINDING_MONET = "monet"
 const val BINDING_GLASS_LEVEL = "glassLevel"
 const val BINDING_GLASS_REFRACTION = "glassRefraction"
+const val BINDING_CLASSIC_TEXT_STYLE = "classicTextStyle"
 
 val SUPPORTED_SETTING_BINDINGS = listOf(
     BINDING_FLOATING_NAV,
     BINDING_MONET,
     BINDING_GLASS_LEVEL,
-    BINDING_GLASS_REFRACTION
+    BINDING_GLASS_REFRACTION,
+    BINDING_CLASSIC_TEXT_STYLE
 )
 
 enum class ThemeSettingType(val jsonName: String) {
@@ -216,8 +218,11 @@ private val floatingNavSetting: ThemeSettingDefinition =
 private val monetSetting: ThemeSettingDefinition =
     defaultThemeSettings.first { it.binding == BINDING_MONET }
 
-/** 内置经典主题自己的设置项：底栏与动态取色（液态玻璃强制关闭） */
-val classicThemeSettings: List<ThemeSettingDefinition> = listOf(floatingNavSetting, monetSetting)
+/** 内置经典主题自己的设置项：底栏（默认关闭悬浮）与动态取色（液态玻璃强制关闭） */
+val classicThemeSettings: List<ThemeSettingDefinition> = listOf(
+    floatingNavSetting.copy(defaultValue = "false"),
+    monetSetting
+)
 
 /** 内置液态玻璃主题自己的设置项：底栏/动态取色 + 液态玻璃档位与玻璃强度 */
 val liquidGlassThemeSettings: List<ThemeSettingDefinition> = listOf(

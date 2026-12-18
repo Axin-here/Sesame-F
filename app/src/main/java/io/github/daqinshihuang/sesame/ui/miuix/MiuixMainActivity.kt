@@ -17,6 +17,7 @@ import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
 import io.github.daqinshihuang.sesame.dingtalk.DdStatistics
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
@@ -777,7 +778,7 @@ fun HomeTab(activity: MiuixMainActivity) {
 
     // 标题与加载状态合并成一张主页横幅；示意图只表达排版，正文仍按统一边线对齐。
     val scheme = MiuixTheme.colorScheme
-    val darkCard = scheme.surface.luminance() < 0.35f
+    val darkCard = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
     GlassCardColumn(
@@ -1719,11 +1720,15 @@ fun SettingsTab(activity: MiuixMainActivity) {
             activity.toggleHideIcon()
             iconHidden = activity.isIconHidden()
         }
+        var followSystem by remember { mutableStateOf(AppConfig.INSTANCE.followSystem ?: true) }
         var darkMode by remember { mutableStateOf(AppConfig.INSTANCE.darkMode ?: false) }
         BooleanSwitch("深色模式", darkMode) {
             AppConfig.INSTANCE.darkMode = it
+            // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
+            AppConfig.INSTANCE.followSystem = false
             AppConfig.save()
             darkMode = it
+            followSystem = false
             activity.recreate()
         }
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
@@ -1732,7 +1737,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
             AppConfig.save()
             logViewByRun = it
         }
-        var followSystem by remember { mutableStateOf(AppConfig.INSTANCE.followSystem ?: true) }
         BooleanSwitch("跟随系统设置", followSystem) {
             AppConfig.INSTANCE.followSystem = it
             AppConfig.save()

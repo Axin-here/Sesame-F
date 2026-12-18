@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_MONET
 import io.github.daqinshihuang.sesame.ui.theme.BuiltInClassicTheme
@@ -103,13 +105,13 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 
     val activeId = ThemePrefs.themeId
     val installedThemes = ThemePrefs.installedThemes
-    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.35f
+    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
 
     var settingsThemeId by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PreparedThemeImport?>(null) }
     var pendingDelete by remember { mutableStateOf<ThemePackage?>(null) }
-    var exportPackage by remember { mutableStateOf<ThemePackage?>(null) }
+    var zoomTheme by remember { mutableStateOf<ThemePackage?>(null) }
 
     fun select(prefId: String) {
         if (ThemePrefs.themeId == prefId) return
@@ -154,34 +156,6 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
-        val pkg = exportPackage
-        exportPackage = null
-        if (uri == null || pkg == null) return@rememberLauncherForActivityResult
-        busy = true
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { ThemeStore.exportTheme(context, pkg, uri) }
-            }
-            busy = false
-            ToastUtil.show(
-                context,
-                if (result.isSuccess) "已导出主题包" else (result.exceptionOrNull()?.message ?: "导出失败")
-            )
-        }
-    }
-
-    fun startExport(pkg: ThemePackage) {
-        if (busy) return
-        exportPackage = pkg
-        try {
-            exportLauncher.launch(ThemeStore.suggestedExportFileName(pkg))
-        } catch (t: Throwable) {
-            exportPackage = null
-            ToastUtil.show(context, "无法打开文件选择器")
-        }
-    }
-
     fun deleteTheme(pkg: ThemePackage) {
         if (busy) return
         busy = true
@@ -218,7 +192,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 
     Scaffold(
         topBar = { LogTopBar(title = "主题", onBack = { activity.finish() }) },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else MiuixTheme.colorScheme.surface
     ) { padding ->
         Column(
             Modifier
@@ -242,14 +216,15 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                             text = "设置",
                             onClick = { settingsThemeId = theme.prefId }
                         )
-                    }
+                    },
+                    onPreviewClick = { zoomTheme = theme }
                 ) {
                     ThemePreviewBox(theme = theme, dark = dark)
                 }
             }
 
             Spacer(Modifier.height(16.dp))
-            SmallTitle(text = "导入主题")
+            SmallTitle(text = "第三方主题")
             if (installedThemes.isEmpty()) {
                 Box(
                     Modifier
@@ -259,7 +234,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         .padding(16.dp)
                 ) {
                     Text(
-                        text = "还没有导入的主题包。点下方「导入主题包」，选择 .sftheme 文件即可添加。",
+                        text = "还没有第三方主题包。点下方「导入主题包」，选择 .sftheme 文件即可添加。",
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 13.sp
                     )
@@ -275,9 +250,9 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         onClick = { select(pkg.prefId) },
                         actions = {
                             TextButton(text = "设置", onClick = { settingsThemeId = pkg.prefId })
-                            TextButton(text = "导出", onClick = { startExport(pkg) })
                             TextButton(text = "删除", onClick = { if (!busy) pendingDelete = pkg })
-                        }
+                        },
+                        onPreviewClick = { zoomTheme = pkg }
                     ) {
                         ThemePreviewBox(theme = pkg, dark = dark)
                     }
@@ -291,11 +266,6 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                     title = if (busy) "正在处理…" else "导入主题包",
                     summary = "选择 .sftheme（zip）文件；同 id 主题会先确认再覆盖",
                     onClick = { if (!busy) importLauncher.launch(arrayOf("*/*")) }
-                )
-                ArrowPreference(
-                    title = "导出经典主题模板",
-                    summary = "导出含默认设置项的 .sftheme 模板，方便开发者修改",
-                    onClick = { startExport(BuiltInClassicTheme) }
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -334,6 +304,48 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
             onDismiss = { pendingDelete = null }
         )
     }
+
+    zoomTheme?.let { theme ->
+        ThemePreviewDialog(theme = theme, dark = dark, onDismiss = { zoomTheme = null })
+    }
+}
+
+/** 点击主题缩略图后的放大预览弹窗（只查看，不应用主题） */
+@Composable
+private fun ThemePreviewDialog(theme: ThemePackage, dark: Boolean, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(LocalHostThemeStyle.current?.palette?.surface ?: MiuixTheme.colorScheme.surface)
+                .clickable(onClick = onDismiss)
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(9f / 16f)
+                    .clip(RoundedCornerShape(14.dp))
+            ) {
+                ThemePreviewBox(theme = theme, dark = dark)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = theme.name,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "点击任意处关闭",
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+        }
+    }
 }
 
 /** 某个主题自己的设置页：字体大小 + 该主题声明的设置项（按主题独立保存） */
@@ -343,7 +355,7 @@ private fun ThemeSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.35f
+    val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
     val isActive = ThemePrefs.activeTheme.prefId == theme.prefId
     val currentFontPercent = ThemePrefs.fontPercentFor(theme)
     val definitions = theme.effectiveSettings()
@@ -362,7 +374,7 @@ private fun ThemeSettingsScreen(
 
     Scaffold(
         topBar = { LogTopBar(title = "${theme.name} · 设置", onBack = onBack) },
-        containerColor = MiuixTheme.colorScheme.surface
+        containerColor = if (LocalHostThemeStyle.current != null) Color.Transparent else MiuixTheme.colorScheme.surface
     ) { padding ->
         Column(
             Modifier
@@ -380,7 +392,7 @@ private fun ThemeSettingsScreen(
             ) {
                 Box(
                     Modifier
-                        .width(78.dp)
+                        .width(62.dp)
                         .height(110.dp)
                         .clip(RoundedCornerShape(12.dp))
                 ) {
@@ -578,10 +590,11 @@ private fun ThemeSettingsScreen(
 private fun DialogBox(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         val dialogShape = RoundedCornerShape(16.dp)
+        val dialogBg = LocalHostThemeStyle.current?.palette?.surface ?: MiuixTheme.colorScheme.surface
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(MiuixTheme.colorScheme.surface, dialogShape)
+                .background(dialogBg, dialogShape)
                 .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), dialogShape)
                 .padding(vertical = 8.dp)
         ) {
@@ -598,15 +611,17 @@ private fun ThemeOptionCard(
     selected: Boolean,
     onClick: () -> Unit,
     actions: (@Composable () -> Unit)? = null,
+    onPreviewClick: (() -> Unit)? = null,
     preview: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
     val borderColor = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    val cardBg = LocalHostThemeStyle.current?.palette?.cardTop ?: MiuixTheme.colorScheme.surface
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MiuixTheme.colorScheme.surface, shape)
+            .background(cardBg, shape)
             .border(if (selected) 2.dp else 1.dp, borderColor, shape)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(12.dp)
@@ -614,9 +629,12 @@ private fun ThemeOptionCard(
         Row(verticalAlignment = Alignment.Top) {
             Box(
                 Modifier
-                    .width(94.dp)
+                    .width(74.dp)
                     .height(132.dp)
                     .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = onPreviewClick != null, role = Role.Button) {
+                        onPreviewClick?.invoke()
+                    }
             ) {
                 preview()
             }
@@ -694,6 +712,7 @@ private fun ThemePreviewBox(theme: ThemePackage, dark: Boolean) {
             ThemeBackgroundImage(
                 filePath = preview.absolutePath,
                 modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
                 maxDimension = 512,
                 fallbackColor = resolveThemePalette(theme.tokens, dark).background
             )
@@ -711,7 +730,7 @@ private fun BuiltInPreviewImage(resId: Int) {
             painter = painterResource(resId),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Fit
         )
     }
 }

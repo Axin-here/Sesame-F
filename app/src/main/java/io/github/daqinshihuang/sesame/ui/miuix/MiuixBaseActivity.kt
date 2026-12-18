@@ -16,6 +16,12 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -56,6 +62,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
             // 外观偏好：Monet 动态取色（Android 12+，跟随系统壁纸）
             LaunchedEffect(Unit) { LiquidGlass.ensureLoaded(this@MiuixBaseActivity) }
             val fontScale = ThemePrefs.fontScale
+            val classicTextStyle = ThemePrefs.classicTextStyle
             val monet = LiquidGlass.monetEnabled && LiquidGlass.monetSupported
             val colorSchemeMode = when {
                 AppConfig.INSTANCE.followSystem != false ->
@@ -83,9 +90,49 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 } else {
                     colors
                 }
+                // 声明式主题若选择「主题风格」，把主题配色、卡片与背景图映射到经典布局页面
+                val hostStyle = if (classicTextStyle == "theme") ThemePrefs.hostStyle(darkTheme) else null
+                val finalColors = if (hostStyle != null) {
+                    val p = hostStyle.palette
+                    val onAccent = if (hostStyle.dark) p.background else ComposeColor.White
+                    adaptedColors.copy(
+                        primary = p.selectedGreen,
+                        onPrimary = onAccent,
+                        primaryVariant = p.selectedGreen,
+                        onPrimaryVariant = onAccent,
+                        secondary = p.textMuted,
+                        onSecondary = onAccent,
+                        secondaryVariant = p.textMuted,
+                        onSecondaryVariant = onAccent,
+                        background = ComposeColor.Transparent,
+                        onBackground = p.textPrimary,
+                        onBackgroundVariant = p.textSecondary,
+                        surface = ComposeColor.Transparent,
+                        onSurface = p.textPrimary,
+                        surfaceVariant = p.cardTop,
+                        onSurfaceSecondary = p.textSecondary,
+                        onSurfaceVariantSummary = p.textMuted,
+                        onSurfaceVariantActions = p.textSecondary,
+                        surfaceContainer = p.cardTop,
+                        onSurfaceContainer = p.textPrimary,
+                        onSurfaceContainerVariant = p.textSecondary,
+                        surfaceContainerHigh = p.cardTop,
+                        onSurfaceContainerHigh = p.textPrimary,
+                        surfaceContainerHighest = p.cardTop,
+                        onSurfaceContainerHighest = p.textPrimary,
+                        outline = p.outline,
+                        dividerLine = p.outline,
+                        secondaryContainer = p.outline,
+                        onSecondaryContainer = p.textPrimary,
+                        sliderKeyPoint = p.selectedGreen,
+                        sliderBackground = p.outline
+                    )
+                } else {
+                    adaptedColors
+                }
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
-                MiuixTheme(adaptedColors) {
-                    val systemBarColor = MiuixTheme.colorScheme.surface.toArgb()
+                MiuixTheme(finalColors) {
+                    val systemBarColor = (hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
                     LaunchedEffect(systemBarColor, darkTheme) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
@@ -116,9 +163,33 @@ open class MiuixBaseActivity : AppCompatActivity() {
                     CompositionLocalProvider(
                         LocalDensity provides scaledDensity,
                         LocalLiquidGlassBackdrop provides cardBackdrop,
-                        LocalIndication provides NoIndication
+                        LocalIndication provides NoIndication,
+                        LocalHostThemeStyle provides hostStyle
                     ) {
-                        content()
+                        Box(Modifier.fillMaxSize()) {
+                            if (hostStyle != null) {
+                                ThemeBackgroundImage(
+                                    filePath = hostStyle.backgroundPath,
+                                    modifier = Modifier.fillMaxSize(),
+                                    fallbackColor = hostStyle.palette.background
+                                )
+                                if (hostStyle.dark) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        hostStyle.tokens.darkScrimTop,
+                                                        hostStyle.tokens.darkScrimBottom
+                                                    )
+                                                )
+                                            )
+                                    )
+                                }
+                            }
+                            content()
+                        }
                     }
                 }
             }
