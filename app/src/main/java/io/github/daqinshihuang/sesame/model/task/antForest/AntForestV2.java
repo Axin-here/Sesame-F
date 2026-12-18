@@ -21,6 +21,7 @@ import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.ChoiceModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.EmptyModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.ListModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountModelField;
@@ -229,6 +230,13 @@ public class AntForestV2 extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(collectEnergy = new BooleanModelField("collectEnergy", "收集能量", false));
+        // 风控降速按账号落盘，命中后要等自然衰减才回满速；换设备或想立刻恢复时给一个手动的出口。
+        // 名称里带上当前档位，用户点之前就能看出自己是不是在被降速。
+        String currentUid = UserIdMap.getCurrentUid();
+        int throttleLevel = ForestCollectThrottle.level(currentUid);
+        modelFields.addField(new EmptyModelField("forestThrottleReset",
+                "风控降速 | 清除降速记录（当前 L" + throttleLevel + "）",
+                () -> ForestCollectThrottle.reset(UserIdMap.getCurrentUid())));
         modelFields.addField(teamPriority = new BooleanModelField("teamPriority", "组队收集能量优先", false));
         modelFields.addField(dontCollectList = new SelectModelField("dontCollectList", "不收取能量列表", new LinkedHashSet<>(), AlipayUser::getList));
         modelFields.addField(batchRobEnergy = new BooleanModelField("batchRobEnergy", "一键收取", false));

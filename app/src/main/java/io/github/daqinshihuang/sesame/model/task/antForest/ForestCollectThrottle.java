@@ -75,6 +75,29 @@ public final class ForestCollectThrottle {
         }
     }
 
+    /**
+     * 手动清除某个账号的降档记录，立刻回到满速。
+     * <p>正常路径是等它自然衰减（10 分钟降一级、30 分钟回满），换设备或长时间没跑之后
+     * 用户可能不想再等，这里提供一次性重置；只清当前账号，不动其它账号的状态。
+     *
+     * @return 清除前的档位，0 表示本来就没降档
+     */
+    public static int reset(String uid) {
+        ensureLoaded();
+        String key = key(uid);
+        State removed = STATES.remove(key);
+        if (removed == null) {
+            return LEVEL_NONE;
+        }
+        int before;
+        synchronized (removed) {
+            before = removed.level;
+        }
+        persist();
+        Log.record("森林收取🌲已清除风控降速记录（原档位 L" + before + "），恢复满速");
+        return before;
+    }
+
     /** 收取间隔倍数，1.0 表示不降档 */
     public static double intervalFactor(String uid) {
         return INTERVAL_FACTOR[level(uid)];
