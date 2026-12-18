@@ -1235,8 +1235,18 @@ private fun AccountStatsCard(
         // 底部四项汇总指标：始终一行 4 项，窄屏用自适应字号避免换行挤占高度
         val collectedText = if (series.hasCollected && series.totalCollected > 0) formatGrams(series.totalCollected) else "—"
         val fertilizerText = if (series.hasFertilizer && series.totalFertilizer > 0) formatGrams(series.totalFertilizer) else "—"
-        val memberGainedText = state.memberPointsGained?.let { it.toString() } ?: "—"
-        val totalPointsText = state.totalMemberPoints?.let { it.toString() } ?: "—"
+        val rangeMemberEarned = page.memberEarnedByDay
+            .filterKeys { !it.isBefore(rangeStart) && !it.isAfter(rangeEnd) }
+            .values.sum()
+        val hasMemberData = page.memberPointBalance != null || page.memberEarnedByDay.isNotEmpty()
+        val memberGainedValue = when {
+            state.memberPointsGained != null -> state.memberPointsGained
+            hasMemberData -> rangeMemberEarned
+            else -> null
+        }
+        val totalPointsValue = page.memberPointBalance ?: state.totalMemberPoints
+        val memberGainedText = memberGainedValue?.let { formatPointNumber(it) } ?: "—"
+        val totalPointsText = totalPointsValue?.let { formatPointNumber(it) } ?: "—"
         val footerMetrics = listOf(
             FooterMetricData(Icons.Filled.Eco, "总获得", collectedText, palette.green),
             FooterMetricData(Icons.Filled.LocalFlorist, "获取肥料", fertilizerText, palette.orange),
@@ -1739,6 +1749,8 @@ private fun LocalDate.coerceIn(min: LocalDate, max: LocalDate): LocalDate = when
 }
 
 private fun formatGrams(value: Int): String = "${value}g"
+
+private fun formatPointNumber(value: Int): String = String.format(java.util.Locale.US, "%,d", value)
 
 private fun Color.luminanceLow(): Boolean {
     val r = red

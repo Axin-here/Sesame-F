@@ -51,6 +51,7 @@ import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedLogCategory
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatPage
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberPointLedger
 import io.github.daqinshihuang.sesame.util.DailyStatsHistory
 import io.github.daqinshihuang.sesame.util.GitHubApkVerifier
 import io.github.daqinshihuang.sesame.util.Log
@@ -60,8 +61,10 @@ import io.github.daqinshihuang.sesame.util.Statistics.DataType
 import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -103,8 +106,21 @@ fun ThemeDeclarativePageHost(
             buildIllustratedHistories(snapshot)
         }
     }
+    // 会员积分流水/余额由模块后台同步到共享目录，定时轻量读取让首页自动刷新
+    val memberData by produceState<Map<Int, MemberPointSnapshot>>(emptyMap(), statisticsPages, statisticsVersion) {
+        while (true) {
+            val snapshot = statisticsPages
+            value = withContext(Dispatchers.IO) { buildMemberPointSnapshots(snapshot) }
+            delay(3_000L)
+        }
+    }
     val pages = basePages.mapIndexed { index, page ->
-        page.copy(history = histories[index] ?: emptyMap())
+        val member = memberData[index]
+        page.copy(
+            history = histories[index] ?: emptyMap(),
+            memberEarnedByDay = member?.earnedByDay ?: emptyMap(),
+            memberPointBalance = member?.balance
+        )
     }
 
     val status = when (runType) {
@@ -323,6 +339,46 @@ private fun buildIllustratedHistories(
             fertilizer = existingToday?.fertilizer
         )
         result[index] = days
+    }
+    return result
+}
+
+private data class MemberPointSnapshot(
+    val earnedByDay: Map<LocalDate, Int>,
+    val balance: Int?
+)
+
+private fun buildMemberPointSnapshots(pages: List<StatisticsPage>): Map<Int, MemberPointSnapshot> {
+    val perUid = HashMap<String, MemberPointSnapshot>()
+    for (page in pages) {
+        val uid = page.userId ?: continue
+        if (perUid.containsKey(uid)) continue
+        val root = MemberPointLedger.read(uid)
+        val days = HashMap<LocalDate, Int>()
+        val daysObj: JSONObject? = root.optJSONObject("days")
+        if (daysObj != null) {
+            for (key in daysObj.keys()) {
+                val date = parseDateKey(key) ?: continue
+                val earned = daysObj.optJSONObject(key)?.optInt("earned", 0) ?: 0
+                if (earned > 0) days[date] = earned
+            }
+        }
+        val balance = if (root.has("pointBalance")) root.optInt("pointBalance", -1).takeIf { it >= 0 } else null
+        perUid[uid] = MemberPointSnapshot(days, balance)
+    }
+    val result = HashMap<Int, MemberPointSnapshot>()
+    pages.forEachIndexed { index, page ->
+        if (page.userId == null) {
+            val days = HashMap<LocalDate, Int>()
+            var balance: Int? = null
+            for (snap in perUid.values) {
+                for ((d, v) in snap.earnedByDay) days[d] = (days[d] ?: 0) + v
+                snap.balance?.let { balance = (balance ?: 0) + it }
+            }
+            result[index] = MemberPointSnapshot(days, balance)
+        } else {
+            perUid[page.userId]?.let { result[index] = it }
+        }
     }
     return result
 }

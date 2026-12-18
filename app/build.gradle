@@ -296,8 +296,8 @@ def copyApksToDist = tasks.register('copyApksToDist') {
     group = 'verification'
     description = '复制构建出的 APK 到 dist/<分支名>/ 便于验证'
     doLast {
-        def branch = distBranch.get().replace('..', '_').replaceAll('[\:*?"<>|]', '_')
-        def version = distVersion.replaceAll('[\/:*?"<>|\s]', '_')
+        def branch = distBranch.get().replace('..', '_').replaceAll('[\\\\:*?"<>|]', '_')
+        def version = distVersion.replaceAll('[\\\\/:*?"<>|\\\\s]', '_')
         def distDir = new File(distRootDir, "dist/${branch}")
         if (!distDir.exists() && !distDir.mkdirs()) {
             throw new GradleException("无法创建 dist 目录: ${distDir}")

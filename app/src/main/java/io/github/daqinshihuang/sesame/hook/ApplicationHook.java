@@ -2957,6 +2957,11 @@ public class ApplicationHook {
                 AccountSwitchController.requestCrossAccountExecute(userId, splitGroups(group));
                 return null;
             case "status":
+                // 打开/刷新模块界面时顺带同步当前账号会员积分流水与余额（内部 30 分钟冷却）
+                try {
+                    io.github.daqinshihuang.sesame.model.task.antMember.MemberPointLedger.requestSync(false);
+                } catch (Throwable ignored) {
+                }
                 hook.replyStatus();
                 return null;
             case "syncAccounts":

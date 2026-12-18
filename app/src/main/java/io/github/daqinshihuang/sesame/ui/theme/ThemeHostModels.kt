@@ -44,7 +44,11 @@ data class IllustratedStatPage(
     val dayWateringCount: Int,
     val monthWateringCount: Int,
     val yearWateringCount: Int,
-    val history: Map<LocalDate, IllustratedDayValue> = emptyMap()
+    val history: Map<LocalDate, IllustratedDayValue> = emptyMap(),
+    /** 按日获得的会员积分（仅新模块同步到积分流水后有值） */
+    val memberEarnedByDay: Map<LocalDate, Int> = emptyMap(),
+    /** 当前会员积分余额；未同步时为 null */
+    val memberPointBalance: Int? = null
 )
 
 /** 主题主页/界面需要的宿主状态快照 */
