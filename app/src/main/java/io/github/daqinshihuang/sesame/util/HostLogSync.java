@@ -35,8 +35,10 @@ import io.github.daqinshihuang.sesame.ui.HostBridge;
  */
 public final class HostLogSync {
     private static final String TAG = "HostLogSync";
-    /** 宿主本地 HTTP 端口，与 ApplicationHook.runInit 里启动服务用的一致 */
-    private static final int PORT = 8080;
+    /** 宿主本地 HTTP 端口候选：与 ModuleHttpServerManager 的「首选 + 备用」一致（8080 常被其它应用占用） */
+    private static final int[] PORT_CANDIDATES = {8080, 18081, 18082};
+    /** 当前使用的端口（0=未确定）：配对回包带过来的实际端口优先，失败后再轮询候选 */
+    private static volatile int port;
     /** 单次请求上限，与宿主侧 /logs/tail 的 MAX_CHUNK 对齐 */
     private static final int CHUNK = 512 * 1024;
     /** 一轮同步最多拉这么多字节，剩下的留给下一轮（约 3 秒一轮） */
@@ -157,6 +159,8 @@ public final class HostLogSync {
         try {
             JSONObject listed = listRemote(token);
             if (listed == null) {
+                // 宿主没回 200：可能只是端口不对（8080 被占用后换过端口），下一轮换个候选再试
+                advancePort();
                 nextSyncAt = now + FAIL_BACKOFF_MS;
                 return;
             }
@@ -171,6 +175,8 @@ public final class HostLogSync {
             nextSyncAt = now + FAIL_BACKOFF_MS;
             return;
         } catch (Throwable t) {
+            // 连接失败/超时：宿主可能换了端口，下一轮换候选再试
+            advancePort();
             nextSyncAt = now + FAIL_BACKOFF_MS;
             return;
         }
@@ -329,11 +335,35 @@ public final class HostLogSync {
     }
 
     private static HttpURLConnection open(String path, String token) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL("http://127.0.0.1:" + PORT + path).openConnection();
+        HttpURLConnection connection = (HttpURLConnection) new URL("http://127.0.0.1:" + port() + path).openConnection();
         connection.setConnectTimeout(1500);
         connection.setReadTimeout(5000);
         connection.setRequestProperty("Authorization", "Bearer " + token);
         return connection;
+    }
+
+    /** 宿主端口：优先用配对时宿主上报的实际端口，拿不到再按候选顺序试 */
+    private static int port() {
+        int current = port;
+        if (current > 0) {
+            return current;
+        }
+        Context context = appContext;
+        int paired = context == null ? 0 : HostBridge.getPort(context);
+        port = paired > 0 ? paired : PORT_CANDIDATES[0];
+        return port;
+    }
+
+    /** 连不上就换下一个候选端口：宿主换过端口后无需重新配对也能恢复拉取 */
+    private static void advancePort() {
+        int current = port();
+        for (int i = 0; i < PORT_CANDIDATES.length; i++) {
+            if (PORT_CANDIDATES[i] == current) {
+                port = PORT_CANDIDATES[(i + 1) % PORT_CANDIDATES.length];
+                return;
+            }
+        }
+        port = PORT_CANDIDATES[0];
     }
 
     private static byte[] readAll(InputStream input, int limit) throws Exception {

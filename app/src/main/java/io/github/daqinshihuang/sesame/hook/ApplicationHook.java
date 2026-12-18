@@ -143,6 +143,8 @@ public class ApplicationHook {
 
     // 新增：全局静态变量，存储当前进程名
     public static volatile String processName; // 供其他方法（如 startIfNeeded）调用
+    /** 本地 HTTP 实际监听端口（0=未启动）：8080 被占用时会换备用端口，配对回包要把它带给模块 App */
+    public static volatile int httpPort;
 
     /** 模块 App 自己的包名：须与 app/build.gradle 的 applicationId 一致，用于校验广播发送方 */
     private static final String MODULE_PACKAGE_NAME = "io.github.daqinshihuang.sesame";
@@ -1307,7 +1309,8 @@ public class ApplicationHook {
                 }
 
                 //调用 startIfNeeded 方法，参数与 Kotlin 保持一致
-                ModuleHttpServerManager.getInstance().startIfNeeded(8080, resolveHttpToken(), processName, "com.eg.android.AlipayGphone");
+                // 首选 8080，被占用时内部自动改用 18081/18082，并把实际端口记下来给模块 App
+                httpPort = ModuleHttpServerManager.getInstance().startIfNeeded(8080, resolveHttpToken(), processName, "com.eg.android.AlipayGphone");
 
                 UserIdMap.initUser(userId);
                 Model.initAllModel();
@@ -3812,6 +3815,10 @@ public class ApplicationHook {
             result.setPackage(MODULE_PACKAGE_NAME);
             result.putExtra("token", token);
             result.putExtra("challenge", challenge);
+            // 端口可能不是 8080（被占用时会换备用端口），模块 App 拉日志要用实际值
+            if (httpPort > 0) {
+                result.putExtra("port", httpPort);
+            }
             ctx.sendBroadcast(result);
             Log.record("已响应对口请求");
         } catch (Throwable th) {

@@ -687,6 +687,9 @@ public class Log {
         if (t instanceof TaskCancelledException) {
             return;
         }
+        if (logBlankResponseParse(t)) {
+            return;
+        }
         writeError(android.util.Log.getStackTraceString(t));
     }
 
@@ -694,7 +697,41 @@ public class Log {
         if (t instanceof TaskCancelledException) {
             return;
         }
+        if (logBlankResponseParse(t)) {
+            return;
+        }
         writeError(tag + ", " + android.util.Log.getStackTraceString(t));
+    }
+
+    /**
+     * RPC 超时/离线/代际作废时回包为 null，调用方直接 {@code new JSONObject(回包)} 会抛空指针。
+     * <p>这是「无响应」的数据问题而不是代码缺陷：只在运行日志留一行（带首个业务栈帧），
+     * 不写异常日志的整段堆栈，避免一次断网就把异常页刷满同一类堆栈。
+     *
+     * @return true 表示已按「回包为空」记录，调用方不再打印堆栈
+     */
+    private static boolean logBlankResponseParse(Throwable t) {
+        if (!(t instanceof NullPointerException)) {
+            return false;
+        }
+        StackTraceElement[] frames = t.getStackTrace();
+        if (frames.length == 0) {
+            return false;
+        }
+        String top = frames[0].getClassName();
+        if (top == null || !(top.startsWith("org.json.JSONObject") || top.startsWith("org.json.JSONTokener"))) {
+            return false;
+        }
+        String where = "";
+        for (StackTraceElement frame : frames) {
+            String name = frame.getClassName();
+            if (name != null && name.startsWith("io.github.daqinshihuang.sesame")) {
+                where = "（" + name.substring(name.lastIndexOf('.') + 1) + ":" + frame.getLineNumber() + "）";
+                break;
+            }
+        }
+        record("RPC 无响应（超时或网络不可用），跳过本次回包解析" + where);
+        return true;
     }
 
     /**
@@ -708,6 +745,9 @@ public class Log {
      */
     public static void err(String tag, String msg, Throwable t) {
         if (t instanceof TaskCancelledException) {
+            return;
+        }
+        if (logBlankResponseParse(t)) {
             return;
         }
         writeError(tag + ", " + msg + "\n" + android.util.Log.getStackTraceString(t));
