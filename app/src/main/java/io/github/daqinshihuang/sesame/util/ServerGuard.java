@@ -386,6 +386,39 @@ public final class ServerGuard {
         return body == null || body.isEmpty() ? defaultBody(until - now) : body;
     }
 
+    /**
+     * 当前仍在冷却的接口快照，供「今日概览」展示。
+     * <p>只读：不改冷却状态、不再写盘；按剩余时间升序，最多返回 20 条。
+     */
+    public static java.util.List<Cooldown> cooldownSnapshot() {
+        loadPersistedInterfaces();
+        long now = System.currentTimeMillis();
+        java.util.List<Cooldown> list = new java.util.ArrayList<>();
+        for (Map.Entry<String, Long> entry : INTERFACE_UNTIL.entrySet()) {
+            Long until = entry.getValue();
+            if (until == null || until <= now) {
+                continue;
+            }
+            list.add(new Cooldown(pretty(entry.getKey()), until));
+        }
+        list.sort((a, b) -> Long.compare(a.until, b.until));
+        if (list.size() > 20) {
+            return new java.util.ArrayList<>(list.subList(0, 20));
+        }
+        return list;
+    }
+
+    /** 一条接口冷却记录：展示名 + 到期时间戳 */
+    public static final class Cooldown {
+        public final String name;
+        public final long until;
+
+        Cooldown(String name, long until) {
+            this.name = name;
+            this.until = until;
+        }
+    }
+
     private static String activeKey(String name, String requestData, long now) {
         Long until = INTERFACE_UNTIL.get(name);
         if (until != null && until > now) {
@@ -716,6 +749,12 @@ public final class ServerGuard {
     public static Kind suspendKind() {
         loadPersisted();
         return suspendKind;
+    }
+
+    /** 限停到期时间戳；未限停时可能已过期，展示前先用 {@link #isSuspended()} 判断 */
+    public static long suspendUntil() {
+        loadPersisted();
+        return suspendUntil;
     }
 
     public static String suspendTip() {

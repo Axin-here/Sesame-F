@@ -117,6 +117,18 @@ public class Status {
         save();
     }
 
+    /** 今日游戏/链接任务的执行总次数：各任务累加，供「今日概览」展示，不暴露内部键 */
+    public static synchronized int getGameTaskSubmitTotalToday() {
+        ensureLoadedForCurrentUid();
+        int total = 0;
+        for (Integer count : INSTANCE.gameTaskSubmitLogList.values()) {
+            if (count != null) {
+                total += count;
+            }
+        }
+        return total;
+    }
+
     public static synchronized long getFriendShieldUntil(String userId) {
         ensureLoadedForCurrentUid();
         Long until = INSTANCE.friendShieldUntilLogList.get(userId);

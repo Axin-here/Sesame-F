@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.data.task;
 import static io.github.daqinshihuang.sesame.model.normal.base.BaseModel.taskRpcRequest;
 
 import io.github.daqinshihuang.sesame.util.FileUtil;
+import io.github.daqinshihuang.sesame.util.ServerGuard;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import lombok.Getter;
@@ -18,6 +19,7 @@ import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.RunGeneration;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TaskCancelledException;
+import io.github.daqinshihuang.sesame.util.TodayLedger;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 import java.util.ArrayList;
@@ -130,17 +132,27 @@ public abstract class ModelTask extends Model {
             Log.startModuleLogCount();
             Log.resetUnresolved();
             long startAt = System.currentTimeMillis();
+            // 今日台账：记录本轮开始，供「今日概览」展示最近执行情况
+            TodayLedger.start(task.getName());
+            String ledgerState = TodayLedger.DONE;
+            String ledgerReason = "";
             // 耗时埋点：开启本模块 RPC 统计会话（仅计数，不影响请求行为）
             RpcStats.Session rpcSession = RpcStats.begin(task.getName());
             try {
                 task.run();
             } catch (TaskCancelledException e) {
                 // 作废/限停的原因各不相同（换号、重载、服务端限流、要求验证），原样带出来便于排障
+                ledgerState = TodayLedger.CANCELLED;
+                ledgerReason = e.getMessage();
                 Log.record(task.getName() + "⏹" + e.getMessage() + "，本轮提前结束");
             } catch (Throwable e) {
                 // 未知错误（含 Error）也只结束本模型本轮，绝不能把错误抛出线程导致后续收尾失真
+                ledgerState = TodayLedger.FAILED;
+                ledgerReason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 Log.printStackTrace(e);
             } finally {
+                TodayLedger.finish(task.getName(), ledgerState,
+                        System.currentTimeMillis() - startAt, ledgerReason);
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
                 int dropped = Log.takeDroppedStaleLogCount();
                 if (dropped > 0) {
@@ -321,13 +333,16 @@ public abstract class ModelTask extends Model {
         }
         try {
             if (!isEnable() || !check()) {
+                recordSkipReason();
                 return false;
             }
         } catch (Exception e) {
+            TodayLedger.skip(getName(), "条件检查异常：" + e.getClass().getSimpleName());
             Log.printStackTrace(e);
             return false;
         }
         if (!running.compareAndSet(false, true)) {
+            TodayLedger.skip(getName(), "上一轮尚未结束");
             Log.record(getName() + "⏭本实例上一代未退出，本轮跳过");
             return false;
         }
@@ -386,6 +401,27 @@ public abstract class ModelTask extends Model {
         // 提前摘掉会让 isAllTaskFinished() 误判为「任务已全部结束」，
         // 切号就会在旧账号任务还在跑的时候切走 —— 表现就是两个账号同时在处理任务。
         // 真正退出时由线程自己 remove（按代际身份化移除）。
+    }
+
+    /**
+     * 记录「本轮为什么没跑」，只用于今日台账展示。
+     * <p>四个原因在日志里分散在不同位置（开关、执行条件、限停、离线），
+     * 这里按优先级给一个最可能的原因，避免页面只显示「未执行」让人无从判断。
+     */
+    private void recordSkipReason() {
+        try {
+            if (!isEnable()) {
+                TodayLedger.skip(getName(), "未开启");
+            } else if (ServerGuard.isSuspended()) {
+                TodayLedger.skip(getName(), "风控限停中");
+            } else if (io.github.daqinshihuang.sesame.hook.ApplicationHook.isOffline()) {
+                TodayLedger.skip(getName(), "宿主离线");
+            } else {
+                TodayLedger.skip(getName(), "未到执行条件");
+            }
+        } catch (Throwable t) {
+            // 台账只是展示用，任何异常都不能影响任务调度
+        }
     }
 
     public static void startAllTask() {
