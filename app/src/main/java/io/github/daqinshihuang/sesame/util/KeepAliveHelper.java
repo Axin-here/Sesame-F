@@ -9,21 +9,21 @@ import java.io.File;
 import java.util.List;
 
 /**
- * 钉钉 / 支付宝 互相保活。
+ * 支付宝进程保活（伙伴侧心跳与显式广播拉起）。
  *
- * <p>运行在宿主进程内的后台线程：按设置间隔检查对方是否还活着，不在则尝试拉起。
- * 两个时间相互独立：</p>
+ * <p>运行在宿主进程内的后台线程：按设置间隔检查目标进程是否还活着，不在则尝试拉起。
+ * 时间参数如下：</p>
  * <ul>
- *     <li><b>检测间隔</b>（设置项，默认 15 分钟）：多久检查一次对方；</li>
- *     <li><b>心跳写入</b>（固定 5 分钟）：对方定时写时间戳证明自己活着，不受设置影响；</li>
+ *     <li><b>检测间隔</b>（设置项，默认 15 分钟）：多久检查一次目标进程；</li>
+ *     <li><b>心跳写入</b>（固定 5 分钟）：目标进程定时写时间戳证明自己活着，不受设置影响；</li>
  *     <li><b>存活判定</b>（固定 12 分钟）：心跳超过 12 分钟未更新即认为掉线。</li>
  * </ul>
  *
  * <p>判断顺序：</p>
  * <ol>
- *     <li>读取对方写在共享目录里的心跳文件，仍在有效期内视为存活；</li>
- *     <li>向对方主进程里已导出的静态广播接收器发送显式广播，静默启动对方进程；</li>
- *     <li>广播全部不可用时再启动对方主界面（可能被系统的后台启动限制拦截）。</li>
+ *     <li>读取目标写在共享目录里的心跳文件，仍在有效期内视为存活；</li>
+ *     <li>向目标主进程里已导出的静态广播接收器发送显式广播，静默启动目标进程；</li>
+ *     <li>广播全部不可用时再启动目标主界面（可能被系统的后台启动限制拦截）。</li>
  * </ol>
  *
  * <p>可选接收器来自对已安装 APK 清单的核对：必须是 exported 且无权限限制，
@@ -109,16 +109,10 @@ public final class KeepAliveHelper {
         }
     }
 
-    /** 支付宝共享目录中的心跳文件路径，供钉钉侧读取。 */
+    /** 支付宝共享目录中的心跳文件路径。 */
     public static File getAlipayHeartbeatFile() {
         return new File(Environment.getExternalStorageDirectory(),
                 "Android/media/com.eg.android.AlipayGphone/sesame/keepalive_heartbeat");
-    }
-
-    /** 钉钉共享目录中的心跳文件路径，供支付宝侧读取。 */
-    public static File getDingTalkHeartbeatFile() {
-        return new File(Environment.getExternalStorageDirectory(),
-                "Android/media/com.alibaba.android.rimet/sesame/keepalive_heartbeat");
     }
 
     private static void loop(Context context, String otherPackage, File ownHeartbeat,

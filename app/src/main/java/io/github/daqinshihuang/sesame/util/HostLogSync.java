@@ -22,7 +22,7 @@ import java.util.Set;
 import io.github.daqinshihuang.sesame.ui.HostBridge;
 
 /**
- * 把宿主私有目录里的日志增量拉到模块 App 本地，供日志页与钉钉能量对账读取。
+ * 把宿主私有目录里的日志增量拉到模块 App 本地，供日志页读取。
  *
  * <p>Android 17 上宿主写不了共享目录，日志改写到自己的私有目录（议题 #7）；模块 App
  * 读不到那里，只能经宿主主进程的本地 HTTP（{@code /logs/list}、{@code /logs/tail}）

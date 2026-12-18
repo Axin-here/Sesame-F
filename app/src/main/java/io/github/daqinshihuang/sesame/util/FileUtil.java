@@ -542,12 +542,12 @@ public class FileUtil {
         return logDirectoryPrivate;
     }
     
-    /** 模块（支付宝侧）日志目录：供钉钉侧读取 energy.log 做能量对账 */
+    /** 模块（支付宝侧）日志目录 */
     public static File getAlipayLogDirectory() {
         return LOG_DIRECTORY_FILE;
     }
 
-    /** 读取输入流全部字节；失败返回 null（钉钉配置导入用） */
+    /** 读取输入流全部字节；失败返回 null */
     public static byte[] readAllBytes(InputStream inputStream) {
         if (inputStream == null) {
             return null;

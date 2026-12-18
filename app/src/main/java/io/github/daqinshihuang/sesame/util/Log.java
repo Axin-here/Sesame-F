@@ -791,7 +791,7 @@ public class Log {
     }
 
     /**
-     * 当天日志文件名（按天，不带分段），用于钉钉侧自管日志定位：
+     * 当天日志文件名（按天，不带分段）：
      * {@code <name>.yyyy-MM-dd.log}。
      */
     public static String getLogFileName(String logName) {

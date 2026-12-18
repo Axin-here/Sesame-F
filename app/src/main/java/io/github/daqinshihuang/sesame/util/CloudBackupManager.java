@@ -1,7 +1,6 @@
 package io.github.daqinshihuang.sesame.util;
 
 import android.content.Context;
-import android.os.Environment;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -221,7 +220,6 @@ public final class CloudBackupManager {
                     count += addFile(zos, new File(dir, "statistics.json"),
                             "statistics/" + dir.getName() + "/statistics.json");
                 }
-                count += addFile(zos, dingTalkStatisticsFile(), "statistics/dingtalk/statistics.json");
             }
             if (Boolean.TRUE.equals(config.getCloudBackupTrend())) {
                 for (File dir : accounts) {
@@ -277,13 +275,6 @@ public final class CloudBackupManager {
             }
         }
         return accounts;
-    }
-
-    /** 钉钉侧的统计文件与支付宝侧结构一致，单独放在 statistics/dingtalk 下 */
-    private static File dingTalkStatisticsFile() {
-        File base = new File(Environment.getExternalStorageDirectory(),
-                "Android/media/com.alibaba.android.rimet/sesame");
-        return new File(base, "statistics.json");
     }
 
     private static int addFile(ZipOutputStream zos, File file, String entryName) {

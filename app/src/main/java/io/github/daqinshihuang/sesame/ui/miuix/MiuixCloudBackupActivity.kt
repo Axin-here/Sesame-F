@@ -243,7 +243,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
                     taskConfig = it
                     writeConfig()
                 }
-                BooleanSwitch("能量统计", statistics, "各账号 statistics.json 与钉钉统计") {
+                BooleanSwitch("能量统计", statistics, "各账号 statistics.json") {
                     statistics = it
                     writeConfig()
                 }

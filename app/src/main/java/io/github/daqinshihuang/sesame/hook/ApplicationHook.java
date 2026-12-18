@@ -2995,7 +2995,7 @@ public class ApplicationHook {
                 TestRpc.start("antForest", group, null);
                 return null;
             case "energyDynamic":
-                // 设置页「同步支付宝数据」：拉取能量到账明细写入 energy 日志，供钉钉侧核贴读取
+                // 设置页「同步支付宝数据」：拉取能量到账明细写入 energy 日志
                 new Thread(() -> {
                     try {
                         int lines = AntForestEnergyLog.sync(UserIdMap.getCurrentUid());
