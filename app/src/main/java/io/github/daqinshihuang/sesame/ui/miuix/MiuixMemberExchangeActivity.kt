@@ -33,6 +33,7 @@ import io.github.daqinshihuang.sesame.data.ConfigPreload
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.Model
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMember
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.SecKillWake
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -60,7 +61,7 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         super.onCreate(savedInstanceState)
         Model.initAllModel()
         ConfigPreload.prepare(null)
-        // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
+        io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.init(this)        // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
         SecKillWake.schedule(this, secKillTimes())
         setAppContent { MemberExchangeScreen(this) }
     }
@@ -89,6 +90,14 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         }
         ToastUtil.show(this, if (auto) "已加入自动兑换" else "已取消自动兑换")
         HostBridge.send(this, "restart", null, null, false)
+    }
+
+    /** 白名单口令校验：只有仓库所有者知道口令，激活后本机不受静默期限制。 */
+    fun activateWhitelist(code: String): Boolean {
+        val ok = io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
+            .activateWhitelist(code)
+        ToastUtil.show(this, if (ok) "白名单已激活" else "口令不正确")
+        return ok
     }
 
     /** 调整「自动」名单里的先后顺序：整点秒杀按这个顺序抢（越靠前越先发）。 */
@@ -192,6 +201,17 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            val cooling = remember(reloadKey) {
+                MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()
+            }
+            if (cooling) {
+                CoolDownCard(MemberExchangeGuard.remainDays(), onActivate = { code ->
+                    if (activity.activateWhitelist(code)) {
+                        reloadKey++
+                    }
+                })
+                return@Column
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 HourCard("10点开抢", hour == 10, Modifier.weight(1f)) {
                     hour = 10
@@ -347,6 +367,39 @@ private fun SecKillTimeCard(activity: MiuixMemberExchangeActivity) {
                         text = normalizeTimes(text)
                     }
                 })
+            }
+        }
+    }
+}
+
+/** 静默期拦截：本机已抢到过兑换，入口关闭；只有正确口令可临时解锁。 */
+@Composable
+private fun CoolDownCard(remainDays: Int, onActivate: (String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    CardColumn {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "会员兑换 · 静默期（剩余${remainDays}天）",
+                color = MiuixTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "本机已成功兑换过商品，7 天内全部账号暂停整点兑换，避免高频抢购触发风控。" +
+                    "静默期记录带签名，被修改后整个模块会自我停用。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Spacer(Modifier.height(10.dp))
+            TextField(
+                value = code,
+                onValueChange = { code = it },
+                label = "白名单口令",
+                colors = liquidTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(text = "解锁", onClick = { onActivate(code) })
             }
         }
     }

@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.model.task.antMember;
 
+import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 
 /**
@@ -37,9 +38,23 @@ public final class SecKillBurst {
 
     /** 该分组本轮是否应该让路。 */
     public static boolean shouldPause(ModelGroup group) {
-        if (!isActive()) {
+        if (!isActive() || !yieldEnabled()) {
             return false;
         }
         return group == null || !SELF_GROUP.equals(group.getCode());
+    }
+
+    /** 用户开关：让路是拿「其他任务顺延」换秒杀成功率，交给自己决定。 */
+    private static boolean yieldEnabled() {
+        try {
+            AntMember member = Model.getModel(AntMember.class);
+            if (member == null) {
+                return true;
+            }
+            return member.getMemberSecKillBurstYield().getValue() != Boolean.FALSE;
+        } catch (Throwable t) {
+            // 配置还没加载好时按开启处理：宁可让路，不要抢跑
+            return true;
+        }
     }
 }

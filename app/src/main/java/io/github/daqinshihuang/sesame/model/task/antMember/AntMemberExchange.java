@@ -782,6 +782,7 @@ public class AntMemberExchange {
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Status.memberPointExchangeBenefitToday(benefitId);
+            MemberExchangeGuard.startCooldown("立即兑换[" + name + "]");
                 Log.other("会员积分兑换[" + name + "]#花费[" + point + "积分]");
                 return point;
             }
@@ -793,6 +794,7 @@ public class AntMemberExchange {
                 JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(benefitId);
+            MemberExchangeGuard.startCooldown("立即兑换[" + name + "]");
                     Log.other("会员积分兑换[" + name + "]#切换混合支付成功，需人工完成支付");
                     return point;
                 }
@@ -838,6 +840,7 @@ public class AntMemberExchange {
                 return 0;
             }
             Status.memberPointExchangeBenefitToday(benefitId);
+            MemberExchangeGuard.startCooldown("立即兑换[" + name + "]");
             Log.other("会员积分[" + name + "]混合支付下单成功调起! 消耗" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             return point;
         } catch (Throwable t) {
@@ -932,6 +935,10 @@ public class AntMemberExchange {
             if (benefitId == null || benefitId.isEmpty()) {
                 return;
             }
+            if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
+                Log.record("会员兑换🛡静默期剩余" + MemberExchangeGuard.remainDays() + "天，立即兑换已拦截");
+                return;
+            }
             String name = MemberBenefitIdMap.getRealName(benefitId);
             if (name == null || name.isEmpty()) {
                 name = benefitId;
@@ -991,6 +998,11 @@ public class AntMemberExchange {
     public static void scheduleSecKill(ModelTask model, String times, boolean enabled) {
         try {
             if (!enabled || model == null || times == null) {
+                return;
+            }
+            // 静默期（成功后 7 天）内不再排秒杀；白名单不受限
+            if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
+                Log.i(TAG, "秒杀静默期剩余" + MemberExchangeGuard.remainDays() + "天，本轮不排");
                 return;
             }
             long now = System.currentTimeMillis();
@@ -1296,6 +1308,10 @@ public class AntMemberExchange {
      */
     private static void doBurstExchange(int hour, long offsetMs) {
         try {
+            if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
+                Log.i(TAG, "秒杀静默期剩余" + MemberExchangeGuard.remainDays() + "天，跳过本次尝试");
+                return;
+            }
             boolean finalPass = offsetMs >= SEC_KILL_RETRY_WINDOW_MS;
             if (secKillCacheHour != hour || secKillCandidates.isEmpty()) {
                 buildSecKillCandidates(hour, false);
@@ -1419,6 +1435,8 @@ public class AntMemberExchange {
                     candidate.benefitId, candidate.itemId, candidate.strategyType));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                // 抢到即进入本机全账号静默期，防止连续薅
+                MemberExchangeGuard.startCooldown("秒杀[" + candidate.name + "]");
                 Log.other("会员积分秒杀[" + candidate.name + "]#花费[" + candidate.point + "积分]");
                 return candidate.point;
             }
@@ -1436,6 +1454,8 @@ public class AntMemberExchange {
                         candidate.benefitId, candidate.itemId, candidate.strategyType));
                 if (MessageUtil.checkResultCode(TAG, joRetry)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                // 抢到即进入本机全账号静默期，防止连续薅
+                MemberExchangeGuard.startCooldown("秒杀[" + candidate.name + "]");
                     Log.other("会员积分秒杀[" + candidate.name + "]#重试成功，花费" + candidate.point + "积分");
                     return candidate.point;
                 }
@@ -1447,6 +1467,8 @@ public class AntMemberExchange {
                         candidate.benefitId, candidate.itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                // 抢到即进入本机全账号静默期，防止连续薅
+                MemberExchangeGuard.startCooldown("秒杀[" + candidate.name + "]");
                     Log.other("会员积分秒杀[" + candidate.name + "]#切换混合支付成功");
                     return candidate.point;
                 }
