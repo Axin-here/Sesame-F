@@ -154,7 +154,7 @@ public final class AlipayAccountSwitchBridge {
                 if (!isValidUid(uid)) {
                     continue;
                 }
-                String loginId = readString(item, "getLogonId");
+                String loginId = readLoginId(item);
                 String displayName = readString(item, "getDisplayName");
                 HostAccount account = new HostAccount(uid, loginId, buildLabel(displayName, loginId));
                 HostAccount existing = result.get(uid);
@@ -171,9 +171,8 @@ public final class AlipayAccountSwitchBridge {
         try {
             String uid = currentUid();
             if (isValidUid(uid) && !result.containsKey(uid)) {
-                String loginId = readString(
-                        XHelpers.callMethod(service("AuthService"), "getUserInfo"),
-                        "getLogonId");
+                String loginId = readLoginId(
+                        XHelpers.callMethod(service("AuthService"), "getUserInfo"));
                 result.put(uid, new HostAccount(uid, loginId, buildLabel(null, loginId)));
             }
         } catch (Throwable ignored) {
@@ -358,6 +357,34 @@ public final class AlipayAccountSwitchBridge {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    /**
+     * 按候选 getter 依次读取登录标识。
+     * <p>新版支付宝把 getLogonId 换成了别的名字（getLoginId / getAccount 等），
+     * 只认一个方法会读成空串，表现为「账号列表能读到，但目标账号没有登录记录，无法切换」。
+     */
+    private static String readLoginId(Object target) {
+        if (target == null) {
+            return null;
+        }
+        for (String name : new String[]{"getLogonId", "getLoginId", "getAccount", "getLoginName", "getUserName"}) {
+            String value = readString(target, name);
+            if (!StringUtil.isEmpty(value)) {
+                return value;
+            }
+        }
+        for (String name : new String[]{"logonId", "loginId", "account", "loginName"}) {
+            try {
+                Object value = XHelpers.getObjectField(target, name);
+                if (value != null && !StringUtil.isEmpty(String.valueOf(value))) {
+                    return String.valueOf(value);
+                }
+            } catch (Throwable ignored) {
+                // 字段不存在属正常兼容情况
+            }
+        }
+        return null;
     }
 
     private static String buildLabel(String displayName, String loginId) {

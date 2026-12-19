@@ -32,6 +32,10 @@ public class AntOrchardAutoHarvest {
     private static final String TAG = "AntOrchardAutoHarvest";
     private static final String LOG_TAG = "农场收获🌳";
     private static final String FLAG_TEAM_PLANT = "orchard::autoPlant::inTeam";
+    /** 收获提示每天只弹一次：自动收获每轮都会拉列表，内容没变时反复弹窗等于骚扰 */
+    private static final String FLAG_HARVEST_TOAST = "orchard::harvest::toast";
+    /** 种植提示同样每天只弹一次 */
+    private static final String FLAG_PLANT_TOAST = "orchard::plant::toast";
 
     // 固定兑换链接(静默拉取失败时兜底打开)
     private static final String FIXED_EXCHANGE_URL = "https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm-harvest?disableNav=YES&spm=farm";
@@ -116,7 +120,11 @@ public class AntOrchardAutoHarvest {
             }
             if (MessageUtil.checkResultCode(TAG, jo) && jo.optBoolean("success", false)) {
                 Log.farm(LOG_TAG + "种植" + seedName + "成功");
-                Toast.show("芭芭农场已种植: " + seedName);
+                // 同一天只提示一次：有的账号当天会多次走到这里，重复弹「已种植」很吵
+                if (!Status.hasFlagToday(FLAG_PLANT_TOAST)) {
+                    Status.flagToday(FLAG_PLANT_TOAST);
+                    Toast.show("芭芭农场已种植: " + seedName);
+                }
                 return true;
             } else {
                 Log.farm(LOG_TAG + "失败[" + seedName + "]["
@@ -224,7 +232,11 @@ public class AntOrchardAutoHarvest {
                 String summary = detail + "累计" + acc.optInt("grownUpTimes", -1)
                         + "次，待兑换" + acc.optInt("unExchangeTimes", -1) + "次";
                 Log.farm(LOG_TAG + summary);
-                Toast.show("芭芭农场已收获: " + summary);
+                // 有待兑换才提示，且每天最多一次：否则每轮自动收获都会弹同一句「已种成」
+                if (acc.optInt("unExchangeTimes", 0) > 0 && !Status.hasFlagToday(FLAG_HARVEST_TOAST)) {
+                    Status.flagToday(FLAG_HARVEST_TOAST);
+                    Toast.show("芭芭农场已收获: " + summary);
+                }
             }
             if (records != null) {
                 return true;
