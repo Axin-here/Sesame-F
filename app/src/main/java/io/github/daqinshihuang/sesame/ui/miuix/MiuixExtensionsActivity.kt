@@ -88,6 +88,20 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            SmallTitle(text = "会员兑换")
+            CardColumn {
+                ArrowPreference(
+                    title = "会员兑换",
+                    summary = "10点/20点整点开抢商品列表，逐商品自动或立即兑换（优先级最高）",
+                    onClick = {
+                        context.startActivity(
+                            Intent(context, MiuixMemberExchangeActivity::class.java)
+                        )
+                    }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
             SmallTitle(text = "森林查询")
             CardColumn {
                 val forestButtons = listOf(

@@ -173,7 +173,7 @@ public class ApplicationHook {
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "manualTask", "status", "openProfile", "forestQuery", "walkPath",
             "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList", "deleteFriend", "pushConfig",
-            "forestThrottle"));
+            "forestThrottle", "memberExchange"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -3054,6 +3054,27 @@ public class ApplicationHook {
                 }, "Sesame-ForestThrottle").start();
                 return null;
             }
+            case "memberExchange":
+                /*
+                 * 扩展功能 →「会员兑换」页：group 承载动作，data 承载参数。
+                 * fetch=全量刷新权益库（App 侧重新渲染 10/20 点商品列表），grab=立即兑换某个 benefitId。
+                 * RPC 只能在宿主进程发，且耗时，必须丢后台线程。
+                 */
+                if ("fetch".equals(group)) {
+                    new Thread(() -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
+                            .refreshGrabList(), "Sesame-MemberGrabList").start();
+                    return null;
+                }
+                if ("grab".equals(group)) {
+                    if (StringUtil.isEmpty(data)) {
+                        return "missing data";
+                    }
+                    final String benefitId = data.trim();
+                    new Thread(() -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
+                            .grabNow(benefitId), "Sesame-MemberGrabNow").start();
+                    return null;
+                }
+                return "unknown method";
             case "walkPath":
                 if (group == null || !WALK_PATH_METHODS.contains(group)) {
                     return "unknown method";

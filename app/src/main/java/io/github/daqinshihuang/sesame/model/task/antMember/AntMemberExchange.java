@@ -834,6 +834,39 @@ public class AntMemberExchange {
         }
     }
 
+    /* ==================== 扩展功能-会员兑换页入口 ==================== */
+
+    /** 「10点/20点开抢」页点拉取：全量刷新权益库，App 侧随后从 MemberBenefitIdMap 重新渲染列表。 */
+    public static void refreshGrabList() {
+        try {
+            fetchDynamicBenefits();
+            MemberBenefitIdMap.save(UserIdMap.getCurrentUid());
+            Log.record("会员兑换📋商品列表已刷新#" + MemberBenefitIdMap.getMap().size() + "件权益");
+        } catch (Throwable t) {
+            Log.err(TAG, "refreshGrabList err:", t);
+        }
+    }
+
+    /** 「立即兑换」：按 benefitId 立刻走一次兑换（不受整点/每日开关影响）。 */
+    public static void grabNow(String benefitId) {
+        try {
+            if (benefitId == null || benefitId.isEmpty()) {
+                return;
+            }
+            String name = MemberBenefitIdMap.getRealName(benefitId);
+            if (name == null || name.isEmpty()) {
+                name = benefitId;
+            }
+            int pointBalance = queryPointBalance();
+            int consumed = exchangeSingleTarget(name, pointBalance, 100);
+            if (consumed <= 0) {
+                Log.record("会员兑换⚡[" + name + "]立即兑换未成功#详见会员日志");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "grabNow err:", t);
+        }
+    }
+
     /* ==================== 整点秒杀 ==================== */
 
     /** 秒杀候选：预热阶段就把兑换需要的字段全部备好，到点只发一次 exchangeMemberBenefit。 */
@@ -1011,6 +1044,16 @@ public class AntMemberExchange {
 
         AntMember member = Model.getModel(AntMember.class);
         if (member != null) {
+            // 扩展功能-会员兑换页点了「自动」的商品：优先级最高，先抢
+            String autoIds = member.getMemberPointExchangeAutoIds().getValue();
+            if (autoIds != null) {
+                for (String id : autoIds.split("[,，;；]")) {
+                    String benefitId = id.trim();
+                    if (!benefitId.isEmpty()) {
+                        benefitIds.add(benefitId);
+                    }
+                }
+            }
             String custom = member.getMemberPointExchangeCustom().getValue();
             if (custom != null && !custom.trim().isEmpty()) {
                 for (String n : custom.split("[,，;；]")) {
