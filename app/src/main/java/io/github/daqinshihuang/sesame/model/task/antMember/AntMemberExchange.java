@@ -877,15 +877,23 @@ public class AntMemberExchange {
         final String strategyType;
         final int point;
         final String yuan;
+        /** 商品限定的开抢整点；<=0 表示不限整点（普通商品被点「自动」时） */
+        final int grabHour;
 
         SecKillCandidate(String benefitId, String name, String itemId, String strategyType,
-                         int point, String yuan) {
+                         int point, String yuan, int grabHour) {
             this.benefitId = benefitId;
             this.name = name;
             this.itemId = itemId;
             this.strategyType = strategyType;
             this.point = point;
             this.yuan = yuan;
+            this.grabHour = grabHour;
+        }
+
+        /** 是否属于本次整点：限定整点的商品只在该整点抢，避免 10 点去撞 20 点的商品白耗首枪时间。 */
+        boolean belongsTo(int hour) {
+            return grabHour <= 0 || grabHour == hour;
         }
 
         /** 混合支付（需现金）商品：整点连打阶段跳过，放到窗口末次再试。 */
@@ -948,6 +956,18 @@ public class AntMemberExchange {
                     scheduledAttempts++;
                 }
             }
+            /*
+             * 兜底补枪：进程在整点后才被杀掉重启（或模块晚启动）时，上面的连打时间点都已过去，
+             * 原来会一直空等到 30s 补抢，等于整点白等。窗口内就直接现在打一枪。
+             */
+            long lateBy = now - targetMillis;
+            if (lateBy > 0 && lateBy < SEC_KILL_RETRY_WINDOW_MS
+                    && model.addChildTask(new ModelTask.ChildModelTask(
+                    "AntMemberSecKill_" + targetMillis + "_resume", "antMember",
+                    () -> executeSecKill(targetHour, lateBy, System.currentTimeMillis()), 0L))) {
+                scheduledAttempts++;
+                Log.i(TAG, "秒杀已过整点 " + (lateBy / 1000) + "s，立即补一枪");
+            }
             if (scheduledAttempts > 0) {
                 Log.i(TAG, "已调度整点秒杀 " + bestText + "（" + Math.max(0, targetMillis - now) / 1000
                         + "s 后，预热1次+连打" + SEC_KILL_BURST_OFFSETS_MS.length
@@ -995,6 +1015,9 @@ public class AntMemberExchange {
     private static void executeSecKill(int targetHour, long offset, long execTime) {
         try {
             spinUntil(execTime);
+            // 触达精度：真正开始发 RPC 时距目标毫秒的偏差，用于确认「踩点」是否有效
+            long delta = System.currentTimeMillis() - execTime;
+            Log.i(TAG, "秒杀触达+" + offset + "ms#实际偏差" + delta + "ms");
             doBurstExchange(targetHour, offset);
         } catch (Throwable t) {
             Log.err(TAG, "executeSecKill err:", t);
@@ -1112,7 +1135,8 @@ public class AntMemberExchange {
             }
             secKillCandidates.add(new SecKillCandidate(benefitId, name, itemId, strategyType,
                     parsePositive(MemberBenefitIdMap.getPoint(benefitId)),
-                    MemberBenefitIdMap.getYuan(benefitId)));
+                    MemberBenefitIdMap.getYuan(benefitId),
+                    parsePositive(MemberBenefitIdMap.getGrabHour(benefitId))));
         }
     }
 
@@ -1149,6 +1173,9 @@ public class AntMemberExchange {
                 if (!Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
                     continue;
                 }
+                if (!candidate.belongsTo(hour)) {
+                    continue;
+                }
                 if (candidate.mixedPay() && !finalPass) {
                     continue;
                 }
@@ -1164,7 +1191,14 @@ public class AntMemberExchange {
             Log.i(TAG, "秒杀尝试+" + offsetMs + "ms 成功" + done + "个"
                     + (secKillRiskHour == hour ? "（命中风控，本整点停止尝试）" : ""));
             if (finalPass) {
-                Log.other("会员积分秒杀[" + hour + "点]结束，成功" + done + "个");
+                int pending = 0;
+                for (SecKillCandidate candidate : secKillCandidates) {
+                    if (candidate.belongsTo(hour) && Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
+                        pending++;
+                    }
+                }
+                Log.other("会员积分秒杀[" + hour + "点]结束，成功" + done + "个"
+                        + (pending > 0 ? "，未抢到" + pending + "个" : "，全部已兑"));
             }
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);

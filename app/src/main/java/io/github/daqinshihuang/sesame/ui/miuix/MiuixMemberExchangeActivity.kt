@@ -1,6 +1,12 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.daqinshihuang.sesame.data.ConfigPreload
@@ -26,13 +33,18 @@ import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.Model
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMember
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.SecKillWake
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 会员兑换（扩展功能首项）：10 点 / 20 点整点开抢商品列表，逐商品「自动」「立即兑换」。
@@ -47,7 +59,15 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         super.onCreate(savedInstanceState)
         Model.initAllModel()
         ConfigPreload.prepare(null)
+        // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
+        SecKillWake.schedule(this, secKillTimes())
         setAppContent { MemberExchangeScreen(this) }
+    }
+
+    private fun secKillTimes(): String? {
+        val member = Model.getModel(AntMember::class.java) ?: return null
+        if (member.memberPointExchangeSecKill.value != true) return null
+        return member.memberPointExchangeSecKillTimes.value
     }
 
     /** 把「自动」开关写回配置并让宿主重载，宿主侧秒杀按该名单优先抢。 */
@@ -68,6 +88,21 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         }
         ToastUtil.show(this, if (auto) "已加入自动兑换" else "已取消自动兑换")
         HostBridge.send(this, "restart", null, null, false)
+    }
+
+    /** 保存秒杀时间点（支持 HH:mm:ss，冒号写法由页面兜底补全）。 */
+    fun saveSecKillTimes(times: String): Boolean {
+        val field = ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeSecKillTimes") ?: return false
+        field.setObjectValue(times)
+        if (!ConfigV2.save(null, true)) {
+            ToastUtil.show(this, "保存失败，改动未落盘")
+            return false
+        }
+        SecKillWake.schedule(this, times)
+        ToastUtil.show(this, "已保存秒杀时间：$times")
+        HostBridge.send(this, "restart", null, null, false)
+        return true
     }
 
     /** 「立即兑换」：宿主进程按 benefitId 立刻兑换。 */
@@ -92,9 +127,10 @@ private class GrabItem(
 
 @Composable
 fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
-    // 每次进入页面重新读一次权益库（宿主可能刚刷新过）
+    val context = LocalContext.current
     var reloadKey by remember { mutableStateOf(0) }
     var hour by remember { mutableStateOf(10) }
+    var keyword by remember { mutableStateOf("") }
 
     val autoIds = remember(reloadKey) {
         ConfigV2.INSTANCE.getModelFields("antMember")
@@ -105,11 +141,12 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             .toSet()
     }
     val items = remember(hour, reloadKey) { loadGrabItems(hour) }
+    val shown = remember(items, keyword) {
+        if (keyword.isBlank()) items else items.filter { it.name.contains(keyword, true) }
+    }
 
     Scaffold(
-        topBar = {
-            LogTopBar(title = "会员兑换", onBack = { activity.finish() })
-        },
+        topBar = { LogTopBar(title = "会员兑换", onBack = { activity.finish() }) },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
         Column(
@@ -131,9 +168,23 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             }
             Spacer(Modifier.height(12.dp))
 
+            SecKillTimeCard(activity)
+            Spacer(Modifier.height(12.dp))
+
+            WakeUpCard(context)
+            Spacer(Modifier.height(12.dp))
+
             Text(
-                "$hour 点整点开抢商品，共 ${items.size} 件",
+                "$hour 点整点开抢商品，共 ${shown.size} 件",
                 color = MiuixTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.height(8.dp))
+            TextField(
+                value = keyword,
+                onValueChange = { keyword = it },
+                label = "搜索商品（留空显示全部）",
+                colors = liquidTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
 
@@ -148,7 +199,7 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                     }
                 }
             } else {
-                items.forEach { item ->
+                shown.forEach { item ->
                     CardColumn {
                         Row(
                             Modifier
@@ -199,6 +250,88 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     }
 }
 
+/** 秒杀时间点：预填当前配置，可一键填当前时间，保存时自动补冒号与秒。 */
+@Composable
+private fun SecKillTimeCard(activity: MiuixMemberExchangeActivity) {
+    val initial = remember {
+        ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
+    }
+    var text by remember { mutableStateOf(initial) }
+    CardColumn {
+        Column(Modifier.padding(16.dp)) {
+            Text("秒杀时间点", color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+            Text(
+                "支持 10:00:00,20:00:00（秒可省略）。整点前 15 秒预热，到点毫秒连打。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Spacer(Modifier.height(8.dp))
+            TextField(
+                value = text,
+                onValueChange = { text = it },
+                label = "HH:mm:ss，多个用逗号分隔",
+                colors = liquidTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(text = "填入当前时间", onClick = {
+                    text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+                })
+                TextButton(text = "保存", onClick = {
+                    if (activity.saveSecKillTimes(normalizeTimes(text))) {
+                        text = normalizeTimes(text)
+                    }
+                })
+            }
+        }
+    }
+}
+
+/** 免杀兜底：电池优化白名单（HyperOS 上还要在系统里放开自启动/后台运行）。 */
+@Composable
+private fun WakeUpCard(context: Context) {
+    val ignoring = remember {
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                pm.isIgnoringBatteryOptimizations(context.packageName)
+            } else true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+    CardColumn {
+        Column(Modifier.padding(16.dp)) {
+            Text("后台唤醒自检", color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+            Text(
+                "省电策略：" + if (ignoring) "已加入白名单 ✓" else "受限（整点可能打不开支付宝）",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(text = "省电设置", onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                })
+                TextButton(text = "应用详情", onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                })
+            }
+        }
+    }
+}
+
 @Composable
 private fun HourCard(title: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     CardColumn(modifier = modifier) {
@@ -222,6 +355,22 @@ private fun HourCard(title: String, selected: Boolean, modifier: Modifier = Modi
             TextButton(text = if (selected) "刷新" else "开抢列表", onClick = onClick)
         }
     }
+}
+
+/** 把 "10、10:00、10:00:00" 统一成 HH:mm:ss，多时间点用逗号连接。 */
+private fun normalizeTimes(raw: String): String {
+    val out = ArrayList<String>()
+    for (part in raw.split(',', '，', ';', '；')) {
+        val t = part.trim()
+        if (t.isEmpty()) continue
+        val bits = t.split(':')
+        val h = bits.getOrNull(0)?.trim()?.toIntOrNull() ?: continue
+        val m = bits.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
+        val s = bits.getOrNull(2)?.trim()?.toIntOrNull() ?: 0
+        if (h !in 0..23 || m !in 0..59 || s !in 0..59) continue
+        out.add(String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s))
+    }
+    return out.joinToString(",")
 }
 
 /** 从 App 侧已加载的权益库按 grabHour 取整点商品。 */

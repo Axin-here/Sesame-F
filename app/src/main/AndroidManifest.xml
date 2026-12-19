@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 云备份：后台上传期间持短时 WakeLock，避免屏幕熄灭后上传被打断 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 整点秒杀：整点前用精确闹钟唤醒模块 App，再把宿主拉到前台 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!--
       配置写在 /sdcard/Android/media/<宿主包名>/ 下：
       · Android 11+ 只需要 MANAGE_EXTERNAL_STORAGE（PermissionUtil 也只检查 isExternalStorageManager）
@@ -138,6 +140,14 @@
             tools:targetApi="n" />
 
         <!-- 云备份触发：每日闹钟（本地令牌校验）、宿主任务结束请求（配对令牌校验）、开机补排 -->
+        <receiver
+            android:name=".ui.SecKillWakeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.github.daqinshihuang.sesame.seckill.wake" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".ui.CloudBackupReceiver"
             android:exported="true">
