@@ -130,7 +130,18 @@ public class AntInsurance {
             JSONObject jSONObject = new JSONObject(AntInsuranceRpcCall.queryUserAccountInfo("INS_BLUE_BEAN"));
             String str2 = TAG;
             if (MessageUtil.checkSuccess(str2, jSONObject).booleanValue()) {
-                int i = jSONObject.getJSONObject("result").getInt("userCurrentPoint");
+                JSONObject result = jSONObject.optJSONObject("result");
+                /*
+                 * 服务端并非所有账号都带 userCurrentPoint：缺字段是正常的业务差异，
+                 * 以前直接 getInt 会抛 JSONException 并写一条异常栈，日志里看着像崩溃，这里静默跳过。
+                 */
+                if (result == null || !result.has("userCurrentPoint")) {
+                    return;
+                }
+                int i = result.optInt("userCurrentPoint", 0);
+                if (i <= 0) {
+                    return;
+                }
                 JSONObject jSONObject2 = new JSONObject(AntInsuranceRpcCall.beanExchangeDetail(str));
                 if (MessageUtil.checkSuccess(str2, jSONObject2).booleanValue()) {
                     JSONObject jSONObject3 = jSONObject2.getJSONObject("result").getJSONObject("rspContext").getJSONObject("params").getJSONObject("exchangeDetail");
