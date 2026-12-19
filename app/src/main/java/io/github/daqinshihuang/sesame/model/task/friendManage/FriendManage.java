@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.entity.AlipayUser;
@@ -75,6 +76,8 @@ public class FriendManage extends ModelTask {
     private static final String ACTION_RESULT = "io.github.daqinshihuang.sesame.friendManageResult";
 
     private BooleanModelField delSingleDeleted;
+    /** 好友检测时间(24小时制)：到点后才检测，给刚加好友留出关系同步时间。0 表示不限制。 */
+    private IntegerModelField detectHour;
     /** 单删好友列表（用户勾选的 userId 集合），run() 中读取以决定实际删除范围。 */
     private SelectModelField singleDeletedList;
 
@@ -99,6 +102,9 @@ public class FriendManage extends ModelTask {
                 }));
         modelFields.addField(singleDeletedList);
         modelFields.addField(delSingleDeleted = new BooleanModelField("delSingleDeleted", "删除单删好友", false));
+        modelFields.addField(detectHour = new IntegerModelField("detectHour", "好友检测时间(24小时制)", 0, 0, 23)
+                .setDescription("0 表示不限制，任务一到就检测；设为具体小时后，当天只在该时刻之后检测，"
+                        + "避免刚加的好友因关系状态未同步被误判为单向好友"));
         return modelFields;
     }
 
@@ -109,6 +115,21 @@ public class FriendManage extends ModelTask {
 
     @Override
     public void run() {
+        // ---------- 0. 检测时间：未到点先不检测 ----------
+        // friendStatus 来自支付宝本地社交缓存，刚加的好友短时间内可能还没同步成双向，
+        // 立即检测会把它筛进「待删名单」。允许配置当天检测时刻，到点后才开始判断。
+        int configuredHour = detectHour == null || detectHour.getValue() == null ? 0 : detectHour.getValue();
+        if (configuredHour > 0) {
+            int nowHour = Integer.parseInt(Log.getFormatTime().split(":")[0]);
+            if (nowHour < configuredHour) {
+                if (!Status.hasFlagToday("FriendManage::detectTimeLogged")) {
+                    Status.flagToday("FriendManage::detectTimeLogged");
+                    Log.record("好友管理⏳未到检测时间(" + configuredHour + ":00)，今日暂不检测");
+                }
+                return;
+            }
+        }
+
         // ---------- 1. 读本地好友列表 + friendStatus（每轮都读） ----------
         // 删除决策每轮都做：用户在配置页勾选后，下一轮（或手动触发）就能立即删除，
         // 不必等到第二天。探测日志则每日只写一次，避免刷屏。
