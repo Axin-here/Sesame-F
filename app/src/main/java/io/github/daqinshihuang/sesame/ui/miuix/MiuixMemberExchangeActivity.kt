@@ -293,6 +293,19 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             WakeUpCard(context)
             Spacer(Modifier.height(12.dp))
 
+            if (autoOrder.isEmpty()) {
+                // 自动名单为空时整点秒杀没有可抢商品，日志里只会反复「没有可抢商品」，必须显式提示
+                CardColumn {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(
+                            "自动名单为空：整点开抢只抢「自动名单」里的商品，" +
+                                "请先在下面点商品右侧的「自动」加入，否则到点只会空跑。",
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Text(
                 "$hour 点整点开抢商品，共 ${shown.size} 件",
                 color = MiuixTheme.colorScheme.onSurface

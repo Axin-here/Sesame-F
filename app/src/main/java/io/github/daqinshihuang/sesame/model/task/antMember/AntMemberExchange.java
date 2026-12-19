@@ -1140,6 +1140,16 @@ public class AntMemberExchange {
                 Log.i(TAG, "已调度库存刷新：整点前" + stockWindow[0] / 1000 + "s 起每"
                         + stockWindow[2] / 1000 + "s 一次");
             }
+            /*
+             * 整点前 60 秒单独校一次时：校时原本挂在预热里，进程晚起/预热没排上时会整轮「未校时」，
+             * 手机时间偏 1 秒就等于整点打空。单独排一次不受预热是否跑到影响。
+             */
+            long clockTime = targetMillis - 60_000L;
+            if (clockTime > now && !serverOffsetKnown && model.addChildTask(new ModelTask.ChildModelTask(
+                    "AntMemberSecKillClock_" + targetMillis, "antMember",
+                    AntMemberExchange::calibrateServerClock, clockTime))) {
+                Log.i(TAG, "已调度整点校时：整点前 60s");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "scheduleSecKill err:", t);
         }
@@ -1225,8 +1235,11 @@ public class AntMemberExchange {
                     }
                     int cached = secKillCandidates.size();
                     int refreshed = refreshStockForHour(hour);
-                    Log.i(TAG, "库存刷新#" + round + " 详情" + refreshed + "件 候选"
-                            + cached + "→" + secKillCandidates.size());
+                    // 一件都没刷新到（自动名单为空）时每轮都打会把日志刷满，这里抽稀
+                    if (refreshed > 0 || round == 1 || round % 6 == 0) {
+                        Log.i(TAG, "库存刷新#" + round + " 详情" + refreshed + "件 候选"
+                                + cached + "→" + secKillCandidates.size());
+                    }
                     long left = endAt - System.currentTimeMillis();
                     if (left <= 0) {
                         break;
@@ -1263,7 +1276,20 @@ public class AntMemberExchange {
                 }
             }
             if (ids.isEmpty()) {
-                // 候选还没建（刷新先于预热到点）时，按权益库里的开抢整点现取
+                // 候选没建起来（自动名单为空或还没预热）时按自动名单刷：否则每轮都是「详情0件 候选0→0」空转
+                AntMember member = Model.getModel(AntMember.class);
+                String autoIds = member == null ? null : member.getMemberPointExchangeAutoIds().getValue();
+                if (autoIds != null) {
+                    for (String id : autoIds.split("[,，;；]")) {
+                        String benefitId = id.trim();
+                        if (!benefitId.isEmpty() && !ids.contains(benefitId)) {
+                            ids.add(benefitId);
+                        }
+                    }
+                }
+            }
+            if (ids.isEmpty()) {
+                // 再兜一层：权益库里的开抢整点（多数版本没有这个字段，命中不了就算了）
                 for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
                     if (parsePositive(MemberBenefitIdMap.getGrabHour(benefitId)) == hour) {
                         ids.add(benefitId);
@@ -1397,7 +1423,7 @@ public class AntMemberExchange {
         }
     }
 
-    /** 兼容 serverTime / currentTime / timestamp（秒或毫秒）。 */
+    /** 兼容 serverTime / currentTime / currentTimeMills（秒或毫秒；支付宝把 Mills 拼成了这样）。 */
     private static Long optServerTime(JSONObject jo) {
         if (jo == null) {
             return null;
@@ -1405,6 +1431,13 @@ public class AntMemberExchange {
         long v = jo.optLong("serverTime", 0L);
         if (v <= 0) {
             v = jo.optLong("currentTime", 0L);
+        }
+        if (v <= 0) {
+            // 真实响应里用的是 currentTimeMills（多了一个 s），只认 currentTime 会一直「未校时」
+            v = jo.optLong("currentTimeMills", 0L);
+        }
+        if (v <= 0) {
+            v = jo.optLong("currentTimeMillis", 0L);
         }
         if (v <= 0) {
             v = jo.optLong("timestamp", 0L);
@@ -1539,7 +1572,13 @@ public class AntMemberExchange {
             if (secKillCandidates.isEmpty()) {
                 if (!secKillEmptyLogged) {
                     secKillEmptyLogged = true;
-                    Log.record("会员积分秒杀[" + hour + "点]#没有可抢商品（核对商品 grabHour 或自定义名单）");
+                    AntMember member = Model.getModel(AntMember.class);
+                    String autoIds = member == null ? null : member.getMemberPointExchangeAutoIds().getValue();
+                    boolean autoEmpty = autoIds == null || autoIds.trim().isEmpty();
+                    Log.record("会员积分秒杀[" + hour + "点]#没有可抢商品"
+                            + (autoEmpty
+                            ? "（自动名单为空：先在会员兑换页把要抢的商品点成「自动」）"
+                            : "（自动名单里的商品缺少 itemId/详情，请点右上角 ▶ 重新拉一次）"));
                 }
                 return;
             }
