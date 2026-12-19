@@ -3095,6 +3095,22 @@ public class ApplicationHook {
                             .selfTest());
                     return null;
                 }
+                if ("run".equals(group)) {
+                    /*
+                     * 顶栏「立即执行」：刷新商品 + 跑一轮自动会员任务，一个按钮全包。
+                     * 先拉库再跑任务，任务里读到的就是最新权益库；两者都在同一后台线程串行，避免互相抢 RPC。
+                     */
+                    startMemberThread("runAll", () -> {
+                        io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange.refreshGrabList();
+                        io.github.daqinshihuang.sesame.data.task.ModelTask model =
+                                io.github.daqinshihuang.sesame.data.Model.getModel(
+                                        io.github.daqinshihuang.sesame.model.task.antMember.AntMember.class);
+                        if (model != null) {
+                            model.startTask(true);
+                        }
+                    });
+                    return null;
+                }
                 return "unknown method";
             case "walkPath":
                 if (group == null || !WALK_PATH_METHODS.contains(group)) {

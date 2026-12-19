@@ -172,7 +172,7 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         ToastUtil.show(this, "已请求立即兑换：$name（结果见会员日志）")
     }
 
-    /** 保存「库存刷新区间」：前秒,后秒,间隔秒。 */
+    /** 保存「自动刷新」区间：前秒,后秒,间隔秒。 */
     fun saveStockRefresh(value: String): Boolean {
         val field = ConfigV2.INSTANCE.getModelFields("antMember")
             ?.get("memberPointExchangeStockRefresh") ?: return false
@@ -181,15 +181,15 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
             ToastUtil.show(this, "保存失败，改动未落盘")
             return false
         }
-        ToastUtil.show(this, "已保存库存刷新区间：$value")
+        ToastUtil.show(this, "已保存自动刷新区间：$value")
         HostBridge.send(this, "restart", null, null, false)
         return true
     }
 
-    /** 「刷新商品」：请求宿主全量刷新权益库，稍后本页重新渲染。 */
-    fun refreshLibrary(hour: Int) {
-        HostBridge.send(this, "memberExchange", null, "fetch", null, false)
-        ToastUtil.show(this, "已请求刷新商品，稍后重进本页查看${hour}点列表")
+    /** 顶栏「立即执行」：刷新商品 + 跑一轮自动会员任务，一个按钮全包。 */
+    fun runAll() {
+        HostBridge.send(this, "memberExchange", null, "run", null, false)
+        ToastUtil.show(this, "已发起执行：刷新商品 + 跑一轮会员任务（结果见日志）")
     }
 }
 
@@ -221,7 +221,6 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     }
     val online = remember(reloadKey) { readOnlineIds() }
     val diff = remember(hour, reloadKey, items) { saveAndDiff(context, hour, items) }
-    var secKillOn by remember(reloadKey) { mutableStateOf(readSecKillEnabled()) }
 
     var tick by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -242,7 +241,14 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     val countdown = remember(tick) { nextSecKillCountdown() }
 
     Scaffold(
-        topBar = { LogTopBar(title = "会员兑换", onBack = { activity.finish() }) },
+        topBar = {
+            LogTopBar(
+                title = "会员兑换",
+                onBack = { activity.finish() },
+                // 一键执行：刷新商品 + 库存自动刷新 + 跑一轮自动会员任务
+                onExecute = { activity.runAll() }
+            )
+        },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
         Column(
@@ -263,33 +269,16 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 })
                 return@Column
             }
-            GrabCard(
-                enabled = secKillOn,
+            SecKillCard(
+                activity = activity,
                 hour = hour,
-                onToggle = { on ->
-                    if (activity.setSecKillEnabled(on)) {
-                        secKillOn = on
-                        reloadKey++
-                    }
-                },
-                onHour = {
-                    hour = it
-                    activity.refreshLibrary(it)
-                },
-                onRefresh = {
-                    activity.refreshLibrary(hour)
-                    reloadKey++
-                }
+                onHour = { hour = it },
+                countdown = countdown,
+                diff = diff
             )
             Spacer(Modifier.height(12.dp))
 
-            SecKillTimeCard(activity)
-            Spacer(Modifier.height(12.dp))
-
             StockRefreshCard(activity)
-            Spacer(Modifier.height(12.dp))
-
-            WaitCard(countdown, diff)
             Spacer(Modifier.height(12.dp))
 
             WakeUpCard(context)
@@ -317,8 +306,8 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 CardColumn {
                     Column(Modifier.padding(16.dp)) {
                         Text(
-                            "暂无商品数据。先把「会员积分 | 兑换权益」跑一轮拉库，" +
-                                "或点上面的「刷新商品」请求宿主刷新，然后重进本页。",
+                            "暂无商品数据。点右上角 ▶ 执行一次（刷新商品 + 会员任务），" +
+                                "或先把「会员积分 | 兑换权益」跑一轮拉库，然后重进本页。",
                             color = MiuixTheme.colorScheme.onSurface
                         )
                     }
@@ -384,13 +373,6 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        text = "刷新商品列表",
-                        onClick = {
-                            activity.refreshLibrary(hour)
-                            reloadKey++
-                        }
-                    )
                     TextButton(text = "秒杀自检", onClick = { activity.selfTest() })
                 }
                 Spacer(Modifier.height(24.dp))
@@ -400,17 +382,33 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
 }
 
 /**
- * 整点开抢：一个卡片放总开关 + 10/20 点切换 + 刷新，避免上下两张卡片各自占屏。
- * 开关直接对应「会员积分 | 整点秒杀」，关掉后宿主到点不再抢。
+ * 整点开抢（含守候）：开关默认开启，打开后才显示时间输入；填入即自动保存、实时生效。
+ * 倒计时与使用说明放在卡片里，关掉开关只留一行状态，不再单占一张「整点守候」卡。
  */
 @Composable
-private fun GrabCard(
-    enabled: Boolean,
+private fun SecKillCard(
+    activity: MiuixMemberExchangeActivity,
     hour: Int,
-    onToggle: (Boolean) -> Unit,
     onHour: (Int) -> Unit,
-    onRefresh: () -> Unit,
+    countdown: String,
+    diff: String,
 ) {
+    var enabled by remember { mutableStateOf(readSecKillEnabled()) }
+    val initialTimes = remember {
+        ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
+    }
+    var text by remember { mutableStateOf(initialTimes) }
+    var saved by remember { mutableStateOf(initialTimes) }
+    // 输入停顿即落盘：去掉保存按钮，填完就生效
+    LaunchedEffect(text) {
+        if (text == saved) return@LaunchedEffect
+        kotlinx.coroutines.delay(700)
+        val normalized = normalizeTimes(text)
+        if (normalized.isNotEmpty() && normalized != saved && activity.saveSecKillTimes(normalized)) {
+            saved = normalized
+        }
+    }
     CardColumn {
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -425,76 +423,49 @@ private fun GrabCard(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
-                TextButton(text = if (enabled) "关闭" else "开启", onClick = { onToggle(!enabled) })
+                TextButton(text = if (enabled) "关闭" else "开启", onClick = {
+                    if (activity.setSecKillEnabled(!enabled)) {
+                        enabled = !enabled
+                    }
+                })
             }
-            Spacer(Modifier.height(8.dp))
+            if (enabled) {
+                Spacer(Modifier.height(8.dp))
+                TextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = "10:00:00,20:00:00（填入即保存）",
+                    colors = liquidTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(text = "填入当前时间", onClick = {
+                        text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+                    })
+                }
+                Text(countdown, color = MiuixTheme.colorScheme.onSurface)
+                if (diff.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(text = if (hour == 10) "✓10点" else "10点", onClick = { onHour(10) })
                 TextButton(text = if (hour == 20) "✓20点" else "20点", onClick = { onHour(20) })
-                TextButton(text = "刷新商品", onClick = onRefresh)
             }
-        }
-    }
-}
-
-/** 秒杀时间：点击展开，与其它配置页的「点开才编辑」一致。 */
-@Composable
-private fun SecKillTimeCard(activity: MiuixMemberExchangeActivity) {
-    val initial = remember {
-        ConfigV2.INSTANCE.getModelFields("antMember")
-            ?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
-    }
-    var saved by remember { mutableStateOf(initial) }
-    var text by remember { mutableStateOf(initial) }
-    var expanded by remember { mutableStateOf(false) }
-    CardColumn {
-        Column(Modifier.fillMaxWidth()) {
-            ArrowPreference(
-                title = "秒杀时间",
-                summary = saved.ifBlank { "未设置" },
-                onClick = { expanded = !expanded }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "使用说明：时间填入后自动保存，宿主到点前 15 秒预热、整点毫秒连打；" +
+                    "开抢时请让本页与支付宝保持前台，抢到混合支付商品会自动跳收银台，" +
+                    "请在超时前输入支付密码锁单。右上角 ▶ 一键执行：刷新商品 + 自动刷新 + 跑一轮会员任务。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
-            if (expanded) {
-                Column(
-                    Modifier
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 16.dp)
-                ) {
-                    Text(
-                        "支持 10:00:00,20:00:00（秒可省略）。整点前 15 秒预热，到点毫秒连打。",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    TextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        label = "HH:mm:ss，多个用逗号分隔",
-                        colors = liquidTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(text = "填入当前时间", onClick = {
-                            text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-                        })
-                        TextButton(text = "保存", onClick = {
-                            val normalized = normalizeTimes(text)
-                            if (activity.saveSecKillTimes(normalized)) {
-                                text = normalized
-                                saved = normalized
-                            }
-                        })
-                    }
-                }
-            }
         }
     }
 }
 
-/**
- * 库存自动刷新：整点前 N 秒到整点后 M 秒之间，每隔 K 秒重新拉一次库存。
- * 只拉一次库就开抢，整点放货后列表已变也看不到，这是「抢不到」的常见原因。
- */
+/** 自动刷新：整点前 N 秒到整点后 M 秒之间，每隔 K 秒重新拉一次库存；填入即保存。 */
 @Composable
 private fun StockRefreshCard(activity: MiuixMemberExchangeActivity) {
     val initial = remember {
@@ -504,10 +475,19 @@ private fun StockRefreshCard(activity: MiuixMemberExchangeActivity) {
     var saved by remember { mutableStateOf(initial) }
     var text by remember { mutableStateOf(initial) }
     var expanded by remember { mutableStateOf(false) }
+    // 输入停顿即落盘：去掉保存按钮，填完就生效
+    LaunchedEffect(text) {
+        if (text == saved) return@LaunchedEffect
+        kotlinx.coroutines.delay(700)
+        val normalized = normalizeStockRefresh(text) ?: return@LaunchedEffect
+        if (normalized != saved && activity.saveStockRefresh(normalized)) {
+            saved = normalized
+        }
+    }
     CardColumn {
         Column(Modifier.fillMaxWidth()) {
             ArrowPreference(
-                title = "库存自动刷新",
+                title = "自动刷新",
                 summary = describeStockRefresh(saved),
                 onClick = { expanded = !expanded }
             )
@@ -517,29 +497,19 @@ private fun StockRefreshCard(activity: MiuixMemberExchangeActivity) {
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 16.dp)
                 ) {
-                    Text(
-                        "格式：前秒,后秒,间隔秒。区间内按间隔重新拉库存并把候选同步成最新，" +
-                            "间隔最小 3 秒（刷太密会触发风控）。",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                    Spacer(Modifier.height(8.dp))
                     TextField(
                         value = text,
                         onValueChange = { text = it },
-                        label = "30,180,10",
+                        label = "前秒,后秒,间隔秒（填入即保存）",
                         colors = liquidTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(text = "保存", onClick = {
-                            val normalized = normalizeStockRefresh(text)
-                            if (activity.saveStockRefresh(normalized)) {
-                                text = normalized
-                                saved = normalized
-                            }
-                        })
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "整点前 N 秒到整点后 M 秒之间，每隔 K 秒重新拉一次库存并把候选同步成最新；" +
+                            "间隔最小 3 秒，刷太密会触发风控。",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
                 }
             }
         }
@@ -574,38 +544,6 @@ private fun CoolDownCard(remainDays: Int, onActivate: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(text = "解锁", onClick = { onActivate(code) })
-            }
-        }
-    }
-}
-
-/** 整点守候：收起时只显示倒计时，点开才看前台提示与刷新比对结果。 */
-@Composable
-private fun WaitCard(countdown: String, diff: String) {
-    var expanded by remember { mutableStateOf(false) }
-    CardColumn {
-        Column(Modifier.fillMaxWidth()) {
-            ArrowPreference(
-                title = "整点守候",
-                summary = countdown,
-                onClick = { expanded = !expanded }
-            )
-            if (expanded) {
-                Column(
-                    Modifier
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 16.dp)
-                ) {
-                    Text(
-                        "开抢前请让本页与支付宝保持前台；抢到混合支付商品会自动跳到收银台，" +
-                            "请立刻输入支付密码锁单，超时未付会被取消。",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                    if (diff.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    }
-                }
             }
         }
     }
@@ -685,13 +623,13 @@ private fun normalizeTimes(raw: String): String {
     return out.joinToString(",")
 }
 
-/** 把「前秒,后秒,间隔秒」规整成合法值；解析不出时回默认 30,180,10。 */
-private fun normalizeStockRefresh(raw: String): String {
+/** 规整「前秒,后秒,间隔秒」；正在输入、解析不全时返回 null（不落盘，避免存进半截值）。 */
+private fun normalizeStockRefresh(raw: String): String? {
     val parts = raw.split(',', '，', ';', '；').map { it.trim() }
-    val before = parts.getOrNull(0)?.toIntOrNull() ?: 0
-    val after = parts.getOrNull(1)?.toIntOrNull() ?: 0
-    val interval = parts.getOrNull(2)?.toIntOrNull() ?: 0
-    if (before <= 0 || after <= 0) return "30,180,10"
+    val before = parts.getOrNull(0)?.toIntOrNull()
+    val after = parts.getOrNull(1)?.toIntOrNull()
+    val interval = parts.getOrNull(2)?.toIntOrNull() ?: 10
+    if (before == null || after == null || before <= 0 || after <= 0) return null
     return "$before,$after,${maxOf(3, interval)}"
 }
 
