@@ -205,11 +205,6 @@ private class GrabItem(
 fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     val context = LocalContext.current
     var reloadKey by remember { mutableStateOf(0) }
-    // 选中的整点记到本地：退出再进来还是上次那一场，不会又跳回 10 点
-    val prefs = remember {
-        context.getSharedPreferences("sesame_f_member_exchange", Context.MODE_PRIVATE)
-    }
-    var hour by remember { mutableStateOf(prefs.getInt("selected_hour", 10)) }
     var keyword by remember { mutableStateOf("") }
 
     val autoOrder = remember(reloadKey) {
@@ -220,13 +215,13 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             .filter { it.isNotEmpty() }
     }
     val autoIds = autoOrder.toSet()
-    val grabList = remember(hour, reloadKey) { loadGrabItems(hour) }
+    val grabList = remember(reloadKey) { loadGrabItems() }
     val items = grabList.items
     val shown = remember(items, keyword) {
         if (keyword.isBlank()) items else items.filter { it.name.contains(keyword, true) }
     }
     val online = remember(reloadKey) { readOnlineIds() }
-    val diff = remember(hour, reloadKey, items) { saveAndDiff(context, hour, items) }
+    val diff = remember(reloadKey, items) { saveAndDiff(context, items) }
 
     var tick by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -277,11 +272,6 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             }
             SecKillCard(
                 activity = activity,
-                hour = hour,
-                onHour = {
-                    hour = it
-                    prefs.edit().putInt("selected_hour", it).apply()
-                },
                 countdown = countdown,
                 diff = diff
             )
@@ -307,7 +297,7 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 Spacer(Modifier.height(8.dp))
             }
             Text(
-                "$hour 点整点开抢商品，共 ${shown.size} 件",
+                "整点开抢商品，共 ${shown.size} 件",
                 color = MiuixTheme.colorScheme.onSurface
             )
             if (grabList.note.isNotEmpty()) {
@@ -413,8 +403,6 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
 @Composable
 private fun SecKillCard(
     activity: MiuixMemberExchangeActivity,
-    hour: Int,
-    onHour: (Int) -> Unit,
     countdown: String,
     diff: String,
 ) {
@@ -447,31 +435,25 @@ private fun SecKillCard(
                 }
             }
             Column(Modifier.padding(horizontal = 16.dp)) {
-                if (enabled) {
-                    TextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        label = "10:00:00,20:00:00（填入即保存）",
-                        colors = liquidTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(text = "填入当前时间", onClick = {
-                            text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-                        })
-                    }
-                    Text(countdown, color = MiuixTheme.colorScheme.onSurface)
-                    if (diff.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    }
-                    Spacer(Modifier.height(8.dp))
+                // 输入框常驻：开关只管「到点抢不抢」，不藏输入框，避免关了开关就找不到时间设置
+                TextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = "10:00:00,20:00:00（填入即保存）",
+                    colors = liquidTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(text = "填入当前时间", onClick = {
+                        text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+                    })
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(text = if (hour == 10) "✓10点" else "10点", onClick = { onHour(10) })
-                    TextButton(text = if (hour == 20) "✓20点" else "20点", onClick = { onHour(20) })
+                Text(countdown, color = MiuixTheme.colorScheme.onSurface)
+                if (diff.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "使用说明：时间填入后自动保存，宿主到点前 15 秒预热、整点毫秒连打；" +
                         "开抢时请让本页与支付宝保持前台，抢到混合支付商品会自动跳收银台，" +
@@ -722,9 +704,9 @@ private fun readOnlineIds(): Set<String> {
  * 商品名称 + 积分基本不变，只有上新/下架，所以每次进页面记一份快照并与上次比对，
  * 让用户一眼看到「这次上新了什么、下架了什么、哪个改了积分」。
  */
-private fun saveAndDiff(context: Context, hour: Int, items: List<GrabItem>): String {
+private fun saveAndDiff(context: Context, items: List<GrabItem>): String {
     val prefs = context.getSharedPreferences("sesame_f_member_exchange", Context.MODE_PRIVATE)
-    val key = "snapshot_$hour"
+    val key = "snapshot_all"
     val now = items.joinToString(";") { "${it.benefitId}:${it.point}" }
     val old = prefs.getString(key, null)
     prefs.edit().putString(key, now).apply()
@@ -790,7 +772,7 @@ private fun nextSecKillCountdown(): String {
     return String.format(Locale.ROOT, "距 %s 还有 %02d:%02d:%02d（整点前15秒开始预热）", bestText, hh, mm, ss)
 }
 
-/** 商品列表：命中本场的商品 + 兜底提示（本场为空时退回未标整点/全部商品）。 */
+/** 商品列表：各账号目录合并后的全部已收录商品 + 提示（没数据时告诉用户去点 ▶ 拉一次）。 */
 private class GrabList(val items: List<GrabItem>, val note: String)
 
 /**
@@ -799,7 +781,7 @@ private class GrabList(val items: List<GrabItem>, val note: String)
  * 这里逐个账号 `load` 进同一套 StringMapStore（与账号设置页同一份数据、同一套解析），
  * 再合并各账号条目，避免两边规则不一致导致「设置页有、这里没有」。
  */
-private fun loadGrabItems(hour: Int): GrabList {
+private fun loadGrabItems(): GrabList {
     val names = LinkedHashMap<String, String>()
     val details = LinkedHashMap<String, String>()
     var dirs = 0
@@ -811,46 +793,29 @@ private fun loadGrabItems(hour: Int): GrabList {
     }
 
     val all = ArrayList<GrabItem>()
-    val unlabeled = ArrayList<GrabItem>()
-    val hit = ArrayList<GrabItem>()
     for ((benefitId, detail) in details) {
         // detail 结构：itemId|strategyType|point|yuan|grabHour|pic
         val parts = detail.split('|')
-        val grabHour = parts.getOrNull(4).orEmpty().trim()
-        val item = GrabItem(
-            benefitId = benefitId,
-            name = names[benefitId].orEmpty().ifEmpty { benefitId },
-            point = parts.getOrNull(2).orEmpty().trim().toIntOrNull() ?: 0,
-            yuan = parts.getOrNull(3).orEmpty().trim()
+        all.add(
+            GrabItem(
+                benefitId = benefitId,
+                name = names[benefitId].orEmpty().ifEmpty { benefitId },
+                point = parts.getOrNull(2).orEmpty().trim().toIntOrNull() ?: 0,
+                yuan = parts.getOrNull(3).orEmpty().trim()
+            )
         )
-        all.add(item)
-        val parsedHour = grabHour.toIntOrNull() ?: -1
-        if (parsedHour == hour) {
-            hit.add(item)
-        } else if (parsedHour <= 0) {
-            unlabeled.add(item)
-        }
     }
     io.github.daqinshihuang.sesame.util.Log.i(
         "MemberExchange",
-        "读取商品：目录" + dirs + "个，明细" + details.size + "条，" + hour + "点" + hit.size
-                + "条，未标整点" + unlabeled.size + "条"
+        "读取商品：目录" + dirs + "个，明细" + details.size + "条"
     )
 
-    val byPoint = { list: List<GrabItem> -> list.sortedBy { it.point } }
-    return when {
-        hit.isNotEmpty() -> GrabList(byPoint(hit), "")
-        // 权益库里多数商品没标开抢整点：这时按「本场空」处理等于永远没商品可看。
-        // 宿主侧 grabHour<=0 允许在任何整点抢，这里就退一步显示未标整点的商品。
-        unlabeled.isNotEmpty() -> GrabList(
-            byPoint(unlabeled),
-            "本场没有标注开抢整点的商品，下面显示未标整点的商品（这些在任何整点都会参与）"
-        )
-        all.isNotEmpty() -> GrabList(
-            byPoint(all),
-            "本场没有命中商品，下面显示全部已收录商品，请核对商品的开抢整点"
-        )
-        else -> GrabList(emptyList(), "")
+    // 权益库里绝大多数商品没有开抢整点字段，10/20 点分开过滤只会得到 0 件，
+    // 所以不再按整点切分：一次列出全部已收录商品，自动名单决定整点抢哪些。
+    return if (all.isEmpty()) {
+        GrabList(emptyList(), "还没读到商品：点右上角 ▶ 拉一次权益库，或先在支付宝里打开会员兑换页")
+    } else {
+        GrabList(all.sortedBy { it.point }, "")
     }
 }
 
