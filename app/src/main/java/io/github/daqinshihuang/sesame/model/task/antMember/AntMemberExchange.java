@@ -40,12 +40,30 @@ public class AntMemberExchange {
     private static final int LOWER_POINT = 0;
     private static final int UPPER_POINT = 99999999;
 
-    /** 整点首次尝试后，在 5 分钟窗口内补抢；每日成功标记会阻止重复兑换。 */
-    private static final long[] SEC_KILL_ATTEMPT_OFFSETS_MS = {
-            0L, 30_000L, 60_000L, 120_000L, 180_000L, 300_000L
+    /** 整点前预热提前量：把权益库、候选详情、积分余额都提前备好，到点只发兑换 RPC */
+    private static final long SEC_KILL_PREWARM_MS = 15_000L;
+    /**
+     * 到点后的密集连打：库存是「抢」出来的，不是等出来的。
+     * 首次尝试必须踩在整点上，随后按毫秒级补枪，而不是原来 30 秒一枪。
+     */
+    private static final long[] SEC_KILL_BURST_OFFSETS_MS = {
+            0L, 200L, 500L, 900L, 1_500L, 2_500L, 4_000L, 7_000L
     };
-    private static final long SEC_KILL_RETRY_WINDOW_MS =
-            SEC_KILL_ATTEMPT_OFFSETS_MS[SEC_KILL_ATTEMPT_OFFSETS_MS.length - 1];
+    /** 密集连打之后再进入稀疏补抢，直到 5 分钟窗口结束 */
+    private static final long[] SEC_KILL_LATE_OFFSETS_MS = {
+            30_000L, 60_000L, 120_000L, 180_000L, 300_000L
+    };
+    private static final long SEC_KILL_RETRY_WINDOW_MS = 300_000L;
+
+    /** 预热产出的秒杀候选（按命中小时缓存在进程内，避免每次尝试重复查详情） */
+    private static final List<SecKillCandidate> secKillCandidates = new ArrayList<>();
+    private static int secKillCacheHour = -1;
+    /** 预热时读到的可用积分；-1 表示未知 */
+    private static int secKillPointBalance = -1;
+    /** 命中风控的目标小时：本轮不再发请求，避免越撞越死 */
+    private static int secKillRiskHour = -1;
+    /** 候选为空只提示一次，避免每 200 毫秒刷一行 */
+    private static boolean secKillEmptyLogged = false;
 
     /* ==================== 动态全量拉库 ==================== */
 
@@ -818,12 +836,37 @@ public class AntMemberExchange {
 
     /* ==================== 整点秒杀 ==================== */
 
+    /** 秒杀候选：预热阶段就把兑换需要的字段全部备好，到点只发一次 exchangeMemberBenefit。 */
+    private static final class SecKillCandidate {
+        final String benefitId;
+        final String name;
+        final String itemId;
+        final String strategyType;
+        final int point;
+        final String yuan;
+
+        SecKillCandidate(String benefitId, String name, String itemId, String strategyType,
+                         int point, String yuan) {
+            this.benefitId = benefitId;
+            this.name = name;
+            this.itemId = itemId;
+            this.strategyType = strategyType;
+            this.point = point;
+            this.yuan = yuan;
+        }
+
+        /** 混合支付（需现金）商品：整点连打阶段跳过，放到窗口末次再试。 */
+        boolean mixedPay() {
+            return "POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan);
+        }
+    }
+
     /**
-     * 调度最近一个整点秒杀任务；到点自动执行，执行完再排下一次。
+     * 调度最近一个整点秒杀任务：先排预热（整点前 15 秒），再排到点毫秒级连打与窗口补抢。
      *
-     * @param model      所属 Model（用于 addChildTask）
-     * @param times      秒杀时间点，逗号分隔 "HH:mm"
-     * @param enabled    开关
+     * @param model   所属 Model（用于 addChildTask）
+     * @param times   秒杀时间点，逗号分隔，支持 "HH:mm" 与 "HH:mm:ss"
+     * @param enabled 开关
      */
     public static void scheduleSecKill(ModelTask model, String times, boolean enabled) {
         try {
@@ -839,7 +882,7 @@ public class AntMemberExchange {
                 if (t.isEmpty()) {
                     continue;
                 }
-                long millis = nextMillisOfHourMinute(t);
+                long millis = nextMillisOfTime(t);
                 if (millis > 0 && (best == -1 || millis < best)) {
                     best = millis;
                     bestText = t;
@@ -851,45 +894,97 @@ public class AntMemberExchange {
             }
             Calendar targetTime = Calendar.getInstance();
             targetTime.setTimeInMillis(best);
-            int targetHour = targetTime.get(Calendar.HOUR_OF_DAY);
+            // best 在上面的解析循环里被反复赋值，lambda 里必须用不可变的副本
+            final long targetMillis = best;
+            final int targetHour = targetTime.get(Calendar.HOUR_OF_DAY);
             int scheduledAttempts = 0;
-            for (long offset : SEC_KILL_ATTEMPT_OFFSETS_MS) {
-                long execTime = best + offset;
-                // 进程在整点后几分钟才启动时，只补排窗口内尚未错过的尝试。
-                if (execTime < now) {
-                    continue;
+
+            long prewarmTime = targetMillis - SEC_KILL_PREWARM_MS;
+            if (prewarmTime > now && model.addChildTask(new ModelTask.ChildModelTask(
+                    "AntMemberSecKillWarm_" + targetMillis, "antMember",
+                    () -> prewarmSecKill(targetHour, targetMillis), prewarmTime))) {
+                scheduledAttempts++;
+            }
+            for (long offset : SEC_KILL_BURST_OFFSETS_MS) {
+                if (scheduleSecKillAttempt(model, targetHour, targetMillis, offset, now)) {
+                    scheduledAttempts++;
                 }
-                boolean lastAttempt = offset == SEC_KILL_RETRY_WINDOW_MS;
-                String taskId = "AntMemberSecKill_" + best + "_" + offset;
-                if (model.addChildTask(new ModelTask.ChildModelTask(taskId, "antMember",
-                        () -> executeSecKill(targetHour, lastAttempt), execTime))) {
+            }
+            for (long offset : SEC_KILL_LATE_OFFSETS_MS) {
+                if (scheduleSecKillAttempt(model, targetHour, targetMillis, offset, now)) {
                     scheduledAttempts++;
                 }
             }
             if (scheduledAttempts > 0) {
-                Log.i(TAG, "已调度整点秒杀 " + bestText + "（" + Math.max(0, best - now) / 1000
-                        + "s 后，5分钟窗口内剩余" + scheduledAttempts + "次尝试）");
+                Log.i(TAG, "已调度整点秒杀 " + bestText + "（" + Math.max(0, targetMillis - now) / 1000
+                        + "s 后，预热1次+连打" + SEC_KILL_BURST_OFFSETS_MS.length
+                        + "次+补抢" + SEC_KILL_LATE_OFFSETS_MS.length + "次）");
             }
         } catch (Throwable t) {
             Log.err(TAG, "scheduleSecKill err:", t);
         }
     }
 
-    /** 秒杀执行体：按目标整点匹配权益，补抢跨小时时也不会错配。 */
-    private static void executeSecKill(int targetHour, boolean lastAttempt) {
+    /** 排一次秒杀尝试；已错过的时间点直接跳过（进程晚启动时不补发）。 */
+    private static boolean scheduleSecKillAttempt(ModelTask model, int targetHour, long best,
+                                                  long offset, long now) {
+        long execTime = best + offset;
+        if (execTime < now) {
+            return false;
+        }
+        String taskId = "AntMemberSecKill_" + best + "_" + offset;
+        return model.addChildTask(new ModelTask.ChildModelTask(taskId, "antMember",
+                () -> executeSecKill(targetHour, offset, execTime), execTime));
+    }
+
+    /**
+     * 整点前预热：拉库、把候选项的 itemId/strategyType 补齐、读一次积分余额。
+     * 这些请求放在整点前，整点那一刻就只剩一次兑换 RPC。
+     */
+    private static void prewarmSecKill(int targetHour, long targetMillis) {
         try {
-            doBurstExchange(targetHour);
+            if (MemberBenefitIdMap.getMap().isEmpty() || MemberBenefitIdMap.getDetailMap().isEmpty()) {
+                Log.i(TAG, "秒杀预热：权益库为空，现场补拉");
+                fetchDynamicBenefits();
+            }
+            buildSecKillCandidates(targetHour, true);
+            secKillPointBalance = queryPointBalance();
+            Log.other("会员积分秒杀[" + targetHour + "点]预热完成#候选" + secKillCandidates.size()
+                    + "个#可用积分" + (secKillPointBalance < 0 ? "未知" : secKillPointBalance));
+            // 预热任务可能因进程重建晚到：仍然对齐到整点前 1 秒再确认一次候选
+            Log.i(TAG, "距整点 " + Math.max(0, targetMillis - System.currentTimeMillis()) + "ms");
+        } catch (Throwable t) {
+            Log.err(TAG, "prewarmSecKill err:", t);
+        }
+    }
+
+    /** 秒杀执行体：到点前自旋对齐毫秒，再执行本轮尝试。 */
+    private static void executeSecKill(int targetHour, long offset, long execTime) {
+        try {
+            spinUntil(execTime);
+            doBurstExchange(targetHour, offset);
         } catch (Throwable t) {
             Log.err(TAG, "executeSecKill err:", t);
         } finally {
-            // 仅窗口末次尝试滚动到下一轮，避免每个补抢任务都重复创建下一轮任务。
-            if (lastAttempt) {
+            // 仅窗口末次尝试滚动到下一轮，避免同一整点的多次尝试各排一遍下一轮
+            if (offset >= SEC_KILL_RETRY_WINDOW_MS) {
                 rescheduleSecKill();
             }
         }
     }
 
-    /** 当前整点执行完后，重排下一个秒杀时间点（支持多时间点如 10:00,20:00）。 */
+    /** 最后几十毫秒用自旋对齐，避免 Thread.sleep 的毫秒抖动错过库存。 */
+    private static void spinUntil(long targetMillis) {
+        long remain = targetMillis - System.currentTimeMillis();
+        if (remain <= 0 || remain > 50) {
+            return;
+        }
+        while (System.currentTimeMillis() < targetMillis) {
+            Thread.yield();
+        }
+    }
+
+    /** 当前整点执行完后，重排下一个秒杀时间点（支持多时间点如 10:00:00,20:00:00）。 */
     private static void rescheduleSecKill() {
         try {
             AntMember member = Model.getModel(AntMember.class);
@@ -904,90 +999,197 @@ public class AntMemberExchange {
         }
     }
 
-    /** 批量兑换 grabHour 等于目标小时的权益；每日成功标记避免补抢重复兑换。 */
-    private static void doBurstExchange(int hour) {
-        try {
-            // 权益库由会员主任务提前拉取并持久化。整点只做兑换，避免几十次拉库请求错过秒杀时机；
-            // 首次使用或缓存被清空时才在现场补拉。
-            if (MemberBenefitIdMap.getMap().isEmpty() || MemberBenefitIdMap.getDetailMap().isEmpty()) {
-                fetchDynamicBenefits();
-            }
-            int pointBalance = queryPointBalance();
-            if (pointBalance < 0) {
-                return;
-            }
-            int done = 0;
-            // 额外兑换名单：秒杀到点优先抢用户勾选的权益（按名称）
-            AntMember member = Model.getModel(AntMember.class);
-            if (member != null) {
-                String custom = member.getMemberPointExchangeCustom().getValue();
-                if (custom != null && !custom.trim().isEmpty()) {
-                    String[] names = custom.split("[,，;；]");
-                    for (String n : names) {
-                        String name = n.trim();
-                        if (name.isEmpty()) {
-                            continue;
-                        }
-                        String benefitId = MemberBenefitIdMap.getBenefitId(name);
+    /**
+     * 构建候选：自定义名单优先，其次 grabHour 命中目标小时的商品。
+     * prewarm=true 时允许现场搜索/补详情（整点前有时间），到点阶段只读缓存。
+     */
+    private static void buildSecKillCandidates(int hour, boolean prewarm) {
+        secKillCandidates.clear();
+        secKillCacheHour = hour;
+        secKillEmptyLogged = false;
+        Set<String> benefitIds = new LinkedHashSet<>();
+
+        AntMember member = Model.getModel(AntMember.class);
+        if (member != null) {
+            String custom = member.getMemberPointExchangeCustom().getValue();
+            if (custom != null && !custom.trim().isEmpty()) {
+                for (String n : custom.split("[,，;；]")) {
+                    String name = n.trim();
+                    if (name.isEmpty()) {
+                        continue;
+                    }
+                    String benefitId = MemberBenefitIdMap.getBenefitId(name);
+                    if (benefitId == null) {
+                        benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
+                    }
+                    if (benefitId == null && prewarm) {
+                        parseAndAddBenefit(AntMemberRpcCall.searchMemberBenefit(name, 1, 20));
+                        benefitId = MemberBenefitIdMap.getBenefitId(name);
                         if (benefitId == null) {
                             benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
                         }
-                        if (benefitId != null && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
-                            continue;
-                        }
-                        int consumed = exchangeSingleTarget(name, pointBalance, 300);
-                        if (consumed > 0) {
-                            pointBalance -= consumed;
-                            done++;
-                        }
+                    }
+                    if (benefitId != null) {
+                        benefitIds.add(benefitId);
                     }
                 }
             }
-            for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
-                String grabHour = MemberBenefitIdMap.getGrabHour(benefitId);
-                if (grabHour.isEmpty() || "-1".equals(grabHour)) {
+        }
+        for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
+            String grabHour = MemberBenefitIdMap.getGrabHour(benefitId);
+            if (grabHour.isEmpty() || "-1".equals(grabHour)) {
+                continue;
+            }
+            if (parsePositive(grabHour) != hour) {
+                continue;
+            }
+            benefitIds.add(benefitId);
+        }
+
+        for (String benefitId : benefitIds) {
+            if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                continue;
+            }
+            String name = MemberBenefitIdMap.getRealName(benefitId);
+            if (name == null || name.isEmpty()) {
+                name = benefitId;
+            }
+            String itemId = MemberBenefitIdMap.getItemId(benefitId);
+            String strategyType = MemberBenefitIdMap.getStrategyType(benefitId);
+            if (prewarm && (itemId.isEmpty() || strategyType.isEmpty())) {
+                // 详情缺失：整点前补一次，避免到点还要多花一个 RPC
+                parseAndAddBenefit(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
+                itemId = MemberBenefitIdMap.getItemId(benefitId);
+                strategyType = MemberBenefitIdMap.getStrategyType(benefitId);
+            }
+            if (itemId.isEmpty() || strategyType.isEmpty()) {
+                Log.i(TAG, "[" + name + "] 详情不足（itemId=" + itemId + ", strategyType="
+                        + strategyType + "），不参与秒杀");
+                continue;
+            }
+            secKillCandidates.add(new SecKillCandidate(benefitId, name, itemId, strategyType,
+                    parsePositive(MemberBenefitIdMap.getPoint(benefitId)),
+                    MemberBenefitIdMap.getYuan(benefitId)));
+        }
+    }
+
+    /**
+     * 一轮秒杀尝试：对候选逐个直接发兑换。
+     *
+     * @param offsetMs 距整点的偏移，用于区分连打/末次（混合支付只在末次尝试）
+     */
+    private static void doBurstExchange(int hour, long offsetMs) {
+        try {
+            boolean finalPass = offsetMs >= SEC_KILL_RETRY_WINDOW_MS;
+            if (secKillCacheHour != hour || secKillCandidates.isEmpty()) {
+                buildSecKillCandidates(hour, false);
+            }
+            if (secKillCandidates.isEmpty()) {
+                if (!secKillEmptyLogged) {
+                    secKillEmptyLogged = true;
+                    Log.record("会员积分秒杀[" + hour + "点]#没有可抢商品（核对商品 grabHour 或自定义名单）");
+                }
+                return;
+            }
+            if (secKillPointBalance < 0) {
+                secKillPointBalance = queryPointBalance();
+            }
+            if (secKillPointBalance < 0 && !finalPass) {
+                // 积分未知但仍在连打阶段：不阻塞，先按候选里的积分下限尝试
+                Log.i(TAG, "秒杀积分余额未知，按候选价格直接尝试");
+            }
+            int done = 0;
+            for (SecKillCandidate candidate : secKillCandidates) {
+                if (secKillRiskHour == hour) {
+                    break;
+                }
+                if (!Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
                     continue;
                 }
-                if (parsePositive(grabHour) != hour) {
+                if (candidate.mixedPay() && !finalPass) {
                     continue;
                 }
-                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                if (candidate.point > 0 && secKillPointBalance > 0 && candidate.point > secKillPointBalance) {
                     continue;
                 }
-                String name = MemberBenefitIdMap.getRealName(benefitId);
-                if (name == null || name.isEmpty()) {
-                    name = benefitId;
-                }
-                int consumed = exchangeSingleTarget(name, pointBalance, 300);
+                int consumed = secKillExchange(hour, candidate);
                 if (consumed > 0) {
-                    pointBalance -= consumed;
+                    secKillPointBalance -= consumed;
                     done++;
                 }
             }
-            Log.other("会员积分秒杀[" + hour + "点]完成，成功" + done + "个");
+            Log.i(TAG, "秒杀尝试+" + offsetMs + "ms 成功" + done + "个"
+                    + (secKillRiskHour == hour ? "（命中风控，本整点停止尝试）" : ""));
+            if (finalPass) {
+                Log.other("会员积分秒杀[" + hour + "点]结束，成功" + done + "个");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);
         }
     }
 
+    /**
+     * 秒杀单品兑换：只用预热好的 itemId/strategyType 直接调兑换接口。
+     * 返回消耗积分；0 表示没抢到。
+     */
+    private static int secKillExchange(int hour, SecKillCandidate candidate) {
+        try {
+            if (candidate.mixedPay()) {
+                // 混合支付要拉收银台，放在窗口末次，避免拖慢整点连打
+                return startMixedPayment(candidate.name, candidate.benefitId, candidate.itemId,
+                        candidate.point, secKillPointBalance);
+            }
+            JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
+                    candidate.benefitId, candidate.itemId, candidate.strategyType));
+            if (MessageUtil.checkResultCode(TAG, jo)) {
+                Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                Log.other("会员积分秒杀[" + candidate.name + "]#花费[" + candidate.point + "积分]");
+                return candidate.point;
+            }
+            if (MessageUtil.isRiskControl(jo)) {
+                if (secKillRiskHour != hour) {
+                    secKillRiskHour = hour;
+                    Log.record("会员积分秒杀[" + hour + "点]#命中风控验证，本整点停止尝试");
+                }
+                return 0;
+            }
+            String resultCode = jo.optString("resultCode");
+            // 策略不匹配时按混合支付再抢一次（原逻辑保留，仅一次）
+            if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
+                JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
+                        candidate.benefitId, candidate.itemId, "POINT_CASH_PAY"));
+                if (MessageUtil.checkResultCode(TAG, jo2)) {
+                    Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                    Log.other("会员积分秒杀[" + candidate.name + "]#切换混合支付成功");
+                    return candidate.point;
+                }
+            }
+            Log.i(TAG, "秒杀[" + candidate.name + "]未抢到 " + resultCode + " " + jo.optString("desc"));
+        } catch (Throwable t) {
+            Log.err(TAG, "secKillExchange err:", t);
+        }
+        return 0;
+    }
+
     /* ==================== 工具方法 ==================== */
 
-    /** 计算下一个 HH:mm；整点后的 5 分钟补抢窗口内仍返回本次，完全过窗才滚动到明日。 */
-    private static long nextMillisOfHourMinute(String hhmm) {
+    /** 计算下一个 HH:mm[:ss]；整点后的 5 分钟补抢窗口内仍返回本次，完全过窗才滚动到明日。 */
+    private static long nextMillisOfTime(String text) {
         try {
-            String[] hp = hhmm.split(":");
+            String[] hp = text.split(":");
             if (hp.length < 2) {
                 return 0;
             }
             int h = Integer.parseInt(hp[0].trim());
             int m = Integer.parseInt(hp[1].trim());
-            if (h < 0 || h > 23 || m < 0 || m > 59) {
+            int s = hp.length >= 3 ? Integer.parseInt(hp[2].trim()) : 0;
+            if (h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59) {
                 return 0;
             }
             Calendar c = Calendar.getInstance();
             c.set(Calendar.HOUR_OF_DAY, h);
             c.set(Calendar.MINUTE, m);
-            c.set(Calendar.SECOND, 0);
+            c.set(Calendar.SECOND, s);
             c.set(Calendar.MILLISECOND, 0);
             long t = c.getTimeInMillis();
             if (t + SEC_KILL_RETRY_WINDOW_MS <= System.currentTimeMillis()) {
