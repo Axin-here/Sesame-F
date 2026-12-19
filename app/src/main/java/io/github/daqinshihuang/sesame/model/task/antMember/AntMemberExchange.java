@@ -918,6 +918,60 @@ public class AntMemberExchange {
 
     /* ==================== 扩展功能-会员兑换页入口 ==================== */
 
+    /**
+     * 秒杀自检：不真发兑换，只把关键链路跑一遍并汇报数据，
+     * 让用户在下一次整点前就能判断「到底有没有准备好」，而不是靠猜。
+     */
+    public static void selfTest() {
+        try {
+            long t0 = System.currentTimeMillis();
+            int balance = queryPointBalance();
+            long rtt = System.currentTimeMillis() - t0;
+            calibrateServerClock();
+            int hour = nextSecKillHour();
+            buildSecKillCandidates(hour, true);
+            StringBuilder sb = new StringBuilder("会员兑换🔍自检：");
+            sb.append("可用积分").append(balance < 0 ? "未知" : balance)
+                    .append("#RPC往返").append(rtt).append("ms")
+                    .append("#校时").append(serverOffsetKnown ? serverOffsetMs + "ms" : "未取到服务端时间")
+                    .append("#目标整点").append(hour).append("点")
+                    .append("#候选").append(secKillCandidates.size()).append("件")
+                    .append("#预计首枪触达≈").append(rtt / 2).append("ms");
+            if (secKillCandidates.isEmpty()) {
+                sb.append("#提示：候选为0，先跑一轮[会员积分|兑换权益]拉库");
+            }
+            Log.record(sb.toString());
+        } catch (Throwable t) {
+            Log.err(TAG, "selfTest err:", t);
+        }
+    }
+
+    /** 配置里最近的一个秒杀整点；没配时返回当前小时。 */
+    private static int nextSecKillHour() {
+        try {
+            AntMember member = Model.getModel(AntMember.class);
+            if (member == null) {
+                return Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            }
+            String times = member.getMemberPointExchangeSecKillTimes().getValue();
+            if (times != null) {
+                for (String part : times.split("[,，;；]")) {
+                    String t = part.trim();
+                    if (t.isEmpty()) {
+                        continue;
+                    }
+                    int h = Integer.parseInt(t.split(":")[0].trim());
+                    if (h >= 0 && h <= 23) {
+                        return h;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // 配置异常时退回当前小时
+        }
+        return Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+    }
+
     /** 「10点/20点开抢」页点拉取：全量刷新权益库，App 侧随后从 MemberBenefitIdMap 重新渲染列表。 */
     public static void refreshGrabList() {
         try {

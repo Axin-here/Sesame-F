@@ -3074,6 +3074,11 @@ public class ApplicationHook {
                             .grabNow(benefitId), "Sesame-MemberGrabNow").start();
                     return null;
                 }
+                if ("selftest".equals(group)) {
+                    new Thread(() -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
+                            .selfTest(), "Sesame-MemberSelfTest").start();
+                    return null;
+                }
                 return "unknown method";
             case "walkPath":
                 if (group == null || !WALK_PATH_METHODS.contains(group)) {

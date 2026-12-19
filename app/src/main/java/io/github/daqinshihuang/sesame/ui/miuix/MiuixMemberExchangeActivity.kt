@@ -92,6 +92,12 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         HostBridge.send(this, "restart", null, null, false)
     }
 
+    /** 秒杀自检：宿主跑一遍关键链路并写日志，用来判断下一次整点是否真准备好了。 */
+    fun selfTest() {
+        HostBridge.send(this, "memberExchange", null, "selftest", null, false)
+        ToastUtil.show(this, "已发起自检，结果见会员日志")
+    }
+
     /** 白名单口令校验：只有仓库所有者知道口令，激活后本机不受静默期限制。 */
     fun activateWhitelist(code: String): Boolean {
         val ok = io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
@@ -321,13 +327,16 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                     Spacer(Modifier.height(8.dp))
                 }
                 Spacer(Modifier.height(8.dp))
-                TextButton(
-                    text = "刷新商品列表",
-                    onClick = {
-                        activity.refreshLibrary(hour)
-                        reloadKey++
-                    }
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        text = "刷新商品列表",
+                        onClick = {
+                            activity.refreshLibrary(hour)
+                            reloadKey++
+                        }
+                    )
+                    TextButton(text = "秒杀自检", onClick = { activity.selfTest() })
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }
