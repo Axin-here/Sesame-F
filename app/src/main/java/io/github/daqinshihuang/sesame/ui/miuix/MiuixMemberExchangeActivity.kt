@@ -58,17 +58,36 @@ import java.util.Locale
  */
 class MiuixMemberExchangeActivity : MiuixBaseActivity() {
 
+    /** 后台初始化是否完成；false 时只渲染占位页，避免首帧长时间白屏。 */
+    private var ready by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Model.initAllModel()
-        ConfigPreload.prepare(null)
-        // 不加载配置就没有字段基线，setObjectValue 之后 save 会判定“无改动”而静默不落盘,
-        // 表现就是秒杀时间填了却保存不上
-        ConfigV2.load(null)
-        MemberExchangeGuard.init(this)
-        // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
-        SecKillWake.schedule(this, secKillTimes())
-        setAppContent { MemberExchangeScreen(this) }
+        // 配置加载、会员兑换守卫初始化、闹钟排程都是磁盘 IO，配置大时在 onCreate 里同步跑
+        // 会让首帧迟迟画不出来（点开即黑屏，系统随后报「芝麻粒-F 没有响应」）。
+        // 只 setContent 一次，用状态切换占位页与正式页。
+        setAppContent {
+            if (ready) MemberExchangeScreen(this) else MemberExchangeLoading(this)
+        }
+        val thread = Thread({
+            runCatching {
+                Model.initAllModel()
+                ConfigPreload.prepare(null)
+                // 不加载配置就没有字段基线，setObjectValue 之后 save 会判定“无改动”而静默不落盘,
+                // 表现就是秒杀时间填了却保存不上
+                ConfigV2.load(null)
+                MemberExchangeGuard.init(this)
+                // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
+                SecKillWake.schedule(this, secKillTimes())
+            }.onFailure {
+                io.github.daqinshihuang.sesame.util.Log.printStackTrace(it)
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) ready = true
+            }
+        }, "Sesame-MemberExchange-Init")
+        thread.isDaemon = true
+        thread.start()
     }
 
     /** 只有开关打开且配了时间点才排闹钟，否则会白拉一次宿主。 */
@@ -201,6 +220,25 @@ private class GrabItem(
     val yuan: String,
 )
 
+/** 配置与商品库都还在后台读，先给一个轻量占位，避免点开就是一片空白。 */
+@Composable
+private fun MemberExchangeLoading(activity: MiuixMemberExchangeActivity) {
+    Scaffold(
+        topBar = { LogTopBar(title = "会员兑换", onBack = { activity.finish() }) },
+        containerColor = MiuixTheme.colorScheme.surface
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("正在加载会员兑换…", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
+    }
+}
+
 @Composable
 fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     val context = LocalContext.current
@@ -215,13 +253,28 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             .filter { it.isNotEmpty() }
     }
     val autoIds = autoOrder.toSet()
-    val grabList = remember(reloadKey) { loadGrabItems() }
-    val items = grabList.items
+    // 商品库按账号目录分文件，要逐个读盘再解析 JSON；这段放组合期会卡住首帧（表现为黑屏），
+    // 统一挪到后台线程，读完再刷新界面。
+    var grabList by remember { mutableStateOf<GrabList?>(null) }
+    LaunchedEffect(reloadKey) {
+        grabList = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { loadGrabItems() }
+    }
+    val items = grabList?.items ?: emptyList()
     val shown = remember(items, keyword) {
         if (keyword.isBlank()) items else items.filter { it.name.contains(keyword, true) }
     }
-    val online = remember(reloadKey) { readOnlineIds() }
-    val diff = remember(reloadKey, items) { saveAndDiff(context, items) }
+    var online by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(reloadKey) {
+        online = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readOnlineIds() }
+    }
+    var diff by remember { mutableStateOf("") }
+    LaunchedEffect(reloadKey, items) {
+        if (grabList != null) {
+            diff = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                saveAndDiff(context, items)
+            }
+        }
+    }
 
     var tick by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -300,8 +353,10 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 "整点开抢商品，共 ${shown.size} 件",
                 color = MiuixTheme.colorScheme.onSurface
             )
-            if (grabList.note.isNotEmpty()) {
-                Text(grabList.note, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            if (grabList == null) {
+                Text("正在读取商品库…", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            } else if (grabList!!.note.isNotEmpty()) {
+                Text(grabList!!.note, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
             Text(
                 "自动名单按先后顺序抢，用 ▲▼ 调整（越靠前越先发首枪）",
