@@ -2890,6 +2890,22 @@ public class ApplicationHook {
         }
     }
 
+    /**
+     * 会员兑换的后台任务入口：线程里任何未捕获异常都会让系统直接杀掉宿主进程（表现为支付宝被强制关闭），
+     * 所以这里统一兜住，只写日志不抛出。
+     */
+    private static void startMemberThread(String name, Runnable task) {
+        Thread thread = new Thread(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                io.github.daqinshihuang.sesame.util.Log.err("MemberExchange", "会员兑换[" + name + "]执行异常", t);
+            }
+        }, "Sesame-Member-" + name);
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     /** 频控：同一 op 两次请求至少间隔各自窗口，挡住令牌泄露后的批量刷；计时按 op 独立 */
     private static boolean controlRateLimited(String op) {
         String key = op == null ? "" : op;
@@ -3061,8 +3077,8 @@ public class ApplicationHook {
                  * RPC 只能在宿主进程发，且耗时，必须丢后台线程。
                  */
                 if ("fetch".equals(group)) {
-                    new Thread(() -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
-                            .refreshGrabList(), "Sesame-MemberGrabList").start();
+                    startMemberThread("refreshGrabList", () -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
+                            .refreshGrabList());
                     return null;
                 }
                 if ("grab".equals(group)) {
@@ -3070,13 +3086,13 @@ public class ApplicationHook {
                         return "missing data";
                     }
                     final String benefitId = data.trim();
-                    new Thread(() -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
-                            .grabNow(benefitId), "Sesame-MemberGrabNow").start();
+                    startMemberThread("grabNow", () -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
+                            .grabNow(benefitId));
                     return null;
                 }
                 if ("selftest".equals(group)) {
-                    new Thread(() -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
-                            .selfTest(), "Sesame-MemberSelfTest").start();
+                    startMemberThread("selfTest", () -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
+                            .selfTest());
                     return null;
                 }
                 return "unknown method";

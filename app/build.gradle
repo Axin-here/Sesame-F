@@ -57,6 +57,7 @@ android {
     }
     def buildTime = new Date().format("yyyy-MM-dd HH:mm:ss", TimeZone.getTimeZone("Asia/Shanghai"))
 
+
     compileSdk 37
     compileSdkMinor 2
     namespace 'io.github.daqinshihuang.sesame'

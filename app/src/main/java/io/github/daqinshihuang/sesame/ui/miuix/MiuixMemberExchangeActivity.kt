@@ -61,6 +61,9 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         super.onCreate(savedInstanceState)
         Model.initAllModel()
         ConfigPreload.prepare(null)
+        // 不加载配置就没有字段基线，setObjectValue 之后 save 会判定“无改动”而静默不落盘,
+        // 表现就是秒杀时间填了却保存不上
+        ConfigV2.load(null)
         io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.init(this)        // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
         SecKillWake.schedule(this, secKillTimes())
         setAppContent { MemberExchangeScreen(this) }

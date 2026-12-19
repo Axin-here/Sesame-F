@@ -1636,13 +1636,13 @@ fun SettingsTab(activity: MiuixMainActivity) {
             }
         )
         ArrowPreference(
-            title = "从全量备份恢复",
+            title = "全量恢复",
             summary = "用最近一次备份覆盖当前配置，随后自动重载",
             onClick = { showRestoreDialog = true }
         )
         if (showRestoreDialog) {
             ConfirmDialog(
-                title = "从全量备份恢复",
+                title = "全量恢复",
                 text = "将用最近一次全量备份覆盖当前全部账号配置与设置，恢复后需要重载模块。确认继续？",
                 onConfirm = {
                     showRestoreDialog = false

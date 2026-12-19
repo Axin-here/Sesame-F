@@ -8,7 +8,6 @@ import org.json.JSONObject;
 import java.io.File;
 import java.security.MessageDigest;
 
-import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 
@@ -197,11 +196,13 @@ public final class MemberExchangeGuard {
         }
     }
 
+    /**
+     * 只在模块 App 进程用 SharedPreferences；宿主进程不碰它。
+     * <p>这里绝不能回落 {@code ApplicationHook.getContext()}：模块 App 进程加载 Xposed 入口类会
+     * NoClassDefFoundError 直接闪退，而宿主进程本就有共享文件这一层记录，够用。
+     */
     private static SharedPreferences prefs() {
         Context context = appContext;
-        if (context == null) {
-            context = ApplicationHook.getContext();
-        }
         return context == null ? null : context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
     }
 
