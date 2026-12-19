@@ -279,21 +279,18 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
 
 private enum class ModulePage(val label: String) {
     DONE("已完成"),
-    RUNNING("进行中"),
     DISABLED("未启用"),
     ALL("全部")
 }
 
 private fun TodayReportClient.Module.belongsTo(page: ModulePage): Boolean = when (page) {
     ModulePage.DONE -> enabled && state == "done"
-    ModulePage.RUNNING -> enabled && state == "running"
     ModulePage.DISABLED -> !enabled
     ModulePage.ALL -> true
 }
 
 private fun emptyModulePageText(page: ModulePage): String = when (page) {
     ModulePage.DONE -> "暂无已完成模块"
-    ModulePage.RUNNING -> "当前没有进行中模块"
     ModulePage.DISABLED -> "没有未启用模块"
     ModulePage.ALL -> "暂无模块记录"
 }
@@ -392,6 +389,9 @@ private fun moduleColor(module: TodayReportClient.Module): Color = when (module.
 
 /** 紧凑版模块状态：运行中只写状态，其它把时间、耗时、跳过原因串在右侧 */
 private fun compactModuleValue(module: TodayReportClient.Module): String {
+    if (!module.enabled) {
+        return "未启用"
+    }
     val parts = ArrayList<String>(4)
     when (module.state) {
         "running" -> parts.add("运行中")

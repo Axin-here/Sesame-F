@@ -188,7 +188,7 @@ public final class TodayReportClient {
         }
     }
 
-    private static Report parse(String body) throws Exception {
+    static Report parse(String body) throws Exception {
         JSONObject root = new JSONObject(body);
         Report report = new Report();
         report.generatedAt = root.optLong("generatedAt", 0L);
@@ -214,10 +214,14 @@ public final class TodayReportClient {
                 Module module = new Module();
                 module.name = item.optString("name", "");
                 module.state = item.optString("state", "");
-                module.enabled = item.optBoolean("enabled", false);
+                module.reason = item.optString("reason", "");
+                // 更新 App 后支付宝里的旧宿主可能尚未重启，旧快照没有 enabled。
+                // 有执行记录的模块默认应视为启用；只有明确的“未开启”跳过记录例外。
+                module.enabled = item.has("enabled")
+                        ? item.optBoolean("enabled", false)
+                        : !("skipped".equals(module.state) && "未开启".equals(module.reason));
                 module.at = item.optLong("at", 0L);
                 module.costMs = item.optLong("costMs", 0L);
-                module.reason = item.optString("reason", "");
                 report.modules.add(module);
             }
         }

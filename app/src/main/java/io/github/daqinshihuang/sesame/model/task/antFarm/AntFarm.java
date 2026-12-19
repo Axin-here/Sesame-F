@@ -148,6 +148,9 @@ public class AntFarm extends ModelTask {
      * <p>槽满与任务无关，继续领只会逐个被拒、刷出一串相同的错误（每轮开头重置，见 {@link #run()}）。
      */
     private boolean awardTroughFullThisRun = false;
+    /** 加饭卡 311 表示小鸡仍在进食：按账号短暂停试，避免每轮都重复使用请求 */
+    private static final long BIG_EATER_RETRY_INTERVAL_MS = 30 * 60 * 1000L;
+    private final Map<String, Long> bigEaterRetryAfterByUid = new HashMap<>();
     private double finalScore = 0d;
     private int foodInTrough = 0;
 
@@ -2565,6 +2568,20 @@ public class AntFarm extends ModelTask {
     }
 
     private Boolean useFarmTool(String targetFarmId, ToolType toolType) {
+        String uid = UserIdMap.getCurrentUid();
+        String accountKey = uid == null ? "" : uid;
+        if (Boolean.TRUE.equals(Status.hasFlagToday("farm::useFarmToolLimit::" + toolType))) {
+            return false;
+        }
+        if (toolType == ToolType.BIG_EATER_TOOL) {
+            Long retryAfter = bigEaterRetryAfterByUid.get(accountKey);
+            if (retryAfter != null) {
+                if (System.currentTimeMillis() < retryAfter) {
+                    return false;
+                }
+                bigEaterRetryAfterByUid.remove(accountKey);
+            }
+        }
         try {
             JSONObject jo = new JSONObject(AntFarmRpcCall.listFarmTool());
             if (!MessageUtil.checkMemo(TAG, jo)) {
@@ -2582,7 +2599,14 @@ public class AntFarm extends ModelTask {
                 }
                 String toolId = jo.optString("toolId");
                 jo = new JSONObject(AntFarmRpcCall.useFarmTool(targetFarmId, toolId, toolType.name()));
+                if (toolType == ToolType.BIG_EATER_TOOL && isBigEaterStillEating(jo)) {
+                    bigEaterRetryAfterByUid.put(accountKey,
+                            System.currentTimeMillis() + BIG_EATER_RETRY_INTERVAL_MS);
+                    Log.record("加饭卡⏭️小鸡仍在进食，30分钟内不再尝试");
+                    break;
+                }
                 if (MessageUtil.checkMemo(TAG, jo)) {
+                    bigEaterRetryAfterByUid.remove(accountKey);
                     Log.farm("使用道具🎭[" + toolType.nickName() + "]#剩余" + (toolCount - 1) + "张");
                     return true;
                 } else if (Objects.equals("3D16", jo.getString("resultCode"))) {
@@ -2594,6 +2618,10 @@ public class AntFarm extends ModelTask {
             Log.err(TAG, "useFarmTool err:", t);
         }
         return false;
+    }
+
+    static boolean isBigEaterStillEating(JSONObject response) {
+        return response != null && "311".equals(response.optString("resultCode"));
     }
 
     private void feedFriend() {

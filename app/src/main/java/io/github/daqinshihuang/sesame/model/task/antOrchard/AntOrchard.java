@@ -3393,6 +3393,10 @@ public class AntOrchard extends ModelTask {
             Log.record("农场广告权益⏭️[施肥礼包广告]今日已达上限，跳过");
             return;
         }
+        if (Status.hasFlagToday("orchard::sflbqfdc_risk")) {
+            Log.record("农场广告权益⏭️[施肥礼包广告]服务端已标记流量异常，今日跳过");
+            return;
+        }
         int done = 0;
         int totalGram = 0;
         try {
@@ -3404,6 +3408,11 @@ public class AntOrchard extends ModelTask {
                     break;
                 }
                 JSONObject root = new JSONObject(info);
+                if (isAdRiskRejected(root)) {
+                    Status.flagToday("orchard::sflbqfdc_risk");
+                    Log.record("农场广告权益⏸️[施肥礼包广告]服务端标记流量异常，今日停止后续请求");
+                    break;
+                }
                 JSONObject playing = root.optJSONObject("playingResult");
                 if (playing == null) {
                     JSONObject data = root.optJSONObject("resData");
@@ -3465,6 +3474,10 @@ public class AntOrchard extends ModelTask {
             Log.err(TAG, "施肥礼包广告 err:", t);
             Log.record("农场广告权益⚠️[施肥礼包广告异常：" + t.getMessage() + "]");
         }
+    }
+
+    static boolean isAdRiskRejected(JSONObject response) {
+        return response != null && response.optString("errorMsg").contains("cheating traffic");
     }
 
     /** 任务肥料：只领奖励为 MANURE 且已完成待领的任务，走 triggerTbTask */
