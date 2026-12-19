@@ -93,6 +93,8 @@ public class AntMember extends BaseAntMember {
     private StringModelField memberPointExchangeAutoIds;
     /** 整点秒杀爆发窗口内是否让其他模块暂停（用户可关） */
     private BooleanModelField memberSecKillBurstYield;
+    /** 秒杀库存自动刷新区间：前秒,后秒,间隔秒（整点前 N 秒到整点后 M 秒内每 K 秒刷一次库存） */
+    private StringModelField memberPointExchangeStockRefresh;
     
     private BooleanModelField collectSesame;
     private BooleanModelField AutoMemberCreditSesameTaskList;
@@ -155,6 +157,7 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(memberPointExchangeCustom = new StringModelField("memberPointExchangeCustom", "会员积分 | 额外兑换(名称)", ""));
         modelFields.addField(memberPointExchangeAutoIds = new StringModelField("memberPointExchangeAutoIds", "会员积分 | 自动兑换商品", ""));
         modelFields.addField(memberSecKillBurstYield = new BooleanModelField("memberSecKillBurstYield", "会员积分 | 秒杀让路(暂停其他任务)", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeStockRefresh = new StringModelField("memberPointExchangeStockRefresh", "会员积分 | 库存刷新区间(前秒,后秒,间隔秒)", "30,180,10").setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 领取", false));
         modelFields.addField(AutoMemberCreditSesameTaskList = new BooleanModelField("AutoMemberCreditSesameTaskList", "芝麻粒任务 | 自动黑名单", true).setDependsOn("collectSesame"));
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList).setDependsOn("AutoMemberCreditSesameTaskList"));
@@ -2503,5 +2506,9 @@ public class AntMember extends BaseAntMember {
 
     public BooleanModelField getMemberSecKillBurstYield() {
         return memberSecKillBurstYield;
+    }
+
+    public StringModelField getMemberPointExchangeStockRefresh() {
+        return memberPointExchangeStockRefresh;
     }
 }

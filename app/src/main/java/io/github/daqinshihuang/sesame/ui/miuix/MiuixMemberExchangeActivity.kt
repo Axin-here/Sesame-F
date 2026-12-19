@@ -172,6 +172,20 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         ToastUtil.show(this, "已请求立即兑换：$name（结果见会员日志）")
     }
 
+    /** 保存「库存刷新区间」：前秒,后秒,间隔秒。 */
+    fun saveStockRefresh(value: String): Boolean {
+        val field = ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeStockRefresh") ?: return false
+        field.setObjectValue(value)
+        if (!ConfigV2.save(null, true)) {
+            ToastUtil.show(this, "保存失败，改动未落盘")
+            return false
+        }
+        ToastUtil.show(this, "已保存库存刷新区间：$value")
+        HostBridge.send(this, "restart", null, null, false)
+        return true
+    }
+
     /** 「刷新商品」：请求宿主全量刷新权益库，稍后本页重新渲染。 */
     fun refreshLibrary(hour: Int) {
         HostBridge.send(this, "memberExchange", null, "fetch", null, false)
@@ -214,6 +228,15 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
         while (true) {
             kotlinx.coroutines.delay(1000)
             tick = System.currentTimeMillis()
+        }
+    }
+    // 区间内自动刷新商品列表：库存是整点前后才变的，进页面只读一次会一直停在旧列表
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(3000)
+            if (inStockRefreshWindow()) {
+                reloadKey++
+            }
         }
     }
     val countdown = remember(tick) { nextSecKillCountdown() }
@@ -261,6 +284,9 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             Spacer(Modifier.height(12.dp))
 
             SecKillTimeCard(activity)
+            Spacer(Modifier.height(12.dp))
+
+            StockRefreshCard(activity)
             Spacer(Modifier.height(12.dp))
 
             WaitCard(countdown, diff)
@@ -465,6 +491,61 @@ private fun SecKillTimeCard(activity: MiuixMemberExchangeActivity) {
     }
 }
 
+/**
+ * 库存自动刷新：整点前 N 秒到整点后 M 秒之间，每隔 K 秒重新拉一次库存。
+ * 只拉一次库就开抢，整点放货后列表已变也看不到，这是「抢不到」的常见原因。
+ */
+@Composable
+private fun StockRefreshCard(activity: MiuixMemberExchangeActivity) {
+    val initial = remember {
+        ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeStockRefresh")?.value?.toString().orEmpty()
+    }
+    var saved by remember { mutableStateOf(initial) }
+    var text by remember { mutableStateOf(initial) }
+    var expanded by remember { mutableStateOf(false) }
+    CardColumn {
+        Column(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "库存自动刷新",
+                summary = describeStockRefresh(saved),
+                onClick = { expanded = !expanded }
+            )
+            if (expanded) {
+                Column(
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp)
+                ) {
+                    Text(
+                        "格式：前秒,后秒,间隔秒。区间内按间隔重新拉库存并把候选同步成最新，" +
+                            "间隔最小 3 秒（刷太密会触发风控）。",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        label = "30,180,10",
+                        colors = liquidTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(text = "保存", onClick = {
+                            val normalized = normalizeStockRefresh(text)
+                            if (activity.saveStockRefresh(normalized)) {
+                                text = normalized
+                                saved = normalized
+                            }
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 静默期拦截：本机已抢到过兑换，入口关闭；只有正确口令可临时解锁。 */
 @Composable
 private fun CoolDownCard(remainDays: Int, onActivate: (String) -> Unit) {
@@ -602,6 +683,57 @@ private fun normalizeTimes(raw: String): String {
         out.add(String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s))
     }
     return out.joinToString(",")
+}
+
+/** 把「前秒,后秒,间隔秒」规整成合法值；解析不出时回默认 30,180,10。 */
+private fun normalizeStockRefresh(raw: String): String {
+    val parts = raw.split(',', '，', ';', '；').map { it.trim() }
+    val before = parts.getOrNull(0)?.toIntOrNull() ?: 0
+    val after = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    val interval = parts.getOrNull(2)?.toIntOrNull() ?: 0
+    if (before <= 0 || after <= 0) return "30,180,10"
+    return "$before,$after,${maxOf(3, interval)}"
+}
+
+/** 摘要文案：30,180,10 → 前30s ~ 后180s，每10s 刷一次。 */
+private fun describeStockRefresh(raw: String): String {
+    val parts = raw.split(',', '，', ';', '；').map { it.trim() }
+    val before = parts.getOrNull(0)?.toIntOrNull() ?: 0
+    val after = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    val interval = parts.getOrNull(2)?.toIntOrNull() ?: 0
+    if (before <= 0 || after <= 0) return "默认 前30s ~ 后180s，每10s 一次"
+    return "前${before}s ~ 后${after}s，每${maxOf(3, interval)}s 一次"
+}
+
+/**
+ * 当前是否处在「库存自动刷新」区间：秒杀时间点前后按配置区间判断。
+ * 页面据此自动重读商品文件，不需要用户手动点刷新。
+ */
+private fun inStockRefreshWindow(): Boolean {
+    val raw = ConfigV2.INSTANCE.getModelFields("antMember")
+        ?.get("memberPointExchangeStockRefresh")?.value?.toString().orEmpty()
+    val parts = raw.split(',', '，', ';', '；').map { it.trim() }
+    val before = (parts.getOrNull(0)?.toIntOrNull() ?: 30).coerceAtLeast(0) * 1000L
+    val after = (parts.getOrNull(1)?.toIntOrNull() ?: 180).coerceAtLeast(0) * 1000L
+    val times = ConfigV2.INSTANCE.getModelFields("antMember")
+        ?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
+    val now = System.currentTimeMillis()
+    for (part in times.split(',', '，', ';', '；')) {
+        val bits = part.trim().split(':')
+        if (bits.size < 2) continue
+        val h = bits[0].trim().toIntOrNull() ?: continue
+        val m = bits[1].trim().toIntOrNull() ?: 0
+        val s = bits.getOrNull(2)?.trim()?.toIntOrNull() ?: 0
+        if (h !in 0..23 || m !in 0..59 || s !in 0..59) continue
+        val target = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, h)
+            set(java.util.Calendar.MINUTE, m)
+            set(java.util.Calendar.SECOND, s)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        if (now >= target - before && now <= target + after) return true
+    }
+    return false
 }
 
 /** 「整点开抢」开关状态：直接读 ConfigV2 字段，避免拿到旧副本。 */

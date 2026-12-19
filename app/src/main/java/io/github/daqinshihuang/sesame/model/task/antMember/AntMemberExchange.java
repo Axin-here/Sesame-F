@@ -60,7 +60,17 @@ public class AntMemberExchange {
     private static final long SEC_KILL_RETRY_WINDOW_MS = 300_000L;
 
     /** 预热产出的秒杀候选（按命中小时缓存在进程内，避免每次尝试重复查详情） */
-    private static final List<SecKillCandidate> secKillCandidates = new ArrayList<>();
+    private static final List<SecKillCandidate> secKillCandidates =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** 库存刷新区间默认值：整点前 30 秒 ~ 整点后 180 秒，每 10 秒刷一次 */
+    private static final long STOCK_REFRESH_DEFAULT_BEFORE_MS = 30_000L;
+    private static final long STOCK_REFRESH_DEFAULT_AFTER_MS = 180_000L;
+    private static final long STOCK_REFRESH_DEFAULT_INTERVAL_MS = 10_000L;
+    /** 刷新太密只会把 RPC 通道塞满并触发风控，间隔下限 3 秒 */
+    private static final long STOCK_REFRESH_MIN_INTERVAL_MS = 3_000L;
+    /** 当前正在刷新的目标整点；换整点或刷新线程退出后由下一次调度接手 */
+    private static volatile long stockRefreshTarget = 0L;
+    private static volatile boolean stockRefreshRunning = false;
     private static int secKillCacheHour = -1;
     /** 预热时读到的可用积分；-1 表示未知 */
     private static int secKillPointBalance = -1;
@@ -937,6 +947,9 @@ public class AntMemberExchange {
                     .append("#目标整点").append(hour).append("点")
                     .append("#候选").append(secKillCandidates.size()).append("件")
                     .append("#预计首枪触达≈").append(rtt / 2).append("ms");
+            long[] window = stockWindow();
+            sb.append("#库存刷新").append(window[0] / 1000).append("s前~").append(window[1] / 1000)
+                    .append("s后每").append(window[2] / 1000).append("s");
             if (secKillCandidates.isEmpty()) {
                 sb.append("#提示：候选为0，先跑一轮[会员积分|兑换权益]拉库");
             }
@@ -1118,6 +1131,15 @@ public class AntMemberExchange {
                         + "s 后，预热1次+连打" + SEC_KILL_BURST_OFFSETS_MS.length
                         + "次+补抢" + SEC_KILL_LATE_OFFSETS_MS.length + "次）");
             }
+            // 区间库存刷新：整点前 before 秒就开始按间隔轮询，别拿预热那一刻的旧快照空打
+            long[] stockWindow = stockWindow();
+            long stockStart = targetMillis - stockWindow[0];
+            if (stockStart > now && model.addChildTask(new ModelTask.ChildModelTask(
+                    "AntMemberSecKillStock_" + targetMillis, "antMember",
+                    () -> refreshStockWindow(targetMillis), stockStart))) {
+                Log.i(TAG, "已调度库存刷新：整点前" + stockWindow[0] / 1000 + "s 起每"
+                        + stockWindow[2] / 1000 + "s 一次");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "scheduleSecKill err:", t);
         }
@@ -1150,6 +1172,8 @@ public class AntMemberExchange {
             }
             buildSecKillCandidates(targetHour, true);
             secKillPointBalance = queryPointBalance();
+            // 进程晚起或刷新任务没排上时，预热这一步兜一次，区间内照样会自动刷新
+            refreshStockWindow(targetMillis);
             Log.other("会员积分秒杀[" + targetHour + "点]预热完成#候选" + secKillCandidates.size()
                     + "个#可用积分" + (secKillPointBalance < 0 ? "未知" : secKillPointBalance)
                     + "#时钟偏差" + (serverOffsetKnown ? serverOffsetMs + "ms" : "未知"));
@@ -1158,6 +1182,148 @@ public class AntMemberExchange {
         } catch (Throwable t) {
             Log.err(TAG, "prewarmSecKill err:", t);
         }
+    }
+
+    /**
+     * 区间库存刷新：整点前 before 秒到整点后 after 秒之间，每隔 interval 秒重新拉一次本轮候选的详情。
+     *
+     * <p>整点放货后商品的积分/开抢时间/上下架都可能变，只在整点前拉一次库等于拿旧快照空打，
+     * 表现就是「明明有货却一直抢不到」。刷新独立成一个线程，与兑换尝试互不干扰。
+     */
+    private static void refreshStockWindow(long targetMillis) {
+        if (stockRefreshRunning && stockRefreshTarget == targetMillis) {
+            return;
+        }
+        long[] window = stockWindow();
+        final long before = window[0];
+        final long after = window[1];
+        final long interval = window[2];
+        stockRefreshTarget = targetMillis;
+        stockRefreshRunning = true;
+        Thread thread = new Thread(() -> {
+            try {
+                long startAt = targetMillis - before;
+                long endAt = targetMillis + after;
+                long wait = startAt - System.currentTimeMillis();
+                if (wait > 0) {
+                    Thread.sleep(wait);
+                }
+                Calendar cal = Calendar.getInstance();
+                cal.setTimeInMillis(targetMillis);
+                int hour = cal.get(Calendar.HOUR_OF_DAY);
+                int round = 0;
+                while (System.currentTimeMillis() <= endAt) {
+                    if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
+                        Log.i(TAG, "库存刷新：静默期内提前收工");
+                        break;
+                    }
+                    round++;
+                    if (round == 1 && (MemberBenefitIdMap.getMap().isEmpty()
+                            || MemberBenefitIdMap.getDetailMap().isEmpty())) {
+                        Log.i(TAG, "库存刷新：权益库为空，先全量拉一次");
+                        fetchDynamicBenefits();
+                    }
+                    int cached = secKillCandidates.size();
+                    int refreshed = refreshStockForHour(hour);
+                    Log.i(TAG, "库存刷新#" + round + " 详情" + refreshed + "件 候选"
+                            + cached + "→" + secKillCandidates.size());
+                    long left = endAt - System.currentTimeMillis();
+                    if (left <= 0) {
+                        break;
+                    }
+                    Thread.sleep(Math.min(interval, left));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable t) {
+                Log.err(TAG, "库存刷新线程异常", t);
+            } finally {
+                stockRefreshRunning = false;
+            }
+        }, "Sesame-SecKillStock");
+        thread.setDaemon(true);
+        thread.start();
+        Log.i(TAG, "库存刷新已启动：整点前" + before / 1000 + "s ~ 后" + after / 1000
+                + "s，每" + interval / 1000 + "s 一次");
+    }
+
+    /**
+     * 刷一轮本小时候选商品的详情，随后重建候选。
+     * <p>库存/积分/开抢时间一律以服务端最新返回为准；只刷命中本整点的商品，避免无谓请求。
+     *
+     * @return 成功刷到详情的件数
+     */
+    private static int refreshStockForHour(int hour) {
+        int done = 0;
+        try {
+            List<String> ids = new ArrayList<>();
+            for (SecKillCandidate candidate : secKillCandidates) {
+                if (candidate.belongsTo(hour) && !ids.contains(candidate.benefitId)) {
+                    ids.add(candidate.benefitId);
+                }
+            }
+            if (ids.isEmpty()) {
+                // 候选还没建（刷新先于预热到点）时，按权益库里的开抢整点现取
+                for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
+                    if (parsePositive(MemberBenefitIdMap.getGrabHour(benefitId)) == hour) {
+                        ids.add(benefitId);
+                    }
+                }
+            }
+            for (String benefitId : ids) {
+                try {
+                    String raw = AntMemberRpcCall.querySingleBenefitDetail(benefitId);
+                    if (raw != null && !raw.isEmpty()) {
+                        parseAndAddBenefit(raw);
+                        done++;
+                    }
+                } catch (Throwable t) {
+                    Log.i(TAG, "刷新[" + benefitId + "]详情失败：" + t);
+                }
+                TimeUtil.sleep(80L);
+            }
+            if (done > 0) {
+                buildSecKillCandidates(hour, false);
+                MemberBenefitIdMap.save(UserIdMap.getCurrentUid());
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "refreshStockForHour err:", t);
+        }
+        return done;
+    }
+
+    /** 读「库存刷新区间」：前秒,后秒,间隔秒；缺省或非法回退默认值。 */
+    private static long[] stockWindow() {
+        long before = STOCK_REFRESH_DEFAULT_BEFORE_MS;
+        long after = STOCK_REFRESH_DEFAULT_AFTER_MS;
+        long interval = STOCK_REFRESH_DEFAULT_INTERVAL_MS;
+        try {
+            AntMember member = Model.getModel(AntMember.class);
+            String raw = member == null ? null
+                    : member.getMemberPointExchangeStockRefresh().getValue();
+            if (raw != null && !raw.trim().isEmpty()) {
+                String[] parts = raw.split("[,，;；]");
+                if (parts.length > 0) {
+                    int v = parsePositive(parts[0].trim());
+                    if (v > 0) {
+                        before = v * 1000L;
+                    }
+                }
+                if (parts.length > 1) {
+                    int v = parsePositive(parts[1].trim());
+                    if (v > 0) {
+                        after = v * 1000L;
+                    }
+                }
+                if (parts.length > 2) {
+                    interval = Math.max(STOCK_REFRESH_MIN_INTERVAL_MS,
+                            parsePositive(parts[2].trim()) * 1000L);
+                }
+            }
+        } catch (Throwable ignored) {
+            // 配置未加载时用默认区间
+        }
+        return new long[]{before, after, interval};
     }
 
     /** 秒杀执行体：按校准后的服务端时刻自旋对齐，再执行本轮尝试。 */
