@@ -1622,6 +1622,46 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 }
             }
         )
+        // 全量备份/恢复：把全部账号配置与设置打成一个 zip，卸载重装后可整包找回
+        var showRestoreDialog by remember { mutableStateOf(false) }
+        ArrowPreference(
+            title = "全量备份",
+            summary = "备份全部账号配置与设置到 Download 目录，卸载重装后可全面恢复",
+            onClick = {
+                val zip = io.github.daqinshihuang.sesame.ui.FullBackup.backup(context)
+                ToastUtil.show(
+                    context,
+                    if (zip != null) "已备份到 Download/${zip.name}" else "备份失败，请检查文件权限"
+                )
+            }
+        )
+        ArrowPreference(
+            title = "从全量备份恢复",
+            summary = "用最近一次备份覆盖当前配置，随后自动重载",
+            onClick = { showRestoreDialog = true }
+        )
+        if (showRestoreDialog) {
+            ConfirmDialog(
+                title = "从全量备份恢复",
+                text = "将用最近一次全量备份覆盖当前全部账号配置与设置，恢复后需要重载模块。确认继续？",
+                onConfirm = {
+                    showRestoreDialog = false
+                    val zip = io.github.daqinshihuang.sesame.ui.FullBackup.latestBackup(context)
+                    if (zip == null) {
+                        ToastUtil.show(context, "没有找到备份文件")
+                    } else {
+                        val n = io.github.daqinshihuang.sesame.ui.FullBackup.restore(context, zip)
+                        if (n > 0) {
+                            HostBridge.pushConfigNow(context, null, true)
+                            ToastUtil.show(context, "已恢复 $n 个配置文件，正在重载")
+                        } else {
+                            ToastUtil.show(context, "恢复失败，请检查备份文件")
+                        }
+                    }
+                },
+                onDismiss = { showRestoreDialog = false }
+            )
+        }
         var iconHidden by remember { mutableStateOf(activity.isIconHidden()) }
         BooleanSwitch("隐藏图标", iconHidden) {
             activity.toggleHideIcon()
