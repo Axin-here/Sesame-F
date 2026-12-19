@@ -187,6 +187,8 @@ public class ApplicationHook {
      */
     private static final long CONTROL_MIN_INTERVAL_STATUS = 2_000L;
     private static final long CONTROL_MIN_INTERVAL_RESTART = 10_000L;
+    /** 自动推送与手动导入可能相邻，配置包不能使用普通 restart 的 10 秒窗口 */
+    private static final long CONTROL_MIN_INTERVAL_PUSH_CONFIG = 1_000L;
     private static final long CONTROL_MIN_INTERVAL_EXECUTE = 60_000L;
     /** 跳转兜底是 App 侧 1.5s 后补发，窗口必须比它短，否则连点不同好友时兜底会被吞掉 */
     private static final long CONTROL_MIN_INTERVAL_OPEN_PROFILE = 1_000L;
@@ -2879,6 +2881,8 @@ public class ApplicationHook {
                 return CONTROL_MIN_INTERVAL_REFRESH_NOTICE;
             case "forestThrottle":
                 return CONTROL_MIN_INTERVAL_FOREST_THROTTLE;
+            case "pushConfig":
+                return CONTROL_MIN_INTERVAL_PUSH_CONFIG;
             case "restart":
             case "reloadConfig":
             default:
@@ -2936,10 +2940,18 @@ public class ApplicationHook {
                  * （现象就是「打开账号配置后支付宝闪退、日志里搜不到」）。
                  */
                 final String payload = data;
+                final String targetUserId = userId;
                 new Thread(() -> {
                     String rejected = applyPushedConfig(payload);
                     if (rejected != null) {
                         Log.record("受控通道拒绝#pushConfig:" + rejected);
+                        return;
+                    }
+                    // 导入的重载必须排在所有文件落盘之后。由界面紧跟着另发 restart 会抢在写入前
+                    // 重读旧配置；这里完成同一轮“写入 → 重载 → 执行”，导入即可直接生效。
+                    if (exec && (StringUtil.isEmpty(targetUserId)
+                            || Objects.equals(UserIdMap.getCurrentUid(), targetUserId))) {
+                        hook.restartSelf(true);
                     }
                 }, "Sesame-PushConfig").start();
                 return null;

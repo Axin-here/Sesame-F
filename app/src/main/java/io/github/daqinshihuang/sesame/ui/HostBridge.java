@@ -198,13 +198,20 @@ public final class HostBridge {
      * @return 是否真的发出了推送（false：未配对、没有可推文件或载荷超限）
      */
     public static boolean pushConfigNow(Context context) {
+        return pushConfigNow(context, null, false);
+    }
+
+    /**
+     * 推送配置并可要求宿主在写入完成后重载执行。配对尚未完成时等待本次配对结果，
+     * 不再把“已发起配对”误当成本次导入失败的原因。
+     */
+    public static boolean pushConfigNow(Context context, String userId, boolean exec) {
         if (context == null) {
             return false;
         }
         final Context app = context.getApplicationContext();
-        if (getToken(app) == null) {
-            // 没配对就发不出去：顺手发起配对，下次操作通常就通了
-            requestPair(app);
+        String token = awaitPair(app);
+        if (token == null) {
             return false;
         }
         try {
@@ -222,12 +229,34 @@ public final class HostBridge {
             org.json.JSONObject root = new org.json.JSONObject();
             root.put("files", files);
             lastConfigPushAt = System.currentTimeMillis();
-            send(app, "pushConfig", null, null, root.toString(), false);
-            return true;
+            return controlBroadcast(app, "pushConfig", userId, null, root.toString(), exec, token);
         } catch (Throwable t) {
             android.util.Log.w(TAG, "push config failed", t);
             return false;
         }
+    }
+
+    /** 在导入后台线程内等待本次配对完成，拿到令牌后继续同一轮推送。 */
+    private static String awaitPair(Context app) {
+        String token = getToken(app);
+        if (token != null) {
+            return token;
+        }
+        requestPair(app);
+        long deadline = System.currentTimeMillis() + PAIR_TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            token = getToken(app);
+            if (token != null) {
+                return token;
+            }
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+        return null;
     }
 
     /** 收集配置 json：跳过 log/bak 与超大文件，最多三层目录 */

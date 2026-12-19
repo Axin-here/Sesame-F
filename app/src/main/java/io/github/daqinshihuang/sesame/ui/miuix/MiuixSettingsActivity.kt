@@ -233,24 +233,19 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 if (!FileUtil.write2File(text, file)) throw IllegalStateException("write config failed")
                 Model.initAllModel()
                 ConfigPreload.prepare(userId)
-                ToastUtil.show(context, "导入成功！")
-                // 导入只写了 App 侧这一份文件，而宿主可能用的是另一个目录（Android 17 上会降级到私有目录）。
-                // 只发 restart 的话，宿主重读的还是它自己那份旧配置，会按「新账号」建默认值（模块开关默认关），
-                // 看起来就是「导入成功但模块不运行」。所以先把整包推给宿主，再让宿主重载。
-                // 逐个读几十个 json 不能在主线程做，放后台线程。
+                // 两个进程的可用主目录可能不同，先把整包推给宿主；宿主写入完成后会按本次
+                // 导入请求重载并执行，不再要求用户回首页重进，也不会抢在落盘前读取旧配置。
                 val appContext = context.applicationContext
                 val targetUserId = userId
                 Thread({
-                    val pushed = HostBridge.pushConfigNow(appContext)
-                    if (!StringUtil.isEmpty(targetUserId)) {
-                        // 带上 exec：导入是「按这份配置开始跑」的明确意图，
-                        // 只重载不执行会让任务排到下一个执行间隔，用户看到的就是「导入完还是不动」。
-                        HostBridge.send(appContext, "restart", targetUserId, null, true)
-                    }
-                    if (!pushed) {
-                        activity.runOnUiThread {
-                            ToastUtil.show(context, "已导入，但未能同步到支付宝；回首页后再进来可重试")
-                        }
+                    val execute = !StringUtil.isEmpty(targetUserId)
+                    val pushed = HostBridge.pushConfigNow(appContext, targetUserId, execute)
+                    activity.runOnUiThread {
+                        ToastUtil.show(
+                            context,
+                            if (pushed) "导入成功，正在支付宝中生效"
+                            else "配置已保存，但支付宝未响应；请确认支付宝正在运行后重新导入"
+                        )
                     }
                 }, "Sesame-ImportSync").start()
             } catch (e: Exception) {
