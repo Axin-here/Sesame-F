@@ -221,19 +221,75 @@ public final class HostBridge {
                 return false;
             }
             String payload = files.toString();
-            if (payload.length() > CONFIG_PUSH_MAX_CHARS) {
-                // 超限时明确失败：静默跳过会让「导入成功」变成假象
-                android.util.Log.w(TAG, "push config skipped, payload too large: " + payload.length());
-                return false;
+            if (payload.length() <= CONFIG_PUSH_MAX_CHARS) {
+                org.json.JSONObject root = new org.json.JSONObject();
+                root.put("files", files);
+                lastConfigPushAt = System.currentTimeMillis();
+                return controlBroadcast(app, "pushConfig", userId, null, root.toString(), exec, token);
             }
-            org.json.JSONObject root = new org.json.JSONObject();
-            root.put("files", files);
-            lastConfigPushAt = System.currentTimeMillis();
-            return controlBroadcast(app, "pushConfig", userId, null, root.toString(), exec, token);
+            /*
+             * 超过单条广播上限时不再整包丢弃：按文件切成多片发，最后一片带 exec。
+             * 以前这里直接 return false，大配置（全局配置一次性下发尤其容易超）永远送不到宿主，
+             * 宿主就只能反复按默认配置启动，看起来就是「反复重启 / 改了没生效」。
+             */
+            java.util.List<org.json.JSONObject> batches = splitConfigBatches(files);
+            int parts = batches.size();
+            android.util.Log.i(TAG, "push config split into " + parts + " parts: " + payload.length());
+            boolean ok = true;
+            for (int i = 0; i < parts; i++) {
+                org.json.JSONObject root = new org.json.JSONObject();
+                root.put("files", batches.get(i));
+                root.put("part", i + 1);
+                root.put("total", parts);
+                ok &= controlBroadcast(app, "pushConfig", userId, null, root.toString(),
+                        exec && i == parts - 1, token);
+                if (i < parts - 1) {
+                    // 宿主对 pushConfig 有 1 秒频控，片与片之间必须留间隔，否则后面的片会被直接丢掉
+                    try {
+                        Thread.sleep(1300L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+            }
+            return ok;
         } catch (Throwable t) {
             android.util.Log.w(TAG, "push config failed", t);
             return false;
         }
+    }
+
+    /** 把整包配置按总字符数切成若干片，每片都远小于单条广播上限。 */
+    private static java.util.List<org.json.JSONObject> splitConfigBatches(org.json.JSONObject files) {
+        int limit = CONFIG_PUSH_MAX_CHARS / 2;
+        java.util.List<org.json.JSONObject> batches = new java.util.ArrayList<>();
+        org.json.JSONObject current = new org.json.JSONObject();
+        int size = 0;
+        java.util.Iterator<String> keys = files.keys();
+        while (keys.hasNext()) {
+            String rel = keys.next();
+            String content = files.optString(rel, "");
+            int cost = rel.length() + content.length() + 8;
+            if (size > 0 && size + cost > limit) {
+                batches.add(current);
+                current = new org.json.JSONObject();
+                size = 0;
+            }
+            try {
+                current.put(rel, content);
+            } catch (org.json.JSONException e) {
+                continue;
+            }
+            size += cost;
+        }
+        if (size > 0) {
+            batches.add(current);
+        }
+        if (batches.isEmpty()) {
+            batches.add(files);
+        }
+        return batches;
     }
 
     /** 在导入后台线程内等待本次配对完成，拿到令牌后继续同一轮推送。 */

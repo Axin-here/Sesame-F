@@ -2786,6 +2786,32 @@ public class ApplicationHook {
      * 而服务刚被销毁时那恰恰是最不可靠的一环。
      */
     private void restartSelf(boolean exec) {
+        long now = System.currentTimeMillis();
+        long last = lastRestartAt.get();
+        if (last != 0 && now - last < RESTART_MIN_INTERVAL_MS) {
+            /*
+             * 重启风暴闸门：界面自动保存、配置推送、探活补发都可能在几秒内连发 restart，
+             * 每次都会重跑 initHandler（日志里就是「模块初始化开始」+「宿主 3 分钟内已启动 N 次」）。
+             * 这里把窗口内的重复请求合并成一次延迟重启：既不丢改动，也不会把宿主刷成风暴。
+             */
+            if (restartPending.compareAndSet(false, true)) {
+                Thread delayed = new Thread(() -> {
+                    try {
+                        Thread.sleep(RESTART_MIN_INTERVAL_MS);
+                        restartPending.set(false);
+                        lastRestartAt.set(System.currentTimeMillis());
+                        initHandler(true, exec);
+                    } catch (Throwable th) {
+                        Log.printStackTrace(TAG, th);
+                    }
+                }, "Sesame-Restart-Merged");
+                delayed.setDaemon(true);
+                delayed.start();
+                Log.record("重启请求过于频繁，已合并为一次（" + (RESTART_MIN_INTERVAL_MS / 1000) + " 秒后执行）");
+            }
+            return;
+        }
+        lastRestartAt.set(now);
         new Thread(() -> {
             try {
                 initHandler(true, exec);
@@ -2794,6 +2820,13 @@ public class ApplicationHook {
             }
         }, "Sesame-Restart").start();
     }
+
+    /** 重启最小间隔：窗口内的重复 restart 合并为一次 */
+    private static final long RESTART_MIN_INTERVAL_MS = 15_000L;
+    private static final java.util.concurrent.atomic.AtomicLong lastRestartAt =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    private static final java.util.concurrent.atomic.AtomicBoolean restartPending =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /** 定时唤醒的 Intent：action 独立于业务广播，并带上由令牌派生的 nonce */
     private static Intent alarmIntent() {
@@ -3140,6 +3173,10 @@ public class ApplicationHook {
      * <p>Android 17 上宿主可能完全读写不了共享目录，App 侧（有「所有文件访问」）代读配置后
      * 走广播推过来，由宿主写进自己当前可用的目录，任务配置不再因为存储受限而丢失。
      */
+    /** 分片推送的暂存区：收齐所有片再统一落盘，避免半份配置被应用成「掉配置」 */
+    private static final java.util.Map<String, String> pendingPushedFiles =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private static String applyPushedConfig(String data) {
         if (StringUtil.isEmpty(data)) {
             return "missing data";
@@ -3149,6 +3186,29 @@ public class ApplicationHook {
             org.json.JSONObject files = root.optJSONObject("files");
             if (files == null) {
                 return "missing files";
+            }
+            int part = root.optInt("part", 1);
+            int total = root.optInt("total", 1);
+            if (total > 1) {
+                // 分片：前几片只暂存，收齐最后一片再一次性写入
+                java.util.Iterator<String> partKeys = files.keys();
+                while (partKeys.hasNext()) {
+                    String rel = partKeys.next();
+                    pendingPushedFiles.put(rel, files.optString(rel, ""));
+                }
+                if (part < total) {
+                    Log.record("已接收界面推送的配置分片#" + part + "/" + total);
+                    return null;
+                }
+                files = new org.json.JSONObject();
+                for (java.util.Map.Entry<String, String> entry : pendingPushedFiles.entrySet()) {
+                    try {
+                        files.put(entry.getKey(), entry.getValue());
+                    } catch (org.json.JSONException ignored) {
+                        // 键非法直接跳过
+                    }
+                }
+                pendingPushedFiles.clear();
             }
             int written = 0;
             boolean accountConfigChanged = false;

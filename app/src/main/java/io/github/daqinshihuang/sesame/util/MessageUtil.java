@@ -293,7 +293,14 @@ public class MessageUtil {
                 return;
             }
             if (isUnsupportedRpc(jo)) {
-                Log.error(tag + ", " + briefJson(jo.toString()));
+                /*
+                 * 400000040 已被 ServerGuard 按接口冷却，后续都是本地回放同一份应答；
+                 * 每次回放都写一条 ERROR 会把异常日志刷成几十 KB（用户看到的就是「一直在报错」）。
+                 * 这里按 tag 每天只记一条，真实接口是否恢复由冷却到期后的首次请求决定。
+                 */
+                if (shouldLogOncePerDay("unsupported::" + tag)) {
+                    Log.error(tag + ", " + briefJson(jo.toString()));
+                }
                 return;
             }
             if (isServerBusy(jo)) {
