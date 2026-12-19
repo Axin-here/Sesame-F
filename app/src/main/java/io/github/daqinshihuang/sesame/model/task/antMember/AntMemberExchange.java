@@ -13,6 +13,7 @@ import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
@@ -24,6 +25,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 
+import java.io.File;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -105,6 +107,7 @@ public class AntMemberExchange {
         try {
             String userId = UserIdMap.getCurrentUid();
             Set<String> crawled = new LinkedHashSet<>();
+            crawlSeen.clear();
 
             // 1) 导航分类：逐个爬取专区与闪蝶（deliveryIdList 是数组，非单值）
             String naviStr = AntMemberRpcCall.queryNavigationWithFilter();
@@ -318,10 +321,76 @@ public class AntMemberExchange {
             }
 
             MemberBenefitIdMap.save(userId);
+            persistOnlineSnapshot();
             Log.i(TAG, "拉库完成，累计权益 " + MemberBenefitIdMap.getMap().size());
         } catch (Throwable t) {
             Log.err(TAG, "fetchDynamicBenefits err:", t);
         }
+    }
+
+    /** 本轮全量拉库实际看到的 benefitId：用于区分「在售」与「已下架」 */
+    private static final Set<String> crawlSeen = new LinkedHashSet<>();
+    /** 在售快照文件名：App 侧读它给下架商品打标 */
+    public static final String ONLINE_FILE = "member-benefit-online.json";
+
+    /**
+     * 落盘「在售快照」并和上一轮比对：
+     * 商品名称/积分基本不变，只有上新与下架，所以只报新增与下架两件事。
+     */
+    private static void persistOnlineSnapshot() {
+        try {
+            Set<String> old = readOnlineSnapshot();
+            JSONArray ids = new JSONArray();
+            for (String id : crawlSeen) {
+                ids.put(id);
+            }
+            JSONObject root = new JSONObject();
+            root.put("time", System.currentTimeMillis());
+            root.put("ids", ids);
+            FileUtil.write2File(root.toString(), new File(FileUtil.MAIN_DIRECTORY_FILE, ONLINE_FILE));
+
+            if (!old.isEmpty()) {
+                int added = 0;
+                for (String id : crawlSeen) {
+                    if (!old.contains(id)) {
+                        added++;
+                    }
+                }
+                int removed = 0;
+                for (String id : old) {
+                    if (!crawlSeen.contains(id)) {
+                        removed++;
+                    }
+                }
+                if (added > 0 || removed > 0) {
+                    Log.record("会员兑换📋列表比对：新增" + added + "件，下架" + removed + "件");
+                } else {
+                    Log.i(TAG, "列表比对：与上轮一致（" + crawlSeen.size() + "件在售）");
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "persistOnlineSnapshot err:", t);
+        }
+    }
+
+    /** 读上一轮在售快照；没有或损坏返回空集。 */
+    public static Set<String> readOnlineSnapshot() {
+        Set<String> ids = new LinkedHashSet<>();
+        try {
+            File f = new File(FileUtil.MAIN_DIRECTORY_FILE, ONLINE_FILE);
+            if (!f.exists()) {
+                return ids;
+            }
+            JSONArray arr = new JSONObject(FileUtil.readFromFile(f)).optJSONArray("ids");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    ids.add(arr.optString(i));
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "readOnlineSnapshot err:", t);
+        }
+        return ids;
     }
 
     /**
@@ -458,6 +527,7 @@ public class AntMemberExchange {
             if (benefitId.isEmpty()) {
                 return;
             }
+            crawlSeen.add(benefitId);
             String name = benefitInfo.optString("name");
             if (name.isEmpty()) {
                 name = benefitInfo.optString("displayName");
@@ -1138,6 +1208,12 @@ public class AntMemberExchange {
                     MemberBenefitIdMap.getYuan(benefitId),
                     parsePositive(MemberBenefitIdMap.getGrabHour(benefitId))));
         }
+        /*
+         * 纯积分商品先发：一次 RPC 就结束；混合支付要先拉详情再拉收银台，慢得多。
+         * 混合支付排在后面但同样在首轮尝试 —— 下单成功后立刻调起收银台，用户马上输密码就能锁单，
+         * 拖到窗口末次反而容易「下单了没来得及付」被取消。
+         */
+        Collections.sort(secKillCandidates, (a, b) -> Boolean.compare(a.mixedPay(), b.mixedPay()));
     }
 
     /**
@@ -1176,9 +1252,6 @@ public class AntMemberExchange {
                 if (!candidate.belongsTo(hour)) {
                     continue;
                 }
-                if (candidate.mixedPay() && !finalPass) {
-                    continue;
-                }
                 if (candidate.point > 0 && secKillPointBalance > 0 && candidate.point > secKillPointBalance) {
                     continue;
                 }
@@ -1212,7 +1285,7 @@ public class AntMemberExchange {
     private static int secKillExchange(int hour, SecKillCandidate candidate) {
         try {
             if (candidate.mixedPay()) {
-                // 混合支付要拉收银台，放在窗口末次，避免拖慢整点连打
+                // 混合支付：下单成功后立刻拉起官方收银台，用户马上输密码即可锁单
                 return startMixedPayment(candidate.name, candidate.benefitId, candidate.itemId,
                         candidate.point, secKillPointBalance);
             }

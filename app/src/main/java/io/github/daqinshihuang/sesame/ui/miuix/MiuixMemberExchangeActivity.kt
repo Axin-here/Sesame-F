@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,6 +145,17 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     val shown = remember(items, keyword) {
         if (keyword.isBlank()) items else items.filter { it.name.contains(keyword, true) }
     }
+    val online = remember(reloadKey) { readOnlineIds() }
+    val diff = remember(hour, reloadKey, items) { saveAndDiff(context, hour, items) }
+
+    var tick by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            tick = System.currentTimeMillis()
+        }
+    }
+    val countdown = remember(tick) { nextSecKillCountdown() }
 
     Scaffold(
         topBar = { LogTopBar(title = "会员兑换", onBack = { activity.finish() }) },
@@ -169,6 +181,9 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             Spacer(Modifier.height(12.dp))
 
             SecKillTimeCard(activity)
+            Spacer(Modifier.height(12.dp))
+
+            WaitCard(countdown, diff)
             Spacer(Modifier.height(12.dp))
 
             WakeUpCard(context)
@@ -219,6 +234,12 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                                     else "${item.point}积分",
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                 )
+                                if (online.isNotEmpty() && !online.contains(item.benefitId)) {
+                                    Text(
+                                        "本轮未在售，可能已下架",
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(8.dp))
                             TextButton(
@@ -283,6 +304,27 @@ private fun SecKillTimeCard(activity: MiuixMemberExchangeActivity) {
                         text = normalizeTimes(text)
                     }
                 })
+            }
+        }
+    }
+}
+
+/** 整点守候：倒计时 + 前台提示 + 上次刷新比对结果。 */
+@Composable
+private fun WaitCard(countdown: String, diff: String) {
+    CardColumn {
+        Column(Modifier.padding(16.dp)) {
+            Text("整点守候", color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+            Text(countdown, color = MiuixTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "开抢前请让本页与支付宝保持前台；抢到混合支付商品会自动跳到收银台，" +
+                    "请立刻输入支付密码锁单，超时未付会被取消。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            if (diff.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
         }
     }
@@ -371,6 +413,97 @@ private fun normalizeTimes(raw: String): String {
         out.add(String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s))
     }
     return out.joinToString(",")
+}
+
+/** 读宿主最近一轮「在售快照」；读不到返回空集（此时不做下架标记，避免误伤）。 */
+private fun readOnlineIds(): Set<String> {
+    val ids = LinkedHashSet<String>()
+    runCatching {
+        val f = java.io.File(
+            io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
+            "member-benefit-online.json"
+        )
+        if (!f.exists()) return@runCatching
+        val arr = org.json.JSONObject(
+            io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(f)
+        ).optJSONArray("ids") ?: return@runCatching
+        for (i in 0 until arr.length()) {
+            ids.add(arr.optString(i))
+        }
+    }
+    return ids
+}
+
+/**
+ * 商品名称 + 积分基本不变，只有上新/下架，所以每次进页面记一份快照并与上次比对，
+ * 让用户一眼看到「这次上新了什么、下架了什么、哪个改了积分」。
+ */
+private fun saveAndDiff(context: Context, hour: Int, items: List<GrabItem>): String {
+    val prefs = context.getSharedPreferences("sesame_f_member_exchange", Context.MODE_PRIVATE)
+    val key = "snapshot_$hour"
+    val now = items.joinToString(";") { "${it.benefitId}:${it.point}" }
+    val old = prefs.getString(key, null)
+    prefs.edit().putString(key, now).apply()
+    if (old.isNullOrEmpty()) return ""
+    val oldMap = HashMap<String, Int>()
+    for (entry in old.split(';')) {
+        val bits = entry.split(':')
+        if (bits.size == 2) {
+            bits[1].toIntOrNull()?.let { oldMap[bits[0]] = it }
+        }
+    }
+    val nowIds = items.map { it.benefitId }.toSet()
+    var added = 0
+    var pointChanged = 0
+    for (item in items) {
+        val last = oldMap[item.benefitId]
+        if (last == null) added++ else if (last != item.point) pointChanged++
+    }
+    val removed = oldMap.keys.count { it !in nowIds }
+    if (added == 0 && removed == 0 && pointChanged == 0) {
+        return "相比上次：无变化（${items.size}件）"
+    }
+    return "相比上次：上新${added}件 · 下架${removed}件 · 积分变动${pointChanged}件"
+}
+
+/** 距下一个秒杀时间点的倒计时文案；没配时间点时给出提示。 */
+private fun nextSecKillCountdown(): String {
+    val times = ConfigV2.INSTANCE.getModelFields("antMember")
+        ?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
+    var best = -1L
+    var bestText = ""
+    val now = System.currentTimeMillis()
+    var any = false
+    for (part in times.split(',', '，', ';', '；')) {
+        val bits = part.trim().split(':')
+        if (bits.size < 2) continue
+        val h = bits[0].trim().toIntOrNull() ?: continue
+        val m = bits[1].trim().toIntOrNull() ?: 0
+        val s = bits.getOrNull(2)?.trim()?.toIntOrNull() ?: 0
+        if (h !in 0..23 || m !in 0..59 || s !in 0..59) continue
+        any = true
+        val c = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, h)
+            set(java.util.Calendar.MINUTE, m)
+            set(java.util.Calendar.SECOND, s)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        var t = c.timeInMillis
+        if (t <= now) {
+            c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            t = c.timeInMillis
+        }
+        if (best < 0 || t < best) {
+            best = t
+            bestText = String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s)
+        }
+    }
+    if (!any || best < 0) return "未配置秒杀时间点（上方填入 10:00:00,20:00:00 并保存）"
+    val remain = best - now
+    val hh = remain / 3_600_000
+    val mm = remain % 3_600_000 / 60_000
+    val ss = remain % 60_000 / 1000
+    return String.format(Locale.ROOT, "距 %s 还有 %02d:%02d:%02d（整点前15秒开始预热）", bestText, hh, mm, ss)
 }
 
 /** 从 App 侧已加载的权益库按 grabHour 取整点商品。 */
