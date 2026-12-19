@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,8 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +37,6 @@ import io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.SecKillWake
 import io.github.daqinshihuang.sesame.util.ToastUtil
-import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -253,27 +253,38 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             .filter { it.isNotEmpty() }
     }
     val autoIds = autoOrder.toSet()
-    // 商品库按账号目录分文件，要逐个读盘再解析 JSON；这段放组合期会卡住首帧（表现为黑屏），
-    // 统一挪到后台线程，读完再刷新界面。
+    // 商品、在线快照和库存比对共用一次后台读取；无论成功失败都要结束加载态，
+    // 否则一次解析异常就会让页面永远停在「正在读取商品库」。
     var grabList by remember { mutableStateOf<GrabList?>(null) }
+    var online by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var diff by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
     LaunchedEffect(reloadKey) {
-        grabList = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { loadGrabItems() }
+        loading = true
+        try {
+            val page = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    loadMemberExchangePage(context)
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    io.github.daqinshihuang.sesame.util.Log.printStackTrace(t)
+                    MemberExchangePageData(
+                        GrabList(emptyList(), "商品库读取失败，请重进本页或点右上角 ▶ 后重试"),
+                        emptySet(),
+                        ""
+                    )
+                }
+            }
+            grabList = page.grabList
+            online = page.online
+            diff = page.diff
+        } finally {
+            loading = false
+        }
     }
     val items = grabList?.items ?: emptyList()
     val shown = remember(items, keyword) {
         if (keyword.isBlank()) items else items.filter { it.name.contains(keyword, true) }
-    }
-    var online by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(reloadKey) {
-        online = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readOnlineIds() }
-    }
-    var diff by remember { mutableStateOf("") }
-    LaunchedEffect(reloadKey, items) {
-        if (grabList != null) {
-            diff = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                saveAndDiff(context, items)
-            }
-        }
     }
 
     var tick by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -283,17 +294,20 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             tick = System.currentTimeMillis()
         }
     }
-    // 区间内自动刷新商品列表：库存是整点前后才变的，进页面只读一次会一直停在旧列表
+    // 按用户配置的间隔刷新；上一轮尚未结束时不再叠加新的磁盘读取。
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(3000)
-            if (inStockRefreshWindow()) {
+            kotlinx.coroutines.delay(stockRefreshIntervalMillis())
+            if (!loading && inStockRefreshWindow()) {
                 reloadKey++
             }
         }
     }
     val countdown = remember(tick) { nextSecKillCountdown() }
 
+    val cooling = remember(reloadKey) {
+        MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()
+    }
     Scaffold(
         topBar = {
             LogTopBar(
@@ -305,147 +319,152 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        Column(
-            Modifier
+        // 商品库可能有几百条记录，LazyColumn 只组合可见项；普通 Column + verticalScroll
+        // 会在一次重组里创建全部玻璃卡片，商品返回后直接把主线程拖到无响应。
+        LazyColumn(
+            modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val cooling = remember(reloadKey) {
-                MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()
-            }
             if (cooling) {
-                CoolDownCard(MemberExchangeGuard.remainDays(), onActivate = { code ->
-                    if (activity.activateWhitelist(code)) {
-                        reloadKey++
-                    }
-                })
-                return@Column
-            }
-            SecKillCard(
-                activity = activity,
-                countdown = countdown,
-                diff = diff
-            )
-            Spacer(Modifier.height(12.dp))
-
-            StockRefreshCard(activity)
-            Spacer(Modifier.height(12.dp))
-
-            WakeUpCard(context)
-            Spacer(Modifier.height(12.dp))
-
-            if (autoOrder.isEmpty()) {
-                // 自动名单为空时整点秒杀没有可抢商品，日志里只会反复「没有可抢商品」，必须显式提示
-                CardColumn {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(
-                            "自动名单为空：整点开抢只抢「自动名单」里的商品，" +
-                                "请先在下面点商品右侧的「自动」加入，否则到点只会空跑。",
-                            color = MiuixTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-            Text(
-                "整点开抢商品，共 ${shown.size} 件",
-                color = MiuixTheme.colorScheme.onSurface
-            )
-            if (grabList == null) {
-                Text("正在读取商品库…", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            } else if (grabList!!.note.isNotEmpty()) {
-                Text(grabList!!.note, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            }
-            Text(
-                "自动名单按先后顺序抢，用 ▲▼ 调整（越靠前越先发首枪）",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            Spacer(Modifier.height(8.dp))
-            TextField(
-                value = keyword,
-                onValueChange = { keyword = it },
-                label = "搜索商品（留空显示全部）",
-                colors = liquidTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-
-            if (items.isEmpty()) {
-                CardColumn {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(
-                            "暂无商品数据。点右上角 ▶ 执行一次（刷新商品 + 会员任务），" +
-                                "或先把「会员积分 | 兑换权益」跑一轮拉库，然后重进本页。",
-                            color = MiuixTheme.colorScheme.onSurface
-                        )
-                    }
+                item {
+                    CoolDownCard(MemberExchangeGuard.remainDays(), onActivate = { code ->
+                        if (activity.activateWhitelist(code)) {
+                            reloadKey++
+                        }
+                    })
                 }
             } else {
-                shown.forEach { item ->
-                    CardColumn {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
+                item {
+                    SecKillCard(
+                        activity = activity,
+                        countdown = countdown,
+                        diff = diff
+                    )
+                }
+                item { StockRefreshCard(activity) }
+                item { WakeUpCard(context) }
+
+                if (autoOrder.isEmpty()) {
+                    // 自动名单为空时整点秒杀没有可抢商品，日志里只会反复「没有可抢商品」，必须显式提示
+                    item {
+                        CardColumn {
+                            Column(Modifier.padding(16.dp)) {
                                 Text(
-                                    item.name,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
+                                    "自动名单为空：整点开抢只抢「自动名单」里的商品，" +
+                                        "请先在下面点商品右侧的「自动」加入，否则到点只会空跑。",
+                                    color = MiuixTheme.colorScheme.onSurface
                                 )
-                                Text(
-                                    if (item.yuan.isNotEmpty() && item.yuan != "0")
-                                        "${item.point}积分+${item.yuan}元"
-                                    else "${item.point}积分",
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                if (online.isNotEmpty() && !online.contains(item.benefitId)) {
-                                    Text(
-                                        "本轮未在售，可能已下架",
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
                             }
-                            Spacer(Modifier.width(8.dp))
-                            if (autoIds.contains(item.benefitId)) {
-                                val order = autoOrder.indexOf(item.benefitId) + 1
-                                Text(
-                                    "第${order}位",
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                TextButton(text = "▲", onClick = {
-                                    activity.moveAuto(item.benefitId, -1)
-                                    reloadKey++
-                                })
-                                TextButton(text = "▼", onClick = {
-                                    activity.moveAuto(item.benefitId, 1)
-                                    reloadKey++
-                                })
-                            }
-                            TextButton(
-                                text = if (autoIds.contains(item.benefitId)) "取消" else "自动",
-                                onClick = {
-                                    activity.setAuto(item.benefitId, !autoIds.contains(item.benefitId))
-                                    reloadKey++
-                                }
-                            )
-                            TextButton(
-                                text = "立即兑换",
-                                onClick = { activity.grabNow(item.benefitId, item.name) }
-                            )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(text = "秒杀自检", onClick = { activity.selfTest() })
+                item {
+                    Column {
+                        Text(
+                            "整点开抢商品，共 ${shown.size} 件",
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
+                        if (grabList == null) {
+                            Text("正在读取商品库…", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        } else if (grabList!!.note.isNotEmpty()) {
+                            Text(grabList!!.note, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                        Text(
+                            "自动名单按先后顺序抢，用 ▲▼ 调整（越靠前越先发首枪）",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TextField(
+                            value = keyword,
+                            onValueChange = { keyword = it },
+                            label = "搜索商品（留空显示全部）",
+                            colors = liquidTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-                Spacer(Modifier.height(24.dp))
+
+                if (grabList != null && items.isEmpty()) {
+                    item {
+                        CardColumn {
+                            Column(Modifier.padding(16.dp)) {
+                                Text(
+                                    "暂无商品数据。点右上角 ▶ 执行一次（刷新商品 + 会员任务），" +
+                                        "或先把「会员积分 | 兑换权益」跑一轮拉库，然后重进本页。",
+                                    color = MiuixTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(shown, key = { it.benefitId }) { benefit ->
+                        CardColumn(showShadow = false) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        benefit.name,
+                                        color = MiuixTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        if (benefit.yuan.isNotEmpty() && benefit.yuan != "0")
+                                            "${benefit.point}积分+${benefit.yuan}元"
+                                        else "${benefit.point}积分",
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    if (online.isNotEmpty() && !online.contains(benefit.benefitId)) {
+                                        Text(
+                                            "本轮未在售，可能已下架",
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                if (autoIds.contains(benefit.benefitId)) {
+                                    val order = autoOrder.indexOf(benefit.benefitId) + 1
+                                    Text(
+                                        "第${order}位",
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    TextButton(text = "▲", onClick = {
+                                        activity.moveAuto(benefit.benefitId, -1)
+                                        reloadKey++
+                                    })
+                                    TextButton(text = "▼", onClick = {
+                                        activity.moveAuto(benefit.benefitId, 1)
+                                        reloadKey++
+                                    })
+                                }
+                                TextButton(
+                                    text = if (autoIds.contains(benefit.benefitId)) "取消" else "自动",
+                                    onClick = {
+                                        activity.setAuto(benefit.benefitId, !autoIds.contains(benefit.benefitId))
+                                        reloadKey++
+                                    }
+                                )
+                                TextButton(
+                                    text = "立即兑换",
+                                    onClick = { activity.grabNow(benefit.benefitId, benefit.name) }
+                                )
+                            }
+                        }
+                    }
+                    if (items.isNotEmpty()) {
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(text = "秒杀自检", onClick = { activity.selfTest() })
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -787,6 +806,15 @@ private fun saveAndDiff(context: Context, items: List<GrabItem>): String {
     return "相比上次：上新${added}件 · 下架${removed}件 · 积分变动${pointChanged}件"
 }
 
+/** 自动刷新间隔；输入尚未完整时沿用默认 10 秒，最小 3 秒。 */
+private fun stockRefreshIntervalMillis(): Long {
+    val raw = ConfigV2.INSTANCE.getModelFields("antMember")
+        ?.get("memberPointExchangeStockRefresh")?.value?.toString().orEmpty()
+    val parts = raw.split(',', '，', ';', '；').map { it.trim() }
+    val seconds = parts.getOrNull(2)?.toIntOrNull() ?: 10
+    return maxOf(3, seconds) * 1000L
+}
+
 /** 距下一个秒杀时间点的倒计时文案；没配时间点时给出提示。 */
 private fun nextSecKillCountdown(): String {
     val times = ConfigV2.INSTANCE.getModelFields("antMember")
@@ -827,14 +855,29 @@ private fun nextSecKillCountdown(): String {
     return String.format(Locale.ROOT, "距 %s 还有 %02d:%02d:%02d（整点前15秒开始预热）", bestText, hh, mm, ss)
 }
 
+/** 一轮后台读取的完整结果，三个状态只在全部就绪后一起回到主线程。 */
+private class MemberExchangePageData(
+    val grabList: GrabList,
+    val online: Set<String>,
+    val diff: String,
+)
+
+private fun loadMemberExchangePage(context: Context): MemberExchangePageData {
+    val grabList = loadGrabItems()
+    return MemberExchangePageData(
+        grabList = grabList,
+        online = readOnlineIds(),
+        diff = saveAndDiff(context, grabList.items)
+    )
+}
+
 /** 商品列表：各账号目录合并后的全部已收录商品 + 提示（没数据时告诉用户去点 ▶ 拉一次）。 */
 private class GrabList(val items: List<GrabItem>, val note: String)
 
 /**
  * 商品库按账号分目录存放：宿主只写「当前账号目录」，主目录那份通常是空的。
- * 本页在模块 App 进程里，内存没加载过账号目录，直接读内存永远 0 件。
- * 这里逐个账号 `load` 进同一套 StringMapStore（与账号设置页同一份数据、同一套解析），
- * 再合并各账号条目，避免两边规则不一致导致「设置页有、这里没有」。
+ * 这里与账号设置页读取相同的文件并使用相同的 Jackson 解析，但每份文件只生成本轮局部快照；
+ * 不再逐账号 load 进同一套静态 StringMapStore，避免反复清表、锁等待和并发读取互相覆盖。
  */
 private fun loadGrabItems(): GrabList {
     val names = LinkedHashMap<String, String>()
@@ -842,9 +885,8 @@ private fun loadGrabItems(): GrabList {
     var dirs = 0
     for (userId in benefitUserIds()) {
         dirs++
-        MemberBenefitIdMap.load(userId)
-        names.putAll(MemberBenefitIdMap.getMap())
-        details.putAll(MemberBenefitIdMap.getDetailMap())
+        names.putAll(readStringMap(io.github.daqinshihuang.sesame.util.FileUtil.getMemberBenefitIdMapFile(userId)))
+        details.putAll(readStringMap(io.github.daqinshihuang.sesame.util.FileUtil.getMemberBenefitDetailMapFile(userId)))
     }
 
     val all = ArrayList<GrabItem>()
@@ -872,6 +914,16 @@ private fun loadGrabItems(): GrabList {
     } else {
         GrabList(all.sortedBy { it.point }, "")
     }
+}
+
+/** 与 StringMapStore 使用同一套 JSON 类型解析，但结果只归本轮读取所有。 */
+private fun readStringMap(file: File): Map<String, String> {
+    val body = io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(file)
+    if (body.isEmpty()) return emptyMap()
+    return io.github.daqinshihuang.sesame.util.JsonUtil.parseObject(
+        body,
+        object : com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {}
+    ) ?: emptyMap()
 }
 
 /**
