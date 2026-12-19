@@ -49,8 +49,10 @@ public class AntMemberExchange {
      * 首次尝试必须踩在整点上，随后按毫秒级补枪，而不是原来 30 秒一枪。
      */
     private static final long[] SEC_KILL_BURST_OFFSETS_MS = {
-            0L, 200L, 500L, 900L, 1_500L, 2_500L, 4_000L, 7_000L
+            0L, 150L, 300L, 500L, 800L, 1_200L, 1_800L, 2_500L, 4_000L, 7_000L
     };
+    /** 首枪并发件数：自动名单前几件同时发，省掉串行排队的那几百毫秒 */
+    private static final int SEC_KILL_FIRST_SHOT_PARALLEL = 3;
     /** 密集连打之后再进入稀疏补抢，直到 5 分钟窗口结束 */
     private static final long[] SEC_KILL_LATE_OFFSETS_MS = {
             30_000L, 60_000L, 120_000L, 180_000L, 300_000L
@@ -1073,6 +1075,8 @@ public class AntMemberExchange {
      */
     private static void prewarmSecKill(int targetHour, long targetMillis) {
         try {
+            // 整点前 15 秒就开始让路，到整点后 90 秒结束：其他模块这一轮直接不跑
+            SecKillBurst.begin(SEC_KILL_PREWARM_MS + 95_000L);
             calibrateServerClock();
             if (MemberBenefitIdMap.getMap().isEmpty() || MemberBenefitIdMap.getDetailMap().isEmpty()) {
                 Log.i(TAG, "秒杀预热：权益库为空，现场补拉");
@@ -1093,6 +1097,8 @@ public class AntMemberExchange {
     /** 秒杀执行体：按校准后的服务端时刻自旋对齐，再执行本轮尝试。 */
     private static void executeSecKill(int targetHour, long offset, long execTime) {
         try {
+            // 预热任务可能没赶上（进程刚起），这里再兜一次让路窗口
+            SecKillBurst.begin(95_000L);
             // 校准到服务端时间：本机快/慢多少就整体挪多少
             long fireLocal = execTime - (serverOffsetKnown ? serverOffsetMs : 0L);
             spinUntil(fireLocal);
@@ -1310,10 +1316,8 @@ public class AntMemberExchange {
             }
             int done = 0;
             java.util.Map<String, Integer> codes = new java.util.HashMap<>();
+            java.util.List<SecKillCandidate> todo = new java.util.ArrayList<>();
             for (SecKillCandidate candidate : secKillCandidates) {
-                if (secKillRiskHour == hour) {
-                    break;
-                }
                 if (!Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
                     continue;
                 }
@@ -1321,6 +1325,19 @@ public class AntMemberExchange {
                     continue;
                 }
                 if (candidate.point > 0 && secKillPointBalance > 0 && candidate.point > secKillPointBalance) {
+                    continue;
+                }
+                todo.add(candidate);
+            }
+            if (offsetMs == 0 && todo.size() > 1) {
+                // 首枪并发：自动名单靠前的几件同时发，省掉串行排队
+                done = firstShotParallel(hour, todo, codes);
+            }
+            for (SecKillCandidate candidate : todo) {
+                if (secKillRiskHour == hour) {
+                    break;
+                }
+                if (!Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
                     continue;
                 }
                 int consumed = secKillExchange(hour, candidate, codes);
@@ -1348,7 +1365,46 @@ public class AntMemberExchange {
     }
 
     /**
-     * 秒杀单品兑换：只用预热好的 itemId/strategyType 直接调兑换接口。
+     * 首枪并发：把靠前的几件商品同时发出去（线程各自独立 RPC），最多等 2.5 秒。
+     * 抢购比的是「谁的请求先到」，串行点 3 件等于自废 600ms。
+     */
+    private static int firstShotParallel(int hour, java.util.List<SecKillCandidate> todo,
+                                         java.util.Map<String, Integer> codes) {
+        int n = Math.min(SEC_KILL_FIRST_SHOT_PARALLEL, todo.size());
+        java.util.concurrent.atomic.AtomicInteger ok = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.Map<String, Integer> syncCodes = java.util.Collections.synchronizedMap(codes);
+        java.util.List<Thread> threads = new java.util.ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            final SecKillCandidate candidate = todo.get(i);
+            Thread t = new Thread(() -> {
+                int used = secKillExchange(hour, candidate, syncCodes);
+                if (used > 0) {
+                    ok.incrementAndGet();
+                    secKillPointBalance -= used;
+                }
+            }, "Sesame-SecKillBurst");
+            t.setDaemon(true);
+            t.start();
+            threads.add(t);
+        }
+        long deadline = System.currentTimeMillis() + 2_500L;
+        for (Thread t : threads) {
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) {
+                break;
+            }
+            try {
+                t.join(left);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        Log.i(TAG, "首枪并发" + n + "件，成功" + ok.get());
+        return ok.get();
+    }
+
+    /** 秒杀单品兑换：只用预热好的 itemId/strategyType 直接调兑换接口。
      * 返回消耗积分；0 表示没抢到。
      */
     private static int secKillExchange(int hour, SecKillCandidate candidate,
@@ -1374,6 +1430,17 @@ public class AntMemberExchange {
                 return 0;
             }
             String resultCode = jo.optString("resultCode");
+            // 瞬时失败（超时/系统错误/空码）立刻原地重试一次：整点那几秒里等下一档 offset 太浪费
+            if (isTransientFailure(resultCode)) {
+                JSONObject joRetry = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
+                        candidate.benefitId, candidate.itemId, candidate.strategyType));
+                if (MessageUtil.checkResultCode(TAG, joRetry)) {
+                    Status.memberPointExchangeBenefitToday(candidate.benefitId);
+                    Log.other("会员积分秒杀[" + candidate.name + "]#重试成功，花费" + candidate.point + "积分");
+                    return candidate.point;
+                }
+                resultCode = joRetry.optString("resultCode", resultCode);
+            }
             // 策略不匹配时按混合支付再抢一次（原逻辑保留，仅一次）
             if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
                 JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
@@ -1396,6 +1463,24 @@ public class AntMemberExchange {
     }
 
     /* ==================== 工具方法 ==================== */
+
+    /** 是否为「重试有意义」的瞬时失败：超时、系统错误、空码。 */
+    private static boolean isTransientFailure(String resultCode) {
+        if (resultCode == null || resultCode.isEmpty()) {
+            return true;
+        }
+        switch (resultCode) {
+            case "SYSTEM_ERROR":
+            case "UNKNOWN":
+            case "TIMEOUT":
+            case "NETWORK_ERROR":
+            case "PROCESS_FAILED":
+            case "SYSTEM_BUSY":
+                return true;
+            default:
+                return false;
+        }
+    }
 
     /** 计算下一个 HH:mm[:ss]；整点后的 5 分钟补抢窗口内仍返回本次，完全过窗才滚动到明日。 */
     private static long nextMillisOfTime(String text) {

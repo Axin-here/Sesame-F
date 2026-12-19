@@ -91,6 +91,30 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         HostBridge.send(this, "restart", null, null, false)
     }
 
+    /** 调整「自动」名单里的先后顺序：整点秒杀按这个顺序抢（越靠前越先发）。 */
+    fun moveAuto(benefitId: String, delta: Int) {
+        val field = ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeAutoIds") ?: return
+        val ids = field.value.toString()
+            .split(',', '，', ';', '；')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        val from = ids.indexOf(benefitId)
+        if (from < 0) return
+        val to = from + delta
+        if (to < 0 || to >= ids.size) return
+        val tmp = ids[from]
+        ids[from] = ids[to]
+        ids[to] = tmp
+        field.setObjectValue(ids.joinToString(","))
+        if (!ConfigV2.save(null, true)) {
+            ToastUtil.show(this, "保存失败，改动未落盘")
+            return
+        }
+        HostBridge.send(this, "restart", null, null, false)
+    }
+
     /** 保存秒杀时间点（支持 HH:mm:ss，冒号写法由页面兜底补全）。 */
     fun saveSecKillTimes(times: String): Boolean {
         val field = ConfigV2.INSTANCE.getModelFields("antMember")
@@ -133,14 +157,14 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     var hour by remember { mutableStateOf(10) }
     var keyword by remember { mutableStateOf("") }
 
-    val autoIds = remember(reloadKey) {
+    val autoOrder = remember(reloadKey) {
         ConfigV2.INSTANCE.getModelFields("antMember")
             ?.get("memberPointExchangeAutoIds")?.value.toString()
             .split(',', '，', ';', '；')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .toSet()
     }
+    val autoIds = autoOrder.toSet()
     val items = remember(hour, reloadKey) { loadGrabItems(hour) }
     val shown = remember(items, keyword) {
         if (keyword.isBlank()) items else items.filter { it.name.contains(keyword, true) }
@@ -191,7 +215,11 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
 
             Text(
                 "$hour 点整点开抢商品，共 ${shown.size} 件",
-                color = MiuixTheme.colorScheme.onBackground
+                color = MiuixTheme.colorScheme.onSurface
+            )
+            Text(
+                "自动名单按先后顺序抢，用 ▲▼ 调整（越靠前越先发首枪）",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
             Spacer(Modifier.height(8.dp))
             TextField(
@@ -242,8 +270,23 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                                 }
                             }
                             Spacer(Modifier.width(8.dp))
+                            if (autoIds.contains(item.benefitId)) {
+                                val order = autoOrder.indexOf(item.benefitId) + 1
+                                Text(
+                                    "第${order}位",
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                                TextButton(text = "▲", onClick = {
+                                    activity.moveAuto(item.benefitId, -1)
+                                    reloadKey++
+                                })
+                                TextButton(text = "▼", onClick = {
+                                    activity.moveAuto(item.benefitId, 1)
+                                    reloadKey++
+                                })
+                            }
                             TextButton(
-                                text = if (autoIds.contains(item.benefitId)) "自动 ✓" else "自动",
+                                text = if (autoIds.contains(item.benefitId)) "取消" else "自动",
                                 onClick = {
                                     activity.setAuto(item.benefitId, !autoIds.contains(item.benefitId))
                                     reloadKey++

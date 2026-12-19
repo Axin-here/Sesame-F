@@ -331,6 +331,14 @@ public abstract class ModelTask extends Model {
                 Log.record(getName() + "⏭上一代仍在收尾，强制执行没能接管");
             }
         }
+        // 整点秒杀爆发窗口：其他模块本轮直接让路，把 RPC 通道和 CPU 全留给秒杀
+        if (io.github.daqinshihuang.sesame.model.task.antMember.SecKillBurst.shouldPause(getGroup())) {
+            String reason = "整点秒杀爆发中，剩余"
+                    + io.github.daqinshihuang.sesame.model.task.antMember.SecKillBurst.remainSeconds() + "s";
+            TodayLedger.skip(getName(), reason);
+            Log.record(getName() + "⏸️" + reason + "，本轮让路");
+            return false;
+        }
         try {
             if (!isEnable() || !check()) {
                 recordSkipReason();
