@@ -388,7 +388,10 @@ public class ConfigV2 {
                 JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migrateModelConfigJson(json));
                 String formatted = INSTANCE.toSaveStr();
                 // 全局页/全局模式账号：内存里是叠加了覆盖层的结果，不能回写进底层文件（会把覆盖项固化）
-                if (!globalOverlay && formatted != null && !formatted.equals(json)) {
+                // 仅缩进/键顺序不同时不回写、不备份：界面与宿主序列化格式不同，
+                // 否则每次加载都会反复打印“格式化配置”，但用户数据其实完全没有变化。
+                if (!globalOverlay && formatted != null && !formatted.equals(json)
+                        && !JsonUtil.isSameData(json, formatted)) {
                     // 回写允许改格式、也允许清掉代码里已删除的废弃键；其余数据差异一律保留磁盘原文
                     Set<String> knownPaths = INSTANCE.collectKnownFieldPaths();
                     // 字段上下限等元数据由代码决定，恢复别版本配置后天然不同，不能据此永久拒绝回写

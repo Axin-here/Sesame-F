@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.Test;
 
+import io.github.daqinshihuang.sesame.util.JsonUtil;
+
 public class ConfigV2MigrationTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -36,5 +38,14 @@ public class ConfigV2MigrationTest {
 
         assertFalse(target.path("parcelJourney").path("value").asBoolean());
         assertFalse(target.path("enable").path("value").asBoolean());
+    }
+
+    @Test
+    public void ignoresFormattingOnlyDifferences() {
+        String compact = "{\"modelFieldsMap\":{\"AntFarm\":{\"enable\":{\"value\":true}}}}";
+        String formatted = "{\n  \"modelFieldsMap\" : {\n    \"AntFarm\" : {\n"
+                + "      \"enable\" : { \"value\" : true }\n    }\n  }\n}";
+
+        assertTrue(JsonUtil.isSameData(compact, formatted));
     }
 }

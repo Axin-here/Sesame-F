@@ -2129,38 +2129,36 @@ public class AntFarm extends ModelTask {
         return changed;
     }
 
-    private Boolean sign(JSONObject SignList) {
+    private Boolean sign(JSONObject signData) {
         if (Status.hasFlagToday("farm::sign")) {
             return false;
         }
         boolean signed = false;
         try {
-            String currentSignKey = SignList.getString("currentSignKey");
-            JSONArray signList = SignList.getJSONArray("signList");
-            for (int i = 0; i < signList.length(); i++) {
-                JSONObject jo = signList.getJSONObject(i);
-                if (!currentSignKey.equals(jo.getString("signKey"))) {
-                    continue;
-                }
-                if (jo.optBoolean("signed")) {
-                    Log.record("庄园今日已签到");
-                    signed = true;
-                    return false;
-                }
-                int awardCount = jo.getInt("awardCount");
-                if (awardCount + foodStock > foodStockLimit) {
-                    return false;
-                }
-                int currentContinuousCount = jo.getInt("currentContinuousCount");
-                jo = new JSONObject(AntFarmRpcCall.sign());
-                if (MessageUtil.checkMemo(TAG, jo)) {
-                    foodStock = jo.getInt("foodStock");
-                    Log.farm("饲料任务📅签到[坚持" + currentContinuousCount + "天]#获得[" + awardCount + "g饲料]");
-                    signed = true;
-                    return true;
-                }
+            JSONObject current = findSignEntry(signData);
+            if (current == null) {
+                Log.i(TAG, "庄园签到列表没有当前项或未签到项，本轮跳过");
                 return false;
             }
+            if (current.optBoolean("signed")) {
+                Log.record("庄园今日已签到");
+                signed = true;
+                return false;
+            }
+            int awardCount = current.getInt("awardCount");
+            if (awardCount + foodStock > foodStockLimit) {
+                Log.i(TAG, "签到奖励将超过饲料上限，暂不签到");
+                return false;
+            }
+            int currentContinuousCount = current.getInt("currentContinuousCount");
+            JSONObject result = new JSONObject(AntFarmRpcCall.sign());
+            if (MessageUtil.checkMemo(TAG, result)) {
+                foodStock = result.getInt("foodStock");
+                Log.farm("饲料任务📅签到[坚持" + currentContinuousCount + "天]#获得[" + awardCount + "g饲料]");
+                signed = true;
+                return true;
+            }
+            return false;
         } catch (Throwable t) {
             Log.err(TAG, "sign err:", t);
         } finally {
@@ -2169,6 +2167,32 @@ public class AntFarm extends ModelTask {
             }
         }
         return false;
+    }
+
+    /** 优先使用服务端指定的当前签到项；键值未命中时退到明确的未签到项，不能静默漏签。 */
+    static JSONObject findSignEntry(JSONObject signData) {
+        if (signData == null) {
+            return null;
+        }
+        JSONArray signList = signData.optJSONArray("signList");
+        if (signList == null) {
+            return null;
+        }
+        String currentSignKey = signData.optString("currentSignKey", "");
+        JSONObject unsignedFallback = null;
+        for (int i = 0; i < signList.length(); i++) {
+            JSONObject item = signList.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            if (!currentSignKey.isEmpty() && currentSignKey.equals(item.optString("signKey"))) {
+                return item;
+            }
+            if (unsignedFallback == null && !item.optBoolean("signed")) {
+                unsignedFallback = item;
+            }
+        }
+        return unsignedFallback;
     }
 
     /**

@@ -309,6 +309,16 @@ public final class PuzzleCaptchaHook {
         if (view != null && sViewDumped.compareAndSet(false, true)) {
             dumpStructure(view.getClass());
         }
+        // 全局 Dialog.show 兜底会经过大量普通弹窗。没有验证参数、提示、滑块结构或 WebView 时
+        // 不应把登录进度框等普通 ImageView 弹窗误报为“拼图验证需手动”。
+        String dialogClass = dialog.getClass().getName();
+        boolean knownCaptchaDialog = dialogClass.contains("rdssecuritysdk")
+                || dialogClass.contains("CaptchaDialog");
+        boolean hasWebView = view != null && PuzzleCaptchaSolver.containsWebView(view);
+        if (map == null && !knownCaptchaDialog && mode == SliderMode.UNKNOWN && !hasWebView) {
+            Log.i(TAG, "非验证弹窗，忽略: " + dialogClass);
+            return;
+        }
         // 保重点：模式A（字段直提）优先；不可用或没通过再走拼图手势方案；最后才提示手动完成。
         if (handleDialogShownLegacy(dialog, tips, view)) {
             return;

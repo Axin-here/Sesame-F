@@ -102,31 +102,42 @@ public class AccountSwitchFinalAccountModelField extends ChoiceModelField implem
          */
         List<AccountSwitchConfig.Account> accounts =
                 AccountSwitchConfig.getAccountSwitchAccounts();
-        boolean found = false;
-        for (AccountSwitchConfig.Account account : accounts) {
-            if (account != null && raw.equals(account.getUid())) {
-                found = true;
-                break;
-            }
-        }
-        if (!found && raw.chars().allMatch(Character::isDigit)) {
-            try {
-                int index = Integer.parseInt(raw);
-                if (index >= 0 && index < accounts.size()
-                        && accounts.get(index) != null) {
-                    AccountSwitchConfig.setAccountSwitchFinalAccountUid(
-                            accounts.get(index).getUid());
-                    super.setObjectValue(selectedIndex());
-                    return;
-                }
-            } catch (Exception ignored) {
-                // 不是合法下标，按 uid 处理
-            }
-        }
-        if (found) {
-            AccountSwitchConfig.setAccountSwitchFinalAccountUid(raw);
+        String resolvedUid = resolveAccountUid(raw, accounts, optionUids);
+        if (resolvedUid != null) {
+            AccountSwitchConfig.setAccountSwitchFinalAccountUid(resolvedUid);
         }
         super.setObjectValue(selectedIndex());
+    }
+
+    /** 旧版界面传下标时必须按打开选项时的 UID 快照还原，不能按可能已重排的新列表选错账号。 */
+    static String resolveAccountUid(String raw, List<AccountSwitchConfig.Account> accounts,
+                                    List<String> optionUids) {
+        if (raw == null || raw.isEmpty() || accounts == null) {
+            return null;
+        }
+        for (AccountSwitchConfig.Account account : accounts) {
+            if (account != null && raw.equals(account.getUid())) {
+                return raw;
+            }
+        }
+        if (!raw.chars().allMatch(Character::isDigit)) {
+            return null;
+        }
+        try {
+            int index = Integer.parseInt(raw);
+            if (optionUids != null && index >= 0 && index < optionUids.size()) {
+                String uid = optionUids.get(index);
+                if (!StringUtil.isEmpty(uid)) {
+                    return uid;
+                }
+            }
+            if (index >= 0 && index < accounts.size() && accounts.get(index) != null) {
+                return accounts.get(index).getUid();
+            }
+        } catch (Exception ignored) {
+            // 完整 UID 不在当前列表时可能超出 int 范围，不应当作下标处理
+        }
+        return null;
     }
 
     private int selectedIndex() {

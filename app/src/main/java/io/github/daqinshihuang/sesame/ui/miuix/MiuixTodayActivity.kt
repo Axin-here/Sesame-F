@@ -145,44 +145,28 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            SmallTitle(text = "状态")
+            SmallTitle(text = "状态·" + statusTitle(report, error, loading))
             CardColumn {
-                // 状态行单独排版：需要一个带颜色的圆点区分正常/限停/异常，
-                // ArrowPreference 的标题不支持分段着色
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
-                        text = "●",
-                        color = statusColor(report, error, loading),
+                        text = statusSummary(report, error, loading),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 12.sp
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "状态·" + statusTitle(report, error, loading),
-                            color = MiuixTheme.colorScheme.onBackground,
-                            fontSize = 15.sp
-                        )
-                        Text(
-                            text = statusSummary(report, error, loading),
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "进入页面自动拉取一次，手动刷新点右上角",
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "接口冷却清除并刷新点右上角",
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            fontSize = 12.sp
-                        )
-                    }
+                    Text(
+                        text = "进入页面自动拉取一次，手动刷新点右上角",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "接口冷却清除并刷新点右上角",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 12.sp
+                    )
                 }
             }
 
@@ -460,20 +444,6 @@ private fun cooldownSource(raw: String): String {
     val method = raw.substringBefore(" / ").substringAfterLast('.').ifBlank { raw }
     val scope = raw.substringAfter(" / ", "").substringBefore('|').trim()
     return if (scope.isBlank()) method else "$method · $scope"
-}
-
-/** 顶部状态点颜色：异常/限停用 error，正常用主色，加载中与无数据用次要色 */
-@Composable
-private fun statusColor(
-    report: TodayReportClient.Report?,
-    error: String?,
-    loading: Boolean
-): Color = when {
-    error != null -> MiuixTheme.colorScheme.error
-    loading && report == null -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-    report == null -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-    report.suspended || !report.online -> MiuixTheme.colorScheme.error
-    else -> MiuixTheme.colorScheme.primary
 }
 
 /** 顶部状态：优先报错误，其次是限停/离线，最后才是正常 */
