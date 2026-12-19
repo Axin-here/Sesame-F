@@ -340,9 +340,8 @@ public class AntDodo extends ModelTask {
             if (giftToFriend.getValue()) {
                 giftToFriend();
             }
-            if (scratchCard.getValue()) {
-                scratchAnimalCard();
-            }
+            // 刮卡开关在方法内自行判断：关闭时仍要探测待刮卡并提示，否则能量只能靠手动刮取
+            scratchAnimalCard();
         } catch (Throwable t) {
             Log.err(TAG, "AntoDodo.start.run err:", t);
         }
@@ -988,7 +987,10 @@ public class AntDodo extends ModelTask {
     }
 
     /**
-     * 刮开待刮卡：先取首页确认 showSpeciesV2（未推送该功能的账号直接跳过），再遍历 curCollection 逐个处理。
+     * 刮开待刮卡（刮卡即得森林能量）。
+     * <p>待刮卡以卡片自身的 scratchable/scratched 为准：showSpeciesV2=false 的账号同样会下发
+     * 待刮卡，旧逻辑按 showSpeciesV2 直接跳过，导致这些账号永远刮不到卡、能量只能手动领。
+     * <p>刮卡开关关闭时也探测一次，有待刮卡就在运行日志里提示开启，避免「能量为什么不自动收」。
      */
     private void scratchAnimalCard() {
         try {
@@ -997,13 +999,22 @@ public class AntDodo extends ModelTask {
                 return;
             }
             JSONObject data = jo.optJSONObject("data");
-            //showSpeciesV2=false表示账号未推送刮卡功能, 直接跳过兼容旧版
-            if (data == null || !data.optBoolean("showSpeciesV2", false)) {
-                Log.i(TAG, "scratchAnimalCard skip: showSpeciesV2=false, feature not pushed");
+            if (data == null) {
                 return;
             }
             JSONArray curCollection = data.optJSONArray("curCollection");
             if (curCollection == null) {
+                return;
+            }
+            int pending = countScratchable(curCollection);
+            if (pending <= 0) {
+                return;
+            }
+            if (!scratchCard.getValue()) {
+                if (!Status.hasFlagToday("dodo::scratchOffHint")) {
+                    Status.flagToday("dodo::scratchOffHint");
+                    Log.record("神奇物种🎴有" + pending + "张待刮卡#刮卡可得能量，开启[自动刮卡]后自动刮取");
+                }
                 return;
             }
             for (int i = 0; i < curCollection.length(); i++) {
@@ -1017,6 +1028,26 @@ public class AntDodo extends ModelTask {
             Log.i(TAG, "scratchAnimalCard err:");
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    /** 统计待刮卡数量：scratchable=true 且 scratched=false。 */
+    private static int countScratchable(JSONArray collectionList) {
+        int count = 0;
+        for (int i = 0; i < collectionList.length(); i++) {
+            JSONObject collection = collectionList.optJSONObject(i);
+            JSONObject collectDetail = collection == null ? null : collection.optJSONObject("collectDetail");
+            JSONArray cardList = collectDetail == null ? null : collectDetail.optJSONArray("cardList");
+            if (cardList == null) {
+                continue;
+            }
+            for (int j = 0; j < cardList.length(); j++) {
+                JSONObject card = cardList.optJSONObject(j);
+                if (card != null && card.optBoolean("scratchable", false) && !card.optBoolean("scratched", false)) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     /**
