@@ -66,6 +66,13 @@ public class AntMemberExchange {
     private static int secKillRiskHour = -1;
     /** 候选为空只提示一次，避免每 200 毫秒刷一行 */
     private static boolean secKillEmptyLogged = false;
+    /**
+     * 本机时钟与服务端时钟的偏差（服务端 - 本机，毫秒）。
+     * <p>抢购是按服务端开抢时刻放库存的，手机时间快/慢 1 秒就整轮打空，所以到点前必须校准。
+     */
+    private static volatile long serverOffsetMs = 0L;
+    /** 校准是否拿到过服务端时间：没拿到时不做偏移，避免拿错字段乱移 */
+    private static volatile boolean serverOffsetKnown = false;
 
     /* ==================== 动态全量拉库 ==================== */
 
@@ -1066,6 +1073,7 @@ public class AntMemberExchange {
      */
     private static void prewarmSecKill(int targetHour, long targetMillis) {
         try {
+            calibrateServerClock();
             if (MemberBenefitIdMap.getMap().isEmpty() || MemberBenefitIdMap.getDetailMap().isEmpty()) {
                 Log.i(TAG, "秒杀预热：权益库为空，现场补拉");
                 fetchDynamicBenefits();
@@ -1073,7 +1081,8 @@ public class AntMemberExchange {
             buildSecKillCandidates(targetHour, true);
             secKillPointBalance = queryPointBalance();
             Log.other("会员积分秒杀[" + targetHour + "点]预热完成#候选" + secKillCandidates.size()
-                    + "个#可用积分" + (secKillPointBalance < 0 ? "未知" : secKillPointBalance));
+                    + "个#可用积分" + (secKillPointBalance < 0 ? "未知" : secKillPointBalance)
+                    + "#时钟偏差" + (serverOffsetKnown ? serverOffsetMs + "ms" : "未知"));
             // 预热任务可能因进程重建晚到：仍然对齐到整点前 1 秒再确认一次候选
             Log.i(TAG, "距整点 " + Math.max(0, targetMillis - System.currentTimeMillis()) + "ms");
         } catch (Throwable t) {
@@ -1081,13 +1090,15 @@ public class AntMemberExchange {
         }
     }
 
-    /** 秒杀执行体：到点前自旋对齐毫秒，再执行本轮尝试。 */
+    /** 秒杀执行体：按校准后的服务端时刻自旋对齐，再执行本轮尝试。 */
     private static void executeSecKill(int targetHour, long offset, long execTime) {
         try {
-            spinUntil(execTime);
-            // 触达精度：真正开始发 RPC 时距目标毫秒的偏差，用于确认「踩点」是否有效
-            long delta = System.currentTimeMillis() - execTime;
-            Log.i(TAG, "秒杀触达+" + offset + "ms#实际偏差" + delta + "ms");
+            // 校准到服务端时间：本机快/慢多少就整体挪多少
+            long fireLocal = execTime - (serverOffsetKnown ? serverOffsetMs : 0L);
+            spinUntil(fireLocal);
+            long delta = System.currentTimeMillis() - fireLocal;
+            Log.i(TAG, "秒杀触达+" + offset + "ms#实际偏差" + delta + "ms"
+                    + (serverOffsetKnown ? "#已校时" + serverOffsetMs + "ms" : "#未校时"));
             doBurstExchange(targetHour, offset);
         } catch (Throwable t) {
             Log.err(TAG, "executeSecKill err:", t);
@@ -1108,6 +1119,62 @@ public class AntMemberExchange {
         while (System.currentTimeMillis() < targetMillis) {
             Thread.yield();
         }
+    }
+
+    /**
+     * 用一次轻量 RPC 的 serverTime 校准本机时钟（按往返中点算，误差约 RTT/2）。
+     * <p>服务端按它自己的整点放库存，手机时间偏 1 秒就整轮落空，所以这一步比多打几次更重要。
+     */
+    private static void calibrateServerClock() {
+        try {
+            long t0 = System.currentTimeMillis();
+            String raw = AntMemberRpcCall.queryMemberInfo();
+            long t1 = System.currentTimeMillis();
+            if (raw == null || raw.isEmpty()) {
+                return;
+            }
+            Long server = null;
+            try {
+                JSONObject jo = new JSONObject(raw);
+                server = optServerTime(jo);
+                if (server == null) {
+                    server = optServerTime(jo.optJSONObject("data"));
+                }
+            } catch (Throwable ignored) {
+                // 非 JSON（风控页等）时放弃本轮校准
+            }
+            if (server == null || server <= 0) {
+                return;
+            }
+            long offset = server - (t0 + t1) / 2;
+            // 超过 2 分钟视为解析到错误字段，宁可不校准
+            if (Math.abs(offset) > 120_000L) {
+                return;
+            }
+            serverOffsetMs = offset;
+            serverOffsetKnown = true;
+            Log.i(TAG, "时钟校准 offset=" + offset + "ms rtt=" + (t1 - t0) + "ms");
+        } catch (Throwable t) {
+            Log.err(TAG, "calibrateServerClock err:", t);
+        }
+    }
+
+    /** 兼容 serverTime / currentTime / timestamp（秒或毫秒）。 */
+    private static Long optServerTime(JSONObject jo) {
+        if (jo == null) {
+            return null;
+        }
+        long v = jo.optLong("serverTime", 0L);
+        if (v <= 0) {
+            v = jo.optLong("currentTime", 0L);
+        }
+        if (v <= 0) {
+            v = jo.optLong("timestamp", 0L);
+        }
+        if (v <= 0) {
+            return null;
+        }
+        return v < 100_000_000_000L ? v * 1000L : v;
     }
 
     /** 当前整点执行完后，重排下一个秒杀时间点（支持多时间点如 10:00:00,20:00:00）。 */
@@ -1242,6 +1309,7 @@ public class AntMemberExchange {
                 Log.i(TAG, "秒杀积分余额未知，按候选价格直接尝试");
             }
             int done = 0;
+            java.util.Map<String, Integer> codes = new java.util.HashMap<>();
             for (SecKillCandidate candidate : secKillCandidates) {
                 if (secKillRiskHour == hour) {
                     break;
@@ -1255,7 +1323,7 @@ public class AntMemberExchange {
                 if (candidate.point > 0 && secKillPointBalance > 0 && candidate.point > secKillPointBalance) {
                     continue;
                 }
-                int consumed = secKillExchange(hour, candidate);
+                int consumed = secKillExchange(hour, candidate, codes);
                 if (consumed > 0) {
                     secKillPointBalance -= consumed;
                     done++;
@@ -1271,7 +1339,8 @@ public class AntMemberExchange {
                     }
                 }
                 Log.other("会员积分秒杀[" + hour + "点]结束，成功" + done + "个"
-                        + (pending > 0 ? "，未抢到" + pending + "个" : "，全部已兑"));
+                        + (pending > 0 ? "，未抢到" + pending + "个" : "，全部已兑")
+                        + (codes.isEmpty() ? "" : "#失败原因" + codes));
             }
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);
@@ -1282,7 +1351,8 @@ public class AntMemberExchange {
      * 秒杀单品兑换：只用预热好的 itemId/strategyType 直接调兑换接口。
      * 返回消耗积分；0 表示没抢到。
      */
-    private static int secKillExchange(int hour, SecKillCandidate candidate) {
+    private static int secKillExchange(int hour, SecKillCandidate candidate,
+                                       java.util.Map<String, Integer> codes) {
         try {
             if (candidate.mixedPay()) {
                 // 混合支付：下单成功后立刻拉起官方收银台，用户马上输密码即可锁单
@@ -1315,6 +1385,10 @@ public class AntMemberExchange {
                 }
             }
             Log.i(TAG, "秒杀[" + candidate.name + "]未抢到 " + resultCode + " " + jo.optString("desc"));
+            // 失败码汇总：区分「已抢光 / 已下架 / 限购 / 风控」，决定下一枪还要不要打
+            String code = resultCode.isEmpty() ? "UNKNOWN" : resultCode;
+            Integer c = codes.get(code);
+            codes.put(code, c == null ? 1 : c + 1);
         } catch (Throwable t) {
             Log.err(TAG, "secKillExchange err:", t);
         }
