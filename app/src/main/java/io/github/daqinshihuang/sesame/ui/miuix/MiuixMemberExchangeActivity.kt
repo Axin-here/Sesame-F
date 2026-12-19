@@ -36,6 +36,7 @@ import io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.SecKillWake
 import io.github.daqinshihuang.sesame.util.ToastUtil
+import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -204,7 +205,11 @@ private class GrabItem(
 fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     val context = LocalContext.current
     var reloadKey by remember { mutableStateOf(0) }
-    var hour by remember { mutableStateOf(10) }
+    // 选中的整点记到本地：退出再进来还是上次那一场，不会又跳回 10 点
+    val prefs = remember {
+        context.getSharedPreferences("sesame_f_member_exchange", Context.MODE_PRIVATE)
+    }
+    var hour by remember { mutableStateOf(prefs.getInt("selected_hour", 10)) }
     var keyword by remember { mutableStateOf("") }
 
     val autoOrder = remember(reloadKey) {
@@ -215,7 +220,8 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             .filter { it.isNotEmpty() }
     }
     val autoIds = autoOrder.toSet()
-    val items = remember(hour, reloadKey) { loadGrabItems(hour) }
+    val grabList = remember(hour, reloadKey) { loadGrabItems(hour) }
+    val items = grabList.items
     val shown = remember(items, keyword) {
         if (keyword.isBlank()) items else items.filter { it.name.contains(keyword, true) }
     }
@@ -272,7 +278,10 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
             SecKillCard(
                 activity = activity,
                 hour = hour,
-                onHour = { hour = it },
+                onHour = {
+                    hour = it
+                    prefs.edit().putInt("selected_hour", it).apply()
+                },
                 countdown = countdown,
                 diff = diff
             )
@@ -288,6 +297,9 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 "$hour 点整点开抢商品，共 ${shown.size} 件",
                 color = MiuixTheme.colorScheme.onSurface
             )
+            if (grabList.note.isNotEmpty()) {
+                Text(grabList.note, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
             Text(
                 "自动名单按先后顺序抢，用 ▲▼ 调整（越靠前越先发首枪）",
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -410,57 +422,50 @@ private fun SecKillCard(
         }
     }
     CardColumn {
-        Column(Modifier.padding(16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "整点开抢",
-                        color = MiuixTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        if (enabled) "已开启 · 到点自动抢" else "已关闭 · 只保留手动「立即兑换」",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+        Column(Modifier.padding(bottom = 8.dp)) {
+            // 开关直接复用设置页的样式（整行可点、右侧拨杆），与「黑名单重置」等保持一致
+            BooleanSwitch(
+                title = "整点开抢",
+                checked = enabled,
+                summary = if (enabled) "已开启 · 到点自动抢" else "已关闭 · 只保留手动「立即兑换」"
+            ) {
+                if (activity.setSecKillEnabled(it)) {
+                    enabled = it
                 }
-                TextButton(text = if (enabled) "关闭" else "开启", onClick = {
-                    if (activity.setSecKillEnabled(!enabled)) {
-                        enabled = !enabled
+            }
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                if (enabled) {
+                    TextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        label = "10:00:00,20:00:00（填入即保存）",
+                        colors = liquidTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(text = "填入当前时间", onClick = {
+                            text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+                        })
                     }
-                })
-            }
-            if (enabled) {
-                Spacer(Modifier.height(8.dp))
-                TextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = "10:00:00,20:00:00（填入即保存）",
-                    colors = liquidTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    Text(countdown, color = MiuixTheme.colorScheme.onSurface)
+                    if (diff.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(text = if (hour == 10) "✓10点" else "10点", onClick = { onHour(10) })
+                    TextButton(text = if (hour == 20) "✓20点" else "20点", onClick = { onHour(20) })
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "使用说明：时间填入后自动保存，宿主到点前 15 秒预热、整点毫秒连打；" +
+                        "开抢时请让本页与支付宝保持前台，抢到混合支付商品会自动跳收银台，" +
+                        "请在超时前输入支付密码锁单。右上角 ▶ 一键执行：刷新商品 + 自动刷新 + 跑一轮会员任务。",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(text = "填入当前时间", onClick = {
-                        text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-                    })
-                }
-                Text(countdown, color = MiuixTheme.colorScheme.onSurface)
-                if (diff.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                }
-                Spacer(Modifier.height(8.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(text = if (hour == 10) "✓10点" else "10点", onClick = { onHour(10) })
-                TextButton(text = if (hour == 20) "✓20点" else "20点", onClick = { onHour(20) })
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "使用说明：时间填入后自动保存，宿主到点前 15 秒预热、整点毫秒连打；" +
-                    "开抢时请让本页与支付宝保持前台，抢到混合支付商品会自动跳收银台，" +
-                    "请在超时前输入支付密码锁单。右上角 ▶ 一键执行：刷新商品 + 自动刷新 + 跑一轮会员任务。",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
         }
     }
 }
@@ -772,59 +777,83 @@ private fun nextSecKillCountdown(): String {
     return String.format(Locale.ROOT, "距 %s 还有 %02d:%02d:%02d（整点前15秒开始预热）", bestText, hh, mm, ss)
 }
 
+/** 商品列表：命中本场的商品 + 兜底提示（本场为空时退回未标整点/全部商品）。 */
+private class GrabList(val items: List<GrabItem>, val note: String)
+
 /**
- * 商品库文件名固定，但按账号分目录存放：宿主进程只往「当前账号目录」写，
- * 主目录那份通常是空的。本页运行在模块 App 进程，内存里没有加载过账号目录，
- * 直接读内存永远 0 件，所以这里把主目录与各账号目录的文件都读一遍再合并。
+ * 商品库按账号分目录存放：宿主只写「当前账号目录」，主目录那份通常是空的。
+ * 本页在模块 App 进程里，内存没加载过账号目录，直接读内存永远 0 件。
+ * 这里逐个账号 `load` 进同一套 StringMapStore（与账号设置页同一份数据、同一套解析），
+ * 再合并各账号条目，避免两边规则不一致导致「设置页有、这里没有」。
  */
-private fun loadGrabItems(hour: Int): List<GrabItem> {
-    val dirs = benefitDirectories()
+private fun loadGrabItems(hour: Int): GrabList {
     val names = LinkedHashMap<String, String>()
-    for (dir in dirs) {
-        names.putAll(readJsonMap(File(dir, "memberBenefit.json")))
+    val details = LinkedHashMap<String, String>()
+    var dirs = 0
+    for (userId in benefitUserIds()) {
+        dirs++
+        MemberBenefitIdMap.load(userId)
+        names.putAll(MemberBenefitIdMap.getMap())
+        details.putAll(MemberBenefitIdMap.getDetailMap())
     }
-    val items = LinkedHashMap<String, GrabItem>()
-    for (dir in dirs) {
-        for ((benefitId, detail) in readJsonMap(File(dir, "memberBenefitDetail.json"))) {
-            if (items.containsKey(benefitId)) continue
-            // detail 结构：itemId|strategyType|point|yuan|grabHour|pic
-            val parts = detail.split('|')
-            val grabHour = parts.getOrNull(4).orEmpty().trim()
-            if (grabHour.isEmpty() || grabHour == "-1") continue
-            if (grabHour.toIntOrNull() != hour) continue
-            items[benefitId] = GrabItem(
-                benefitId = benefitId,
-                name = names[benefitId].orEmpty().ifEmpty { benefitId },
-                point = parts.getOrNull(2).orEmpty().trim().toIntOrNull() ?: 0,
-                yuan = parts.getOrNull(3).orEmpty().trim()
-            )
+
+    val all = ArrayList<GrabItem>()
+    val unlabeled = ArrayList<GrabItem>()
+    val hit = ArrayList<GrabItem>()
+    for ((benefitId, detail) in details) {
+        // detail 结构：itemId|strategyType|point|yuan|grabHour|pic
+        val parts = detail.split('|')
+        val grabHour = parts.getOrNull(4).orEmpty().trim()
+        val item = GrabItem(
+            benefitId = benefitId,
+            name = names[benefitId].orEmpty().ifEmpty { benefitId },
+            point = parts.getOrNull(2).orEmpty().trim().toIntOrNull() ?: 0,
+            yuan = parts.getOrNull(3).orEmpty().trim()
+        )
+        all.add(item)
+        val parsedHour = grabHour.toIntOrNull() ?: -1
+        if (parsedHour == hour) {
+            hit.add(item)
+        } else if (parsedHour <= 0) {
+            unlabeled.add(item)
         }
     }
-    return items.values.sortedBy { it.point }
+    io.github.daqinshihuang.sesame.util.Log.i(
+        "MemberExchange",
+        "读取商品：目录" + dirs + "个，明细" + details.size + "条，" + hour + "点" + hit.size
+                + "条，未标整点" + unlabeled.size + "条"
+    )
+
+    val byPoint = { list: List<GrabItem> -> list.sortedBy { it.point } }
+    return when {
+        hit.isNotEmpty() -> GrabList(byPoint(hit), "")
+        // 权益库里多数商品没标开抢整点：这时按「本场空」处理等于永远没商品可看。
+        // 宿主侧 grabHour<=0 允许在任何整点抢，这里就退一步显示未标整点的商品。
+        unlabeled.isNotEmpty() -> GrabList(
+            byPoint(unlabeled),
+            "本场没有标注开抢整点的商品，下面显示未标整点的商品（这些在任何整点都会参与）"
+        )
+        all.isNotEmpty() -> GrabList(
+            byPoint(all),
+            "本场没有命中商品，下面显示全部已收录商品，请核对商品的开抢整点"
+        )
+        else -> GrabList(emptyList(), "")
+    }
 }
 
-/** 可能存放商品库的目录：主目录（默认配置）+ 每个账号目录。 */
-private fun benefitDirectories(): List<File> {
-    val dirs = LinkedHashSet<File>()
-    runCatching { dirs.add(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE) }
+/**
+ * 可能存在商品库的账号：null（主目录/默认配置）+ config 下每个账号目录。
+ * 与账号设置页用同一个 userId 口径，保证两处看到的数据一致。
+ */
+private fun benefitUserIds(): List<String?> {
+    val ids = ArrayList<String?>()
+    ids.add(null)
     runCatching {
-        val root = io.github.daqinshihuang.sesame.util.FileUtil.CONFIG_DIRECTORY_FILE
-        root.listFiles()?.filter { it.isDirectory }?.let { dirs.addAll(it) }
+        io.github.daqinshihuang.sesame.util.FileUtil.CONFIG_DIRECTORY_FILE
+            .listFiles()
+            ?.filter { it.isDirectory }
+            ?.mapNotNull { dir -> dir.name?.takeIf { it.isNotEmpty() } }
+            ?.let { ids.addAll(it) }
     }
-    return dirs.toList()
-}
-
-/** 读一份「id -> 名称/详情」的 JSON 表；文件不存在或损坏都返回空表，不影响其它目录。 */
-private fun readJsonMap(file: File): Map<String, String> {
-    if (!file.isFile) return emptyMap()
-    return runCatching {
-        val obj = org.json.JSONObject(io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(file))
-        val out = LinkedHashMap<String, String>()
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            out[key] = obj.optString(key, "")
-        }
-        out
-    }.getOrDefault(emptyMap())
+    return ids
 }
