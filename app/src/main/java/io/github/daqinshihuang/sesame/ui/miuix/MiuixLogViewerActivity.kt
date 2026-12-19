@@ -227,8 +227,22 @@ private fun mergedLogFiles(prefix: String): List<File> {
     val shared = FileUtil.getLogFiles(prefix)
     val mirror = HostLogSync.files(prefix)
     if (mirror.isEmpty()) return shared
-    val mirrorNames = mirror.mapTo(mutableSetOf()) { it.name }
-    return (shared.filterNot { it.name in mirrorNames } + mirror).sortedBy { it.name }
+    // 同名不能一律以镜像为准：镜像可能是上一版开关或一次失败同步留下的 0 字节空壳，
+    // 而共享目录里的正本反而是全的——那样整页日志会显示成「空」。
+    // 规则：有内容的优先；都有内容时取较新的那份。
+    val byName = LinkedHashMap<String, File>()
+    shared.forEach { byName[it.name] = it }
+    for (file in mirror) {
+        val local = byName[file.name]
+        byName[file.name] = when {
+            local == null -> file
+            local.length() == 0L && file.length() > 0L -> file
+            file.length() == 0L && local.length() > 0L -> local
+            file.lastModified() > local.lastModified() -> file
+            else -> local
+        }
+    }
+    return byName.values.sortedBy { it.name }
 }
 
 /**
