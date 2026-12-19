@@ -32,28 +32,28 @@ import androidx.compose.ui.unit.dp
 import io.github.daqinshihuang.sesame.data.ConfigPreload
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.Model
-import io.github.daqinshihuang.sesame.model.task.antMember.AntMember
 import io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.SecKillWake
 import io.github.daqinshihuang.sesame.util.ToastUtil
-import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 会员兑换（扩展功能首项）：10 点 / 20 点整点开抢商品列表，逐商品「自动」「立即兑换」。
+ * 会员兑换（扩展功能首项）：整点开抢总开关 + 秒杀时间 + 10/20 点商品列表，
+ * 逐商品「自动」「立即兑换」。
  *
  * <p>本页是整点兑换的主配置面：勾「自动」写 memberPointExchangeAutoIds（秒杀时优先级最高），
- * 「立即兑换」经宿主进程立刻发一次兑换 RPC。商品数据取自 App 侧已加载的 MemberBenefitIdMap，
- * 不需要宿主回包；点两个整点卡片会请求宿主全量刷新权益库，刷新后重新渲染。
+ * 「立即兑换」经宿主进程立刻发一次兑换 RPC。商品数据直接读账号目录里宿主写下的商品库文件，
+ * 不依赖宿主回包；点「刷新商品」会请求宿主全量刷新权益库。
  */
 class MiuixMemberExchangeActivity : MiuixBaseActivity() {
 
@@ -64,18 +64,21 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         // 不加载配置就没有字段基线，setObjectValue 之后 save 会判定“无改动”而静默不落盘,
         // 表现就是秒杀时间填了却保存不上
         ConfigV2.load(null)
-        io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.init(this)        // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
+        MemberExchangeGuard.init(this)
+        // 进程被杀也要在整点前把宿主拉起来：这里排的是模块 App 自己的精确闹钟
         SecKillWake.schedule(this, secKillTimes())
         setAppContent { MemberExchangeScreen(this) }
     }
 
+    /** 只有开关打开且配了时间点才排闹钟，否则会白拉一次宿主。 */
     private fun secKillTimes(): String? {
-        val member = Model.getModel(AntMember::class.java) ?: return null
-        if (member.memberPointExchangeSecKill.value != true) return null
-        return member.memberPointExchangeSecKillTimes.value
+        if (!readSecKillEnabled()) return null
+        return ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
+            .ifBlank { null }
     }
 
-    /** 把「自动」开关写回配置并让宿主重载，宿主侧秒杀按该名单优先抢。 */
+    /** 「自动」开关写回配置并让宿主重载，宿主侧秒杀按该名单优先抢。 */
     fun setAuto(benefitId: String, auto: Boolean) {
         // 始终以 ConfigV2 单例里的字段为准，避免拿到的是副本导致写入丢失
         val field = ConfigV2.INSTANCE.getModelFields("antMember")
@@ -95,6 +98,22 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         HostBridge.send(this, "restart", null, null, false)
     }
 
+    /** 「整点开抢」总开关：关掉后宿主不再到点秒杀，只保留手动「立即兑换」。 */
+    fun setSecKillEnabled(enabled: Boolean): Boolean {
+        val field = ConfigV2.INSTANCE.getModelFields("antMember")
+            ?.get("memberPointExchangeSecKill") ?: return false
+        field.setObjectValue(enabled)
+        if (!ConfigV2.save(null, true)) {
+            ToastUtil.show(this, "保存失败，改动未落盘")
+            return false
+        }
+        // 闹钟跟着开关走：关掉就不该再把宿主拉起来
+        SecKillWake.schedule(this, if (enabled) secKillTimes() else null)
+        ToastUtil.show(this, if (enabled) "整点开抢已开启" else "整点开抢已关闭")
+        HostBridge.send(this, "restart", null, null, false)
+        return true
+    }
+
     /** 秒杀自检：宿主跑一遍关键链路并写日志，用来判断下一次整点是否真准备好了。 */
     fun selfTest() {
         HostBridge.send(this, "memberExchange", null, "selftest", null, false)
@@ -103,8 +122,7 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
 
     /** 白名单口令校验：只有仓库所有者知道口令，激活后本机不受静默期限制。 */
     fun activateWhitelist(code: String): Boolean {
-        val ok = io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
-            .activateWhitelist(code)
+        val ok = MemberExchangeGuard.activateWhitelist(code)
         ToastUtil.show(this, if (ok) "白名单已激活" else "口令不正确")
         return ok
     }
@@ -133,7 +151,7 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         HostBridge.send(this, "restart", null, null, false)
     }
 
-    /** 保存秒杀时间点（支持 HH:mm:ss，冒号写法由页面兜底补全）。 */
+    /** 保存秒杀时间（支持 HH:mm:ss，冒号写法由页面兜底补全）。 */
     fun saveSecKillTimes(times: String): Boolean {
         val field = ConfigV2.INSTANCE.getModelFields("antMember")
             ?.get("memberPointExchangeSecKillTimes") ?: return false
@@ -154,10 +172,10 @@ class MiuixMemberExchangeActivity : MiuixBaseActivity() {
         ToastUtil.show(this, "已请求立即兑换：$name（结果见会员日志）")
     }
 
-    /** 「10点/20点开抢」：请求宿主全量刷新权益库，稍后本页重新渲染。 */
+    /** 「刷新商品」：请求宿主全量刷新权益库，稍后本页重新渲染。 */
     fun refreshLibrary(hour: Int) {
         HostBridge.send(this, "memberExchange", null, "fetch", null, false)
-        ToastUtil.show(this, "已请求拉取$hour 点商品，稍后刷新本页")
+        ToastUtil.show(this, "已请求刷新商品，稍后重进本页查看${hour}点列表")
     }
 }
 
@@ -189,6 +207,7 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     }
     val online = remember(reloadKey) { readOnlineIds() }
     val diff = remember(hour, reloadKey, items) { saveAndDiff(context, hour, items) }
+    var secKillOn by remember(reloadKey) { mutableStateOf(readSecKillEnabled()) }
 
     var tick by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -221,16 +240,24 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                 })
                 return@Column
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                HourCard("10点开抢", hour == 10, Modifier.weight(1f)) {
-                    hour = 10
-                    activity.refreshLibrary(10)
+            GrabCard(
+                enabled = secKillOn,
+                hour = hour,
+                onToggle = { on ->
+                    if (activity.setSecKillEnabled(on)) {
+                        secKillOn = on
+                        reloadKey++
+                    }
+                },
+                onHour = {
+                    hour = it
+                    activity.refreshLibrary(it)
+                },
+                onRefresh = {
+                    activity.refreshLibrary(hour)
+                    reloadKey++
                 }
-                HourCard("20点开抢", hour == 20, Modifier.weight(1f)) {
-                    hour = 20
-                    activity.refreshLibrary(20)
-                }
-            }
+            )
             Spacer(Modifier.height(12.dp))
 
             SecKillTimeCard(activity)
@@ -265,7 +292,7 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
                     Column(Modifier.padding(16.dp)) {
                         Text(
                             "暂无商品数据。先把「会员积分 | 兑换权益」跑一轮拉库，" +
-                                "或点上面的整点卡片请求宿主刷新，然后重进本页。",
+                                "或点上面的「刷新商品」请求宿主刷新，然后重进本页。",
                             color = MiuixTheme.colorScheme.onSurface
                         )
                     }
@@ -346,39 +373,93 @@ fun MemberExchangeScreen(activity: MiuixMemberExchangeActivity) {
     }
 }
 
-/** 秒杀时间点：预填当前配置，可一键填当前时间，保存时自动补冒号与秒。 */
+/**
+ * 整点开抢：一个卡片放总开关 + 10/20 点切换 + 刷新，避免上下两张卡片各自占屏。
+ * 开关直接对应「会员积分 | 整点秒杀」，关掉后宿主到点不再抢。
+ */
+@Composable
+private fun GrabCard(
+    enabled: Boolean,
+    hour: Int,
+    onToggle: (Boolean) -> Unit,
+    onHour: (Int) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    CardColumn {
+        Column(Modifier.padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "整点开抢",
+                        color = MiuixTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        if (enabled) "已开启 · 到点自动抢" else "已关闭 · 只保留手动「立即兑换」",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+                TextButton(text = if (enabled) "关闭" else "开启", onClick = { onToggle(!enabled) })
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(text = if (hour == 10) "✓10点" else "10点", onClick = { onHour(10) })
+                TextButton(text = if (hour == 20) "✓20点" else "20点", onClick = { onHour(20) })
+                TextButton(text = "刷新商品", onClick = onRefresh)
+            }
+        }
+    }
+}
+
+/** 秒杀时间：点击展开，与其它配置页的「点开才编辑」一致。 */
 @Composable
 private fun SecKillTimeCard(activity: MiuixMemberExchangeActivity) {
     val initial = remember {
         ConfigV2.INSTANCE.getModelFields("antMember")
             ?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
     }
+    var saved by remember { mutableStateOf(initial) }
     var text by remember { mutableStateOf(initial) }
+    var expanded by remember { mutableStateOf(false) }
     CardColumn {
-        Column(Modifier.padding(16.dp)) {
-            Text("秒杀时间点", color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-            Text(
-                "支持 10:00:00,20:00:00（秒可省略）。整点前 15 秒预热，到点毫秒连打。",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        Column(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "秒杀时间",
+                summary = saved.ifBlank { "未设置" },
+                onClick = { expanded = !expanded }
             )
-            Spacer(Modifier.height(8.dp))
-            TextField(
-                value = text,
-                onValueChange = { text = it },
-                label = "HH:mm:ss，多个用逗号分隔",
-                colors = liquidTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(text = "填入当前时间", onClick = {
-                    text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-                })
-                TextButton(text = "保存", onClick = {
-                    if (activity.saveSecKillTimes(normalizeTimes(text))) {
-                        text = normalizeTimes(text)
+            if (expanded) {
+                Column(
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp)
+                ) {
+                    Text(
+                        "支持 10:00:00,20:00:00（秒可省略）。整点前 15 秒预热，到点毫秒连打。",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        label = "HH:mm:ss，多个用逗号分隔",
+                        colors = liquidTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(text = "填入当前时间", onClick = {
+                            text = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+                        })
+                        TextButton(text = "保存", onClick = {
+                            val normalized = normalizeTimes(text)
+                            if (activity.saveSecKillTimes(normalized)) {
+                                text = normalized
+                                saved = normalized
+                            }
+                        })
                     }
-                })
+                }
             }
         }
     }
@@ -417,22 +498,33 @@ private fun CoolDownCard(remainDays: Int, onActivate: (String) -> Unit) {
     }
 }
 
-/** 整点守候：倒计时 + 前台提示 + 上次刷新比对结果。 */
+/** 整点守候：收起时只显示倒计时，点开才看前台提示与刷新比对结果。 */
 @Composable
 private fun WaitCard(countdown: String, diff: String) {
+    var expanded by remember { mutableStateOf(false) }
     CardColumn {
-        Column(Modifier.padding(16.dp)) {
-            Text("整点守候", color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-            Text(countdown, color = MiuixTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "开抢前请让本页与支付宝保持前台；抢到混合支付商品会自动跳到收银台，" +
-                    "请立刻输入支付密码锁单，超时未付会被取消。",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        Column(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "整点守候",
+                summary = countdown,
+                onClick = { expanded = !expanded }
             )
-            if (diff.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            if (expanded) {
+                Column(
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp)
+                ) {
+                    Text(
+                        "开抢前请让本页与支付宝保持前台；抢到混合支付商品会自动跳到收银台，" +
+                            "请立刻输入支付密码锁单，超时未付会被取消。",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    if (diff.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(diff, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                }
             }
         }
     }
@@ -451,58 +543,47 @@ private fun WakeUpCard(context: Context) {
             false
         }
     }
+    var expanded by remember { mutableStateOf(false) }
     CardColumn {
-        Column(Modifier.padding(16.dp)) {
-            Text("后台唤醒自检", color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-            Text(
-                "省电策略：" + if (ignoring) "已加入白名单 ✓" else "受限（整点可能打不开支付宝）",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        Column(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "后台唤醒自检",
+                summary = "省电策略：" + if (ignoring) "已加入白名单 ✓" else "受限（整点可能打不开支付宝）",
+                onClick = { expanded = !expanded }
             )
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(text = "省电设置", onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
+            if (expanded) {
+                Column(
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp)
+                ) {
+                    Text(
+                        "整点前要靠精确闹钟把支付宝拉起来；省电策略受限时这一步会被系统拦下，" +
+                            "请把本应用加入白名单并允许自启动。",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(text = "省电设置", onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        })
+                        TextButton(text = "应用详情", onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        })
                     }
-                })
-                TextButton(text = "应用详情", onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                })
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun HourCard(title: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    CardColumn(modifier = modifier) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 18.dp, horizontal = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                title,
-                color = MiuixTheme.colorScheme.onSurface,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                if (selected) "当前展示 · 点此刷新" else "拉取该整点商品",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            Spacer(Modifier.height(8.dp))
-            TextButton(text = if (selected) "刷新" else "开抢列表", onClick = onClick)
         }
     }
 }
@@ -523,11 +604,18 @@ private fun normalizeTimes(raw: String): String {
     return out.joinToString(",")
 }
 
+/** 「整点开抢」开关状态：直接读 ConfigV2 字段，避免拿到旧副本。 */
+private fun readSecKillEnabled(): Boolean {
+    val v = ConfigV2.INSTANCE.getModelFields("antMember")
+        ?.get("memberPointExchangeSecKill")?.value
+    return v == true || v?.toString().equals("true", true)
+}
+
 /** 读宿主最近一轮「在售快照」；读不到返回空集（此时不做下架标记，避免误伤）。 */
 private fun readOnlineIds(): Set<String> {
     val ids = LinkedHashSet<String>()
     runCatching {
-        val f = java.io.File(
+        val f = File(
             io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
             "member-benefit-online.json"
         )
@@ -606,7 +694,7 @@ private fun nextSecKillCountdown(): String {
             bestText = String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s)
         }
     }
-    if (!any || best < 0) return "未配置秒杀时间点（上方填入 10:00:00,20:00:00 并保存）"
+    if (!any || best < 0) return "未配置秒杀时间（点开「秒杀时间」填入并保存）"
     val remain = best - now
     val hh = remain / 3_600_000
     val mm = remain % 3_600_000 / 60_000
@@ -614,21 +702,59 @@ private fun nextSecKillCountdown(): String {
     return String.format(Locale.ROOT, "距 %s 还有 %02d:%02d:%02d（整点前15秒开始预热）", bestText, hh, mm, ss)
 }
 
-/** 从 App 侧已加载的权益库按 grabHour 取整点商品。 */
+/**
+ * 商品库文件名固定，但按账号分目录存放：宿主进程只往「当前账号目录」写，
+ * 主目录那份通常是空的。本页运行在模块 App 进程，内存里没有加载过账号目录，
+ * 直接读内存永远 0 件，所以这里把主目录与各账号目录的文件都读一遍再合并。
+ */
 private fun loadGrabItems(hour: Int): List<GrabItem> {
-    val list = ArrayList<GrabItem>()
-    for (benefitId in MemberBenefitIdMap.getMap().keys) {
-        val grabHour = MemberBenefitIdMap.getGrabHour(benefitId).orEmpty()
-        if (grabHour.isEmpty() || grabHour == "-1") continue
-        if (grabHour.trim().toIntOrNull() != hour) continue
-        list.add(
-            GrabItem(
-                benefitId = benefitId,
-                name = MemberBenefitIdMap.getRealName(benefitId).orEmpty().ifEmpty { benefitId },
-                point = MemberBenefitIdMap.getPoint(benefitId).orEmpty().trim().toIntOrNull() ?: 0,
-                yuan = MemberBenefitIdMap.getYuan(benefitId).orEmpty()
-            )
-        )
+    val dirs = benefitDirectories()
+    val names = LinkedHashMap<String, String>()
+    for (dir in dirs) {
+        names.putAll(readJsonMap(File(dir, "memberBenefit.json")))
     }
-    return list.sortedBy { it.point }
+    val items = LinkedHashMap<String, GrabItem>()
+    for (dir in dirs) {
+        for ((benefitId, detail) in readJsonMap(File(dir, "memberBenefitDetail.json"))) {
+            if (items.containsKey(benefitId)) continue
+            // detail 结构：itemId|strategyType|point|yuan|grabHour|pic
+            val parts = detail.split('|')
+            val grabHour = parts.getOrNull(4).orEmpty().trim()
+            if (grabHour.isEmpty() || grabHour == "-1") continue
+            if (grabHour.toIntOrNull() != hour) continue
+            items[benefitId] = GrabItem(
+                benefitId = benefitId,
+                name = names[benefitId].orEmpty().ifEmpty { benefitId },
+                point = parts.getOrNull(2).orEmpty().trim().toIntOrNull() ?: 0,
+                yuan = parts.getOrNull(3).orEmpty().trim()
+            )
+        }
+    }
+    return items.values.sortedBy { it.point }
+}
+
+/** 可能存放商品库的目录：主目录（默认配置）+ 每个账号目录。 */
+private fun benefitDirectories(): List<File> {
+    val dirs = LinkedHashSet<File>()
+    runCatching { dirs.add(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE) }
+    runCatching {
+        val root = io.github.daqinshihuang.sesame.util.FileUtil.CONFIG_DIRECTORY_FILE
+        root.listFiles()?.filter { it.isDirectory }?.let { dirs.addAll(it) }
+    }
+    return dirs.toList()
+}
+
+/** 读一份「id -> 名称/详情」的 JSON 表；文件不存在或损坏都返回空表，不影响其它目录。 */
+private fun readJsonMap(file: File): Map<String, String> {
+    if (!file.isFile) return emptyMap()
+    return runCatching {
+        val obj = org.json.JSONObject(io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(file))
+        val out = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            out[key] = obj.optString(key, "")
+        }
+        out
+    }.getOrDefault(emptyMap())
 }
