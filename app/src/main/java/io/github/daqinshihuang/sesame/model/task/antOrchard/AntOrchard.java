@@ -118,6 +118,17 @@ public class AntOrchard extends ModelTask {
     private static boolean spreadShortageLoggedThisRun = false;
 
     /**
+     * 无主场景施肥信息（合种/帮帮种队伍、未绑定淘宝农场）时的兜底施肥次数。
+     * <p>这类账号服务端不下发 {@code farmMainAccountInfo}，原来的实现直接 return false，
+     * 用户看到的就是「小号一轮跑完一粒肥没施、日志一个字都没有」。兜底路径按配置次数
+     * 单次施肥，数量自己数，成功一次加一。
+     */
+    private static int fallbackSpreadCount = 0;
+
+    /** 本轮是否已提示过「无主场景施肥信息」：每轮只提示一行 */
+    private static boolean spreadNoMainInfoLoggedThisRun = false;
+
+    /**
      * 施肥计数所属日期（yyyy/MM/dd）。
      * <p>施肥次数是「当日」概念，进程跨 0 点常驻时 static 字段不会自动清零，
      * 会把昨天的次数当成今天的继续累加，故按日期戳判断是否跨天并重置。
@@ -1728,6 +1739,7 @@ public class AntOrchard extends ModelTask {
             resetSpreadStatIfNewDay();
             spreadLimitLoggedThisRun = false;
             spreadShortageLoggedThisRun = false;
+            spreadNoMainInfoLoggedThisRun = false;
             spreadHappyPoint = -1;
             spreadWateringCost = -1;
             breakthrough219TriedThisRun = false;
@@ -1828,6 +1840,7 @@ public class AntOrchard extends ModelTask {
         spreadStatDate = "";
         fertilizerProgress = 0;
         spreadUsedTimes = 0;
+        fallbackSpreadCount = 0;
         spreadUseBatchThisTime = false;
         spreadLimitLoggedThisRun = false;
         spreadShortageLoggedThisRun = false;
@@ -1851,6 +1864,7 @@ public class AntOrchard extends ModelTask {
         spreadStatDate = today;
         // 果树进度跨天连续，且 checkOrchardOpen 已读取当前账号基准；这里只能重置每日计数。
         spreadUsedTimes = 0;
+        fallbackSpreadCount = 0;
         spreadLimitLoggedThisRun = false;
         spreadShortageLoggedThisRun = false;
         spreadHappyPoint = -1;
@@ -1902,6 +1916,11 @@ public class AntOrchard extends ModelTask {
             Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g肥料]"
                     + (batch ? "#一键5次" : "") + "#目标[" + targetSpreadTimes() + "次]"
                     + "#当前[" + (spreadUsedTimes + (batch ? BATCH_SPREAD_SIZE : 1)) + "次]");
+            // 兜底路径（无 farmMainAccountInfo）拿不到服务端已施次数，本地自己累计
+            if (spreadHappyPoint < 0) {
+                fallbackSpreadCount += batch ? BATCH_SPREAD_SIZE : 1;
+                spreadUsedTimes = fallbackSpreadCount;
+            }
 
             // 检查施肥进度：服务端受理了请求但进度完全没动（delta == 0）才是风控信号，
             // 继续施只会白耗肥料，故当日停。
@@ -2052,8 +2071,30 @@ public class AntOrchard extends ModelTask {
                     }
                     JSONObject accountInfo = mainAccount.optJSONObject("farmMainAccountInfo");
                     if (accountInfo == null) {
-                        // 未开通/未绑定农场时不会返回该字段，跳过施肥即可
-                        return false;
+                        // 合种/帮帮种（team）与未绑定淘宝农场的账号不下发该字段：原来直接 return false，
+                        // 施肥被静默跳过，用户只能看到「小号施肥不管用」且日志里没有任何原因。
+                        // 这里改为按配置次数单次施肥，由服务端判定（被拒时 doSpreadManure 会记下原因）。
+                        if (!spreadNoMainInfoLoggedThisRun) {
+                            spreadNoMainInfoLoggedThisRun = true;
+                            Log.record("农场施肥⏭️无主场景施肥信息（合种/帮帮种或未绑定农场）#改按单次尝试");
+                        }
+                        int fallbackTarget = Math.min(configuredSpreadCount(), MAIN_SPREAD_DAILY_LIMIT);
+                        spreadUsedTimes = fallbackSpreadCount;
+                        if (fallbackTarget <= 0) {
+                            return false;
+                        }
+                        if (fallbackSpreadCount >= fallbackTarget) {
+                            if (!spreadLimitLoggedThisRun) {
+                                spreadLimitLoggedThisRun = true;
+                                Log.record("农场施肥⏭️已达次数上限[" + fallbackSpreadCount + "/" + fallbackTarget + "]");
+                            }
+                            return false;
+                        }
+                        // 余额与消耗未知：不按余额拦截，也不发一键5次（不能确定 5 倍肥料够不够）
+                        spreadHappyPoint = -1;
+                        spreadWateringCost = -1;
+                        spreadUseBatchThisTime = false;
+                        return true;
                     }
                     int happyPoint = Integer.parseInt(accountInfo.getString("happyPoint"));
                     int wateringCost = accountInfo.getInt("wateringCost");
