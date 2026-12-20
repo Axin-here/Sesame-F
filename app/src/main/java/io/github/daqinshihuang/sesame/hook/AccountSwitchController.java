@@ -1935,6 +1935,12 @@ public final class AccountSwitchController {
             if (isCrossAborted(seq)) {
                 return;
             }
+            // 同账号执行不会经过上面的 initialize，必须在这里统一检查。
+            // 模块关闭或重载尚未创建 RPC 桥时直接起跑，会让整组任务连续空指针。
+            if (!currentHost.isReadyForSwitch()) {
+                Log.record("自动切号🔄️ 模块未启用或 RPC 尚未就绪，跨账号执行取消");
+                return;
+            }
             int count = startCrossGroups(groupCodes);
             if (count <= 0) {
                 Log.record("自动切号🔄️ 指定模块无可执行任务，跨账号执行结束");

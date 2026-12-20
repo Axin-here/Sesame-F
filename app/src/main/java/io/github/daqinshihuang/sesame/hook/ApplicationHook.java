@@ -263,7 +263,7 @@ public class ApplicationHook {
 
                 @Override
                 public boolean isReadyForSwitch() {
-                    return init && !offline && service != null && resolveLoggedUid() != null;
+                    return init && !offline && service != null && rpcBridge != null && resolveLoggedUid() != null;
                 }
 
                 @Override
@@ -330,7 +330,7 @@ public class ApplicationHook {
         return StringUtil.isEmpty(uid) ? getUserId() : uid;
     }
 
-    private static RpcBridge rpcBridge;
+    private static volatile RpcBridge rpcBridge;
 
     @Getter
     private static RpcVersion rpcVersion;
@@ -1992,6 +1992,8 @@ public class ApplicationHook {
     private synchronized static void destroyHandler(Boolean force) {
         try {
             if (force) {
+                // 旧环境开始销毁后就不能再放行新任务；模块关闭或初始化失败时此状态保持 false。
+                init = false;
                 if (service != null) {
                     stopHandler();
                     BaseModel.destroyData();
@@ -2684,11 +2686,23 @@ public class ApplicationHook {
         }
     }
 
+    private static final String RPC_NOT_READY_RESPONSE = "{\"success\":false,\"code\":\"RPC_NOT_READY\","
+            + "\"resultCode\":\"RPC_NOT_READY\",\"resultDesc\":\"RPC尚未就绪，已跳过本次请求\","
+            + "\"errorMessage\":\"RPC尚未就绪，已跳过本次请求\",\"retryable\":true}";
+
     private static String requestStringWithRecovery(String method, String data, String relation,
                                                     int tryCount, int retryInterval) {
-        String response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+        RpcBridge bridge = rpcBridge;
+        if (bridge == null) {
+            return RPC_NOT_READY_RESPONSE;
+        }
+        String response = bridge.requestString(method, data, relation, tryCount, retryInterval);
         if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
-            response = rpcBridge.requestString(method, data, relation, tryCount, retryInterval);
+            bridge = rpcBridge;
+            if (bridge == null) {
+                return RPC_NOT_READY_RESPONSE;
+            }
+            response = bridge.requestString(method, data, relation, tryCount, retryInterval);
         }
         if (response == null || response.trim().isEmpty()) {
             return "{\"success\":false,\"code\":\"RPC_EMPTY_RESPONSE\",\"errorMessage\":\"RPC未返回数据\",\"retryable\":true}";
@@ -2697,14 +2711,30 @@ public class ApplicationHook {
     }
 
     private static RpcEntity requestObjectWithRecovery(RpcEntity request, int tryCount, int retryInterval) {
-        RpcEntity entity = rpcBridge.requestObject(request, tryCount, retryInterval);
+        RpcBridge bridge = rpcBridge;
+        if (bridge == null) {
+            return notReadyEntity(request);
+        }
+        RpcEntity entity = bridge.requestObject(request, tryCount, retryInterval);
         if (entity != null && isNetworkUnavailableResponse(entity.getResponseString())
                 && recoverNetworkDuringRun(request.getRequestMethod())) {
             // 使用新实体重试，避免首次失败的 hasError/response 残留污染成功结果。
-            return rpcBridge.requestObject(request.getRequestMethod(), request.getRequestData(),
+            bridge = rpcBridge;
+            if (bridge == null) {
+                return notReadyEntity(request);
+            }
+            return bridge.requestObject(request.getRequestMethod(), request.getRequestData(),
                     request.getRequestRelation(), tryCount, retryInterval);
         }
         return entity;
+    }
+
+    /** 模块关闭或重载窗口没有 RPC 桥时，返回正常业务失败实体，不再向任务线程抛空指针。 */
+    private static RpcEntity notReadyEntity(RpcEntity request) {
+        request.setResponseObject(io.github.daqinshihuang.sesame.util.ServerGuard.parseBody(RPC_NOT_READY_RESPONSE),
+                RPC_NOT_READY_RESPONSE);
+        request.setError();
+        return request;
     }
 
     /** 响应里是否带「网络不可用」信号（与探活同一套判据） */
@@ -2774,9 +2804,14 @@ public class ApplicationHook {
      * <p>当前桥接实现不支持时返回 null，调用方自行回落完整信封。
      */
     public static String requestRawEnvelope(String method, String envelopeJson) {
-        String response = rpcBridge.requestRawEnvelope(method, envelopeJson);
+        RpcBridge bridge = rpcBridge;
+        if (bridge == null) {
+            return RPC_NOT_READY_RESPONSE;
+        }
+        String response = bridge.requestRawEnvelope(method, envelopeJson);
         if (isNetworkUnavailableResponse(response) && recoverNetworkDuringRun(method)) {
-            return rpcBridge.requestRawEnvelope(method, envelopeJson);
+            bridge = rpcBridge;
+            return bridge == null ? RPC_NOT_READY_RESPONSE : bridge.requestRawEnvelope(method, envelopeJson);
         }
         return response;
     }
