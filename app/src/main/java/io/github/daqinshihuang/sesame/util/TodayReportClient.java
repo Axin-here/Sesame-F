@@ -47,6 +47,8 @@ public final class TodayReportClient {
         public long suspendUntil;
         /** 今日游戏/链接任务执行总次数；-1 表示宿主未能读到状态文件 */
         public int gameTaskToday;
+        /** 今日已收能量（g）；宿主未上报时为 -1 */
+        public int energyToday = -1;
         public final List<Module> modules = new ArrayList<>();
         public final List<Cooldown> cooldowns = new ArrayList<>();
     }
@@ -59,6 +61,10 @@ public final class TodayReportClient {
         public long at;
         public long costMs;
         public String reason = "";
+        /** 本轮实际操作条数；-1 表示宿主未上报（旧宿主） */
+        public int actions = -1;
+        /** 本轮结束时是否仍有待完成 / 待领取 */
+        public boolean unresolved;
     }
 
     /** 单个接口冷却 */
@@ -222,6 +228,8 @@ public final class TodayReportClient {
                         : !("skipped".equals(module.state) && "未开启".equals(module.reason));
                 module.at = item.optLong("at", 0L);
                 module.costMs = item.optLong("costMs", 0L);
+                module.actions = item.optInt("actions", -1);
+                module.unresolved = item.optBoolean("unresolved", false);
                 report.modules.add(module);
             }
         }
@@ -242,6 +250,7 @@ public final class TodayReportClient {
 
         JSONObject counters = root.optJSONObject("counters");
         report.gameTaskToday = counters == null ? 0 : counters.optInt("gameTaskToday", 0);
+        report.energyToday = counters == null ? -1 : counters.optInt("energyToday", -1);
         return report;
     }
 }

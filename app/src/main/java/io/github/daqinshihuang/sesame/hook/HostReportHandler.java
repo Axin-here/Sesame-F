@@ -79,6 +79,9 @@ public class HostReportHandler extends BaseHandler {
             item.put("at", entry.at);
             item.put("costMs", entry.costMs);
             item.put("reason", entry.reason);
+            // 本轮实际操作条数与「是否仍有待完成/待领取」：用来区分「真做了」和「检查一遍就结束」
+            item.put("actions", entry.actions);
+            item.put("unresolved", entry.unresolved);
             Boolean enabled = enabledByName.get(entry.module);
             item.put("enabled", enabled == null ? !"未开启".equals(entry.reason) : enabled);
             modules.add(item);
@@ -95,6 +98,8 @@ public class HostReportHandler extends BaseHandler {
             item.put("at", 0L);
             item.put("costMs", 0L);
             item.put("reason", enabled ? "本次启动以来未执行" : "未开启");
+            item.put("actions", -1);
+            item.put("unresolved", false);
             item.put("enabled", enabled);
             modules.add(item);
         }
@@ -118,6 +123,12 @@ public class HostReportHandler extends BaseHandler {
         } catch (Throwable t) {
             // 状态文件不可读时不影响其它段落展示
             counters.put("gameTaskToday", -1);
+        }
+        try {
+            // 今日已收能量：概览页直接展示，不必让用户翻日志
+            counters.put("energyToday", io.github.daqinshihuang.sesame.util.Statistics.getDayCollected());
+        } catch (Throwable t) {
+            counters.put("energyToday", 0);
         }
         data.put("counters", counters);
 

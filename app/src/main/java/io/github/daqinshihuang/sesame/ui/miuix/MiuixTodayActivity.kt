@@ -171,6 +171,42 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
             }
 
             Spacer(Modifier.height(12.dp))
+            // 本轮执行概况：全部由已拉到的模块快照聚合，不额外请求宿主。
+            // 重点是区分「真的做了」和「检查一遍就结束」，以及「跑完还有待领」——
+            // 这两类以前只能靠翻日志猜。
+            // report 是 by remember 委托属性，无法智能转换，先取成局部快照再判空
+            val snapshot = report
+            val enabledModules = snapshot?.modules.orEmpty().filter { it.enabled }
+            val doneCount = enabledModules.count { it.state == "done" }
+            val noopCount = enabledModules.count { it.state == "done" && it.actions == 0 }
+            val pendingCount = enabledModules.count { it.unresolved }
+            val failedCount = enabledModules.count { it.state == "failed" || it.state == "cancelled" }
+            val idleCount = enabledModules.count { it.state == "skipped" }
+            val energyToday = snapshot?.energyToday ?: -1
+            SmallTitle(text = "本轮·${enabledModules.size}个启用")
+            CardColumn {
+                CompactRow(
+                    title = "已完成 $doneCount 个",
+                    value = if (noopCount > 0) "其中 $noopCount 个无操作" else "均有实际动作"
+                )
+                CompactRow(
+                    title = "仍有待完成 / 待领取",
+                    value = if (pendingCount == 0) "无" else "$pendingCount 个模块"
+                )
+                CompactRow(
+                    title = "异常结束 / 未执行",
+                    value = "$failedCount / $idleCount 个"
+                )
+                CompactRow(
+                    title = "今日已收能量",
+                    value = if (energyToday < 0) "宿主未上报" else "${energyToday}g"
+                )
+                if (snapshot != null && snapshot.generatedAt > 0) {
+                    CompactRow(title = "快照时间", value = timeOf(snapshot.generatedAt))
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
             val cooldowns = report?.cooldowns.orEmpty()
             SmallTitle(text = "接口冷却·${cooldowns.size}个")
             CardColumn {
@@ -406,6 +442,13 @@ private fun compactModuleValue(module: TodayReportClient.Module): String {
     }
     if (module.costMs > 0) {
         parts.add(costOf(module.costMs))
+    }
+    // 「1 秒跑完、一条操作都没有」多半只是检查了一遍（或当天已试过），并不等于任务白做
+    if (module.state == "done" && module.actions == 0) {
+        parts.add("本轮无操作")
+    }
+    if (module.unresolved) {
+        parts.add("有待完成/待领取")
     }
     module.reason.takeIf { it.isNotBlank() }?.let { parts.add(it) }
     return parts.joinToString("・")

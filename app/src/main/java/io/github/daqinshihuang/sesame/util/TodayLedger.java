@@ -47,6 +47,10 @@ public final class TodayLedger {
         public volatile long costMs;
         /** 未执行/失败原因，正常结束为空串 */
         public volatile String reason;
+        /** 本轮实际操作条数（日志计数）；-1 表示未采集 */
+        public volatile int actions = -1;
+        /** 本轮结束时是否仍有待完成 / 待领取任务 */
+        public volatile boolean unresolved;
 
         Entry(String module) {
             this.module = module;
@@ -65,6 +69,15 @@ public final class TodayLedger {
     }
 
     public static void finish(String module, String state, long costMs, String reason) {
+        finish(module, state, costMs, reason, -1, false);
+    }
+
+    /**
+     * @param actions    本轮实际操作条数，-1 表示未采集
+     * @param unresolved 本轮结束时是否仍有待完成 / 待领取任务
+     */
+    public static void finish(String module, String state, long costMs, String reason,
+                              int actions, boolean unresolved) {
         if (module == null || module.isEmpty()) {
             return;
         }
@@ -79,6 +92,8 @@ public final class TodayLedger {
         entry.at = System.currentTimeMillis();
         entry.costMs = Math.max(0L, costMs);
         entry.reason = reason == null ? "" : reason;
+        entry.actions = actions;
+        entry.unresolved = unresolved;
     }
 
     /**

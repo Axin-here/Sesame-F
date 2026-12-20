@@ -42,6 +42,15 @@ public class Statistics {
         return roundCollected;
     }
 
+    /** 今日已收取能量（今日概览展示用；读不到返回 0） */
+    public static int getDayCollected() {
+        try {
+            return getData(TimeType.DAY, DataType.COLLECTED);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     /**
      * 新一轮开始时清零本轮收取计数。
      * <p>synchronized：与 addData 的 {@code roundCollected += i} 互斥，
