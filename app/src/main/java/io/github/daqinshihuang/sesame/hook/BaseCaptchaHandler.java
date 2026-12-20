@@ -44,6 +44,12 @@ public abstract class BaseCaptchaHandler {
             {"View", "content-desc", "拖动滑块"},
             {"View", "content-desc", "按住滑块"},
     };
+    /** 没有滑块文案时，用明确的验证提示识别“疑似验证页”；普通首页不包含这些锚点。 */
+    private static final String[] CAPTCHA_PAGE_ANCHORS = {
+            "请进行验证",
+            "请完成安全验证",
+            "拖动完成验证",
+    };
     /** 「未找到滑动验证文本」这条日志每 500ms 会跑一次，限流到 30 秒一条，别把日志刷满 */
     private static volatile long lastSlideMissingLogAt = 0L;
     private static final long SLIDE_MISSING_LOG_INTERVAL_MS = 30_000L;
@@ -58,6 +64,25 @@ public abstract class BaseCaptchaHandler {
      */
     protected abstract String getSlidePathKey();
     
+    /**
+     * 先区分普通页面与疑似验证页。没有任何验证特征时直接结束处理链，
+     * 不再把首页的“未找到滑块”当成失败连续重试。
+     */
+    public boolean isApplicable(Activity activity, SimpleViewImage root) {
+        if (findSlideText(root, false) != null) {
+            return true;
+        }
+        try {
+            // 文案可能尚未加载，但 Dialog/独立窗口已经出现，给它少量重试机会。
+            if (SimplePageManager.getCandidateWindowCount() > 0) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+            // 窗口状态不可读时继续检查 Activity 根视图。
+        }
+        return hasCaptchaPageAnchor(root);
+    }
+
     /**
      * 处理当前 Activity 中的验证码。
      * @param activity 当前 Activity 实例。
@@ -243,6 +268,28 @@ public abstract class BaseCaptchaHandler {
         return findSlideText(activityRoot, false) == null;
     }
     
+    /** 查找明确的验证提示；无命中时不输出正式日志，避免普通首页刷“未找到”。 */
+    private boolean hasCaptchaPageAnchor(SimpleViewImage activityRoot) {
+        for (String anchor : CAPTCHA_PAGE_ANCHORS) {
+            for (String type : new String[]{"TextView", "View"}) {
+                for (String attribute : new String[]{"text", "content-desc"}) {
+                    String xpath = "//" + type + "[contains(@" + attribute + ",'" + anchor + "')]";
+                    try {
+                        if (SimplePageManager.tryGetTopView(xpath) != null) {
+                            return true;
+                        }
+                        if (activityRoot != null && !SimpleXpathParser.evaluate(activityRoot, xpath).isEmpty()) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                        // 单个锚点识别失败不影响其他锚点，也不能因此把普通页面标成验证失败。
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * 先查 Dialog/WindowManager 顶层窗口，再回退到 SimplePageManager 传入的 Activity 根视图。
      * 滑动后的消失检查必须走同一组候选，否则原先只在 Activity 根里的文本会被误判为一直存在。

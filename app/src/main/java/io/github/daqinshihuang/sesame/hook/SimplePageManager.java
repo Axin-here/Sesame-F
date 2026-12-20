@@ -46,8 +46,8 @@ public class SimplePageManager {
     private static final AtomicBoolean hasPendingActivityTask = new AtomicBoolean(false);
     private static boolean disable = false;
     
-    /** 处理链的最大尝试次数（0 起算，与历史行为一致：共 11 次） */
-    private static final int MAX_ACTIVITY_ATTEMPT = 10;
+    /** 疑似验证页最多尝试 3 次；普通页面会在预检阶段直接结束，不进入重试。 */
+    private static final int MAX_ACTIVITY_ATTEMPT_COUNT = 3;
     /**
      * 验证码处理工作线程。
      * <p>处理过程要遍历视图树、还要"等界面稳定"地 sleep，**绝不能放在主线程**：原实现跑在主线程，
@@ -74,6 +74,14 @@ public class SimplePageManager {
      */
     public interface ActivityFocusHandler {
         boolean handleActivity(Activity activity, io.github.daqinshihuang.sesame.hook.SimpleViewImage root);
+
+        /** 页面是否属于该处理器；不适用时安静结束，不把普通页面当作处理失败重试。 */
+        default boolean isApplicable(
+                Activity activity,
+                io.github.daqinshihuang.sesame.hook.SimpleViewImage root
+        ) {
+            return true;
+        }
     }
     
     static {
@@ -449,7 +457,12 @@ public class SimplePageManager {
             captchaWorker.execute(() -> {
                 boolean handled = false;
                 try {
-                    handled = activityFocusHandler.handleActivity(activity, rootView);
+                    if (activityFocusHandler.isApplicable(activity, rootView)) {
+                        handled = activityFocusHandler.handleActivity(activity, rootView);
+                    } else {
+                        // 普通首页没有验证层，是“不适用”而不是失败：直接结束且不打失败警告。
+                        handled = true;
+                    }
                 } catch (Throwable throwable) {
                     Log.e(TAG, "处理 Activity 出错: " + activity.getClass().getName(), throwable);
                 }
@@ -477,7 +490,7 @@ public class SimplePageManager {
             releasePendingTask();
             return;
         }
-        if (triggerCount <= MAX_ACTIVITY_ATTEMPT) {
+        if (triggerCount + 1 < MAX_ACTIVITY_ATTEMPT_COUNT) {
             triggerActivityActive(activity, activityFocusHandler, triggerCount + 1);
         } else {
             Log.w(TAG, "Activity 事件触发失败次数过多: " + activityFocusHandler.getClass().getName());
