@@ -51,8 +51,8 @@ public class AntMemberExchange {
     private static final long[] SEC_KILL_BURST_OFFSETS_MS = {
             0L, 150L, 300L, 500L, 800L, 1_200L, 1_800L, 2_500L, 4_000L, 7_000L
     };
-    /** 首枪并发件数：自动名单前几件同时发，省掉串行排队的那几百毫秒 */
-    private static final int SEC_KILL_FIRST_SHOT_PARALLEL = 3;
+    /** 首枪并发件数：勾选靠前的几件同时发，省掉串行排队的那几百毫秒 */
+    private static final int SEC_KILL_FIRST_SHOT_PARALLEL = 5;
     /** 密集连打之后再进入稀疏补抢，直到 5 分钟窗口结束 */
     private static final long[] SEC_KILL_LATE_OFFSETS_MS = {
             30_000L, 60_000L, 120_000L, 180_000L, 300_000L
@@ -62,12 +62,6 @@ public class AntMemberExchange {
     /** 预热产出的秒杀候选（按命中小时缓存在进程内，避免每次尝试重复查详情） */
     private static final List<SecKillCandidate> secKillCandidates =
             new java.util.concurrent.CopyOnWriteArrayList<>();
-    /** 库存刷新区间默认值：整点前 30 秒 ~ 整点后 180 秒，每 10 秒刷一次 */
-    private static final long STOCK_REFRESH_DEFAULT_BEFORE_MS = 30_000L;
-    private static final long STOCK_REFRESH_DEFAULT_AFTER_MS = 180_000L;
-    private static final long STOCK_REFRESH_DEFAULT_INTERVAL_MS = 10_000L;
-    /** 刷新太密只会把 RPC 通道塞满并触发风控，间隔下限 3 秒 */
-    private static final long STOCK_REFRESH_MIN_INTERVAL_MS = 3_000L;
     /** 当前正在刷新的目标整点；换整点或刷新线程退出后由下一次调度接手 */
     private static volatile long stockRefreshTarget = 0L;
     private static volatile boolean stockRefreshRunning = false;
@@ -78,6 +72,15 @@ public class AntMemberExchange {
     private static int secKillRiskHour = -1;
     /** 候选为空只提示一次，避免每 200 毫秒刷一行 */
     private static boolean secKillEmptyLogged = false;
+    /**
+     * 本轮已确认「抢不到且重试无意义」的商品（已抢光 / 已下架 / 超出限购）。
+     * <p>整点后的十来次补枪如果还去撞这些商品，只会把 RPC 通道和首枪名额浪费掉，
+     * 所以命中这类结果后把 benefitId 记下来，本整点剩余尝试直接跳过。
+     */
+    private static final Set<String> secKillDeadIds =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** 已确认无货商品对应的整点；换整点时清空，避免把上一轮的结论带到下一轮 */
+    private static volatile int secKillDeadHour = -1;
     /**
      * 本机时钟与服务端时钟的偏差（服务端 - 本机，毫秒）。
      * <p>抢购是按服务端开抢时刻放库存的，手机时间快/慢 1 秒就整轮打空，所以到点前必须校准。
@@ -679,71 +682,6 @@ public class AntMemberExchange {
     }
 
     /**
-     * 兑换用户在列表中勾选的权益（按 benefitId）。
-     *
-     * @param selectedIds     勾选集合
-     * @param executeInterval 每次兑换间隔（毫秒）
-     */
-    public static void exchangeSelected(Set<String> selectedIds, int executeInterval) {
-        try {
-            if (selectedIds == null || selectedIds.isEmpty()) {
-                Log.i(TAG, "兑换列表为空，跳过");
-                return;
-            }
-            int pointBalance = queryPointBalance();
-            if (pointBalance < 0) {
-                return;
-            }
-            for (String benefitId : selectedIds) {
-                if (benefitId == null || benefitId.isEmpty()) {
-                    continue;
-                }
-                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
-                    continue;
-                }
-                String name = MemberBenefitIdMap.getRealName(benefitId);
-                if (name == null || name.isEmpty()) {
-                    name = benefitId;
-                }
-                int consumed = exchangeSingleTarget(name, pointBalance, executeInterval);
-                if (consumed > 0) {
-                    pointBalance -= consumed;
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "exchangeSelected err:", t);
-        }
-    }
-
-    /**
-     * 兑换自定义商品（按名称，逗号/分号分隔）。
-     */
-    public static void exchangeCustom(String customStr, int executeInterval) {
-        try {
-            if (customStr == null || customStr.trim().isEmpty()) {
-                return;
-            }
-            int pointBalance = queryPointBalance();
-            if (pointBalance < 0) {
-                return;
-            }
-            String[] names = customStr.split("[,，;；]");
-            for (String n : names) {
-                String name = n.trim();
-                if (name.isEmpty()) {
-                    continue;
-                }
-                int consumed = exchangeSingleTarget(name, pointBalance, executeInterval);
-                if (consumed > 0) {
-                    pointBalance -= consumed;
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "exchangeCustom err:", t);
-        }
-    }
-
-    /**
      * 单品兑换。
      * 返回消耗积分；0 表示未兑换/失败。
      */
@@ -792,7 +730,7 @@ public class AntMemberExchange {
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Status.memberPointExchangeBenefitToday(benefitId);
-            MemberExchangeGuard.startCooldown("立即兑换[" + name + "]");
+            MemberExchangeGuard.startSilence(name);
                 Log.other("会员积分兑换[" + name + "]#花费[" + point + "积分]");
                 return point;
             }
@@ -804,7 +742,7 @@ public class AntMemberExchange {
                 JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(benefitId);
-            MemberExchangeGuard.startCooldown("立即兑换[" + name + "]");
+            MemberExchangeGuard.startSilence(name);
                     Log.other("会员积分兑换[" + name + "]#切换混合支付成功，需人工完成支付");
                     return point;
                 }
@@ -850,7 +788,7 @@ public class AntMemberExchange {
                 return 0;
             }
             Status.memberPointExchangeBenefitToday(benefitId);
-            MemberExchangeGuard.startCooldown("立即兑换[" + name + "]");
+            MemberExchangeGuard.startSilence(name);
             Log.other("会员积分[" + name + "]混合支付下单成功调起! 消耗" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             return point;
         } catch (Throwable t) {
@@ -966,7 +904,7 @@ public class AntMemberExchange {
             if (member == null) {
                 return Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
             }
-            String times = member.getMemberPointExchangeSecKillTimes().getValue();
+            String times = secKillTimesFor(member);
             if (times != null) {
                 for (String part : times.split("[,，;；]")) {
                     String t = part.trim();
@@ -1002,8 +940,8 @@ public class AntMemberExchange {
             if (benefitId == null || benefitId.isEmpty()) {
                 return;
             }
-            if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
-                Log.record("会员兑换🛡静默期剩余" + MemberExchangeGuard.remainDays() + "天，立即兑换已拦截");
+            if (MemberExchangeGuard.isSilenced()) {
+                Log.record("会员兑换🔇设备处于秒杀静默（剩余" + MemberExchangeGuard.remainDays() + "天），立即兑换已跳过");
                 return;
             }
             String name = MemberBenefitIdMap.getRealName(benefitId);
@@ -1067,11 +1005,7 @@ public class AntMemberExchange {
             if (!enabled || model == null || times == null) {
                 return;
             }
-            // 静默期（成功后 7 天）内不再排秒杀；白名单不受限
-            if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
-                Log.i(TAG, "秒杀静默期剩余" + MemberExchangeGuard.remainDays() + "天，本轮不排");
-                return;
-            }
+            // 静默只影响整点开抢，闹钟照常排：解除静默后无需重新排程
             long now = System.currentTimeMillis();
             long best = -1;
             String bestText = "";
@@ -1150,6 +1084,16 @@ public class AntMemberExchange {
                     AntMemberExchange::calibrateServerClock, clockTime))) {
                 Log.i(TAG, "已调度整点校时：整点前 60s");
             }
+            /*
+             * 整点前 2 秒：用一次轻量查询把 RPC 通道焐热，并按最新权益库重建候选。
+             * 首枪若打在冷连接上，光建连就要几百毫秒，等于把最贵的几毫秒送给了别人。
+             */
+            long hotTime = targetMillis - 2_000L;
+            if (hotTime > now && model.addChildTask(new ModelTask.ChildModelTask(
+                    "AntMemberSecKillHot_" + targetMillis, "antMember",
+                    () -> warmSecKillChannel(targetHour), hotTime))) {
+                Log.i(TAG, "已调度整点前 2s 通道预热");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "scheduleSecKill err:", t);
         }
@@ -1165,6 +1109,23 @@ public class AntMemberExchange {
         String taskId = "AntMemberSecKill_" + best + "_" + offset;
         return model.addChildTask(new ModelTask.ChildModelTask(taskId, "antMember",
                 () -> executeSecKill(targetHour, offset, execTime), execTime));
+    }
+
+    /**
+     * 整点前 2 秒的收尾准备：发一次最轻的会员查询焐热通道，再用最新权益库重建候选。
+     * <p>预热阶段（整点前 15 秒）之后库存可能又变过，这里不重新拉详情（来不及），
+     * 只重建内存候选，保证首枪用的是当前勾选顺序。
+     */
+    private static void warmSecKillChannel(int targetHour) {
+        try {
+            long t0 = System.currentTimeMillis();
+            AntMemberRpcCall.queryPointCert(1, 1);
+            long rtt = System.currentTimeMillis() - t0;
+            buildSecKillCandidates(targetHour, false);
+            Log.i(TAG, "通道预热完成 rtt=" + rtt + "ms 候选" + secKillCandidates.size() + "件");
+        } catch (Throwable t) {
+            Log.err(TAG, "warmSecKillChannel err:", t);
+        }
     }
 
     /**
@@ -1223,10 +1184,6 @@ public class AntMemberExchange {
                 int hour = cal.get(Calendar.HOUR_OF_DAY);
                 int round = 0;
                 while (System.currentTimeMillis() <= endAt) {
-                    if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
-                        Log.i(TAG, "库存刷新：静默期内提前收工");
-                        break;
-                    }
                     round++;
                     if (round == 1 && (MemberBenefitIdMap.getMap().isEmpty()
                             || MemberBenefitIdMap.getDetailMap().isEmpty())) {
@@ -1276,14 +1233,14 @@ public class AntMemberExchange {
                 }
             }
             if (ids.isEmpty()) {
-                // 候选没建起来（自动名单为空或还没预热）时按自动名单刷：否则每轮都是「详情0件 候选0→0」空转
+                // 候选没建起来（还没预热）时按权益列表的勾选顺序刷，否则每轮都是「详情0件 候选0→0」空转
                 AntMember member = Model.getModel(AntMember.class);
-                String autoIds = member == null ? null : member.getMemberPointExchangeAutoIds().getValue();
-                if (autoIds != null) {
-                    for (String id : autoIds.split("[,，;；]")) {
-                        String benefitId = id.trim();
-                        if (!benefitId.isEmpty() && !ids.contains(benefitId)) {
-                            ids.add(benefitId);
+                Set<String> selected = member == null
+                        ? null : member.getMemberPointExchangeBenefitList().getValue();
+                if (selected != null) {
+                    for (String benefitId : selected) {
+                        if (benefitId != null && !benefitId.trim().isEmpty() && !ids.contains(benefitId.trim())) {
+                            ids.add(benefitId.trim());
                         }
                     }
                 }
@@ -1318,38 +1275,31 @@ public class AntMemberExchange {
         return done;
     }
 
-    /** 读「库存刷新区间」：前秒,后秒,间隔秒；缺省或非法回退默认值。 */
+    /** 读「库存刷新区间」：支持 前秒,后秒,间隔秒 / 只填间隔 / 留空，统一由配置规则解析。 */
     private static long[] stockWindow() {
-        long before = STOCK_REFRESH_DEFAULT_BEFORE_MS;
-        long after = STOCK_REFRESH_DEFAULT_AFTER_MS;
-        long interval = STOCK_REFRESH_DEFAULT_INTERVAL_MS;
+        String raw = null;
         try {
             AntMember member = Model.getModel(AntMember.class);
-            String raw = member == null ? null
-                    : member.getMemberPointExchangeStockRefresh().getValue();
-            if (raw != null && !raw.trim().isEmpty()) {
-                String[] parts = raw.split("[,，;；]");
-                if (parts.length > 0) {
-                    int v = parsePositive(parts[0].trim());
-                    if (v > 0) {
-                        before = v * 1000L;
-                    }
-                }
-                if (parts.length > 1) {
-                    int v = parsePositive(parts[1].trim());
-                    if (v > 0) {
-                        after = v * 1000L;
-                    }
-                }
-                if (parts.length > 2) {
-                    interval = Math.max(STOCK_REFRESH_MIN_INTERVAL_MS,
-                            parsePositive(parts[2].trim()) * 1000L);
-                }
-            }
+            raw = member == null ? null : member.getMemberPointExchangeStockRefresh().getValue();
         } catch (Throwable ignored) {
             // 配置未加载时用默认区间
         }
-        return new long[]{before, after, interval};
+        int[] window = MemberSecKillTimes.stockWindow(raw);
+        return new long[]{window[0] * 1000L, window[1] * 1000L, window[2] * 1000L};
+    }
+
+    /**
+     * 当前配置的实际秒杀时间点：10 点 / 20 点开关 + 自定义时间点合并后的结果。
+     * 调度、校时、唤醒闹钟都走这一个口径。
+     */
+    public static String secKillTimesFor(AntMember member) {
+        if (member == null) {
+            return "";
+        }
+        boolean ten = !Boolean.FALSE.equals(member.getMemberSecKillAtTen().getValue());
+        boolean twenty = !Boolean.FALSE.equals(member.getMemberSecKillAtTwenty().getValue());
+        return MemberSecKillTimes.resolve(ten, twenty,
+                member.getMemberPointExchangeSecKillTimes().getValue());
     }
 
     /** 秒杀执行体：按校准后的服务端时刻自旋对齐，再执行本轮尝试。 */
@@ -1377,8 +1327,20 @@ public class AntMemberExchange {
     /** 最后几十毫秒用自旋对齐，避免 Thread.sleep 的毫秒抖动错过库存。 */
     private static void spinUntil(long targetMillis) {
         long remain = targetMillis - System.currentTimeMillis();
-        if (remain <= 0 || remain > 50) {
+        if (remain <= 0) {
             return;
+        }
+        /*
+         * 任务有可能早到（调度粒度、进程被唤醒的时刻都可能偏早几百毫秒）。
+         * 原实现只在「剩余 ≤50ms」时才自旋，早到时会直接发请求，等于在整点前就白白打掉首枪。
+         * 这里先把大段时间睡掉，最后 20ms 再自旋，保证请求尽量落在整点之后。
+         */
+        if (remain > 25) {
+            try {
+                Thread.sleep(remain - 20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
         while (System.currentTimeMillis() < targetMillis) {
             Thread.yield();
@@ -1455,7 +1417,7 @@ public class AntMemberExchange {
             if (member == null) {
                 return;
             }
-            String times = member.getMemberPointExchangeSecKillTimes().getValue();
+            String times = secKillTimesFor(member);
             boolean enabled = member.getMemberPointExchangeSecKill().getValue();
             scheduleSecKill(member, times, enabled);
         } catch (Throwable t) {
@@ -1464,7 +1426,7 @@ public class AntMemberExchange {
     }
 
     /**
-     * 构建候选：自定义名单优先，其次 grabHour 命中目标小时的商品。
+     * 构建候选：勾选顺序优先，其次旧版自动名单与按名称兑换，最后是开抢整点命中的商品。
      * prewarm=true 时允许现场搜索/补详情（整点前有时间），到点阶段只读缓存。
      */
     private static void buildSecKillCandidates(int hour, boolean prewarm) {
@@ -1475,36 +1437,24 @@ public class AntMemberExchange {
 
         AntMember member = Model.getModel(AntMember.class);
         if (member != null) {
-            // 扩展功能-会员兑换页点了「自动」的商品：优先级最高，先抢
-            String autoIds = member.getMemberPointExchangeAutoIds().getValue();
-            if (autoIds != null) {
-                for (String id : autoIds.split("[,，;；]")) {
-                    String benefitId = id.trim();
-                    if (!benefitId.isEmpty()) {
-                        benefitIds.add(benefitId);
+            /*
+             * 配置页「会员积分 | 权益列表」的勾选顺序就是抢购顺序：
+             * 先勾的排前面，首枪并发也按这个顺序发，不再被「混合支付排后面」打乱。
+             */
+            Set<String> selected = member.getMemberPointExchangeBenefitList().getValue();
+            if (selected != null) {
+                for (String benefitId : selected) {
+                    if (benefitId != null && !benefitId.trim().isEmpty()) {
+                        benefitIds.add(benefitId.trim());
                     }
                 }
             }
-            String custom = member.getMemberPointExchangeCustom().getValue();
-            if (custom != null && !custom.trim().isEmpty()) {
-                for (String n : custom.split("[,，;；]")) {
-                    String name = n.trim();
-                    if (name.isEmpty()) {
-                        continue;
-                    }
-                    String benefitId = MemberBenefitIdMap.getBenefitId(name);
-                    if (benefitId == null) {
-                        benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
-                    }
-                    if (benefitId == null && prewarm) {
-                        parseAndAddBenefit(AntMemberRpcCall.searchMemberBenefit(name, 1, 20));
-                        benefitId = MemberBenefitIdMap.getBenefitId(name);
-                        if (benefitId == null) {
-                            benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
-                        }
-                    }
-                    if (benefitId != null) {
-                        benefitIds.add(benefitId);
+            // 「额外兑换商品」补在勾选之后：用来兜住权益列表里没出现的商品
+            Set<String> extra = member.getMemberPointExchangeExtraList().getValue();
+            if (extra != null) {
+                for (String benefitId : extra) {
+                    if (benefitId != null && !benefitId.trim().isEmpty()) {
+                        benefitIds.add(benefitId.trim());
                     }
                 }
             }
@@ -1546,12 +1496,19 @@ public class AntMemberExchange {
                     MemberBenefitIdMap.getYuan(benefitId),
                     parsePositive(MemberBenefitIdMap.getGrabHour(benefitId))));
         }
-        /*
-         * 纯积分商品先发：一次 RPC 就结束；混合支付要先拉详情再拉收银台，慢得多。
-         * 混合支付排在后面但同样在首轮尝试 —— 下单成功后立刻调起收银台，用户马上输密码就能锁单，
-         * 拖到窗口末次反而容易「下单了没来得及付」被取消。
-         */
-        Collections.sort(secKillCandidates, (a, b) -> Boolean.compare(a.mixedPay(), b.mixedPay()));
+        // 候选列表写一条明细：用户能直接对照配置页的勾选顺序，确认到点会按什么顺序抢
+        if (!secKillCandidates.isEmpty()) {
+            StringBuilder plan = new StringBuilder("会员积分秒杀[" + hour + "点]候选顺序：");
+            for (int i = 0; i < secKillCandidates.size(); i++) {
+                SecKillCandidate c = secKillCandidates.get(i);
+                plan.append(i == 0 ? "" : " → ")
+                        .append(i + 1).append('.').append(c.name)
+                        .append('(').append(c.point).append("积分")
+                        .append(c.mixedPay() ? "+现金" : "")
+                        .append(')');
+            }
+            Log.record(plan.toString());
+        }
     }
 
     /**
@@ -1561,11 +1518,13 @@ public class AntMemberExchange {
      */
     private static void doBurstExchange(int hour, long offsetMs) {
         try {
-            if (MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()) {
-                Log.i(TAG, "秒杀静默期剩余" + MemberExchangeGuard.remainDays() + "天，跳过本次尝试");
+            boolean finalPass = offsetMs >= SEC_KILL_RETRY_WINDOW_MS;
+            ensureDeadHour(hour);
+            if (MemberExchangeGuard.isSilenced()) {
+                Log.record("会员积分秒杀[" + hour + "点]#设备处于秒杀静默（剩余"
+                        + MemberExchangeGuard.remainDays() + "天），本整点不参与");
                 return;
             }
-            boolean finalPass = offsetMs >= SEC_KILL_RETRY_WINDOW_MS;
             if (secKillCacheHour != hour || secKillCandidates.isEmpty()) {
                 buildSecKillCandidates(hour, false);
             }
@@ -1573,12 +1532,13 @@ public class AntMemberExchange {
                 if (!secKillEmptyLogged) {
                     secKillEmptyLogged = true;
                     AntMember member = Model.getModel(AntMember.class);
-                    String autoIds = member == null ? null : member.getMemberPointExchangeAutoIds().getValue();
-                    boolean autoEmpty = autoIds == null || autoIds.trim().isEmpty();
+                    Set<String> selected = member == null
+                            ? null : member.getMemberPointExchangeBenefitList().getValue();
+                    boolean noSelection = selected == null || selected.isEmpty();
                     Log.record("会员积分秒杀[" + hour + "点]#没有可抢商品"
-                            + (autoEmpty
-                            ? "（自动名单为空：先在会员兑换页把要抢的商品点成「自动」）"
-                            : "（自动名单里的商品缺少 itemId/详情，请点右上角 ▶ 重新拉一次）"));
+                            + (noSelection
+                            ? "（配置-会员-「会员积分 | 权益列表」还没勾选商品，先进权益列表刷新并勾选）"
+                            : "（已勾选商品缺少 itemId/详情，进权益列表点一次「刷新权益库」）"));
                 }
                 return;
             }
@@ -1589,7 +1549,9 @@ public class AntMemberExchange {
                 // 积分未知但仍在连打阶段：不阻塞，先按候选里的积分下限尝试
                 Log.i(TAG, "秒杀积分余额未知，按候选价格直接尝试");
             }
+            long startedAt = System.currentTimeMillis();
             int done = 0;
+            int skipped = 0;
             java.util.Map<String, Integer> codes = new java.util.HashMap<>();
             java.util.List<SecKillCandidate> todo = new java.util.ArrayList<>();
             for (SecKillCandidate candidate : secKillCandidates) {
@@ -1599,18 +1561,36 @@ public class AntMemberExchange {
                 if (!candidate.belongsTo(hour)) {
                     continue;
                 }
+                // 已确认无货/下架/超限购的商品，本整点剩余补枪不再浪费通道
+                if (secKillDeadIds.contains(candidate.benefitId)) {
+                    skipped++;
+                    continue;
+                }
                 if (candidate.point > 0 && secKillPointBalance > 0 && candidate.point > secKillPointBalance) {
+                    skipped++;
                     continue;
                 }
                 todo.add(candidate);
             }
+            java.util.Set<String> attempted = new java.util.HashSet<>();
             if (offsetMs == 0 && todo.size() > 1) {
-                // 首枪并发：自动名单靠前的几件同时发，省掉串行排队
-                done = firstShotParallel(hour, todo, codes);
+                // 首枪并发：勾选靠前的几件同时发，省掉串行排队的那几百毫秒
+                done = firstShotParallel(hour, todo, codes, attempted);
             }
             for (SecKillCandidate candidate : todo) {
                 if (secKillRiskHour == hour) {
                     break;
+                }
+                // 已经抢到并进入设备级静默，本整点不再继续占用通道
+                if (MemberExchangeGuard.isSilenced()) {
+                    break;
+                }
+                if (attempted.contains(candidate.benefitId)) {
+                    // 首枪已经打过这件，同一枪不再重复占用通道
+                    continue;
+                }
+                if (secKillDeadIds.contains(candidate.benefitId)) {
+                    continue;
                 }
                 if (!Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
                     continue;
@@ -1621,22 +1601,108 @@ public class AntMemberExchange {
                     done++;
                 }
             }
-            Log.i(TAG, "秒杀尝试+" + offsetMs + "ms 成功" + done + "个"
+            // 每一枪都写清候选/成功/跳过/耗时，失败时能直接看出是没货、余额不够还是通道慢
+            Log.i(TAG, "秒杀+" + offsetMs + "ms：候选" + todo.size() + "件，成功" + done
+                    + "件，跳过" + skipped + "件，耗时" + (System.currentTimeMillis() - startedAt) + "ms"
                     + (secKillRiskHour == hour ? "（命中风控，本整点停止尝试）" : ""));
             if (finalPass) {
                 int pending = 0;
                 for (SecKillCandidate candidate : secKillCandidates) {
-                    if (candidate.belongsTo(hour) && Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
+                    if (!candidate.belongsTo(hour) || !Status.canMemberPointExchangeBenefitToday(candidate.benefitId)) {
+                        continue;
+                    }
+                    if (!secKillDeadIds.contains(candidate.benefitId)) {
                         pending++;
                     }
                 }
-                Log.other("会员积分秒杀[" + hour + "点]结束，成功" + done + "个"
-                        + (pending > 0 ? "，未抢到" + pending + "个" : "，全部已兑")
-                        + (codes.isEmpty() ? "" : "#失败原因" + codes));
+                Log.other("会员积分秒杀[" + hour + "点]结束：成功" + done + "件"
+                        + "，无货/下架" + secKillDeadIds.size() + "件"
+                        + "，仍在售未抢到" + pending + "件"
+                        + (codes.isEmpty() ? "" : "#失败原因" + describeCodes(codes)));
             }
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);
         }
+    }
+
+    /** 换整点时清空「无货」结论，避免把上一轮的失败带到下一轮。 */
+    private static void ensureDeadHour(int hour) {
+        if (secKillDeadHour != hour) {
+            secKillDeadHour = hour;
+            secKillDeadIds.clear();
+        }
+    }
+
+    /** 把结果码汇总成中文原因，日志页一眼能看懂，不用再猜 code。 */
+    private static String describeCodes(java.util.Map<String, Integer> codes) {
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, Integer> entry : codes.entrySet()) {
+            if (sb.length() > 0) {
+                sb.append('；');
+            }
+            sb.append(codeText(entry.getKey())).append('×').append(entry.getValue());
+        }
+        return sb.toString();
+    }
+
+    /** 常见失败码翻译；未知码原样输出，方便定位新增场景。 */
+    private static String codeText(String code) {
+        if (code == null || code.isEmpty()) {
+            return "未返回结果码";
+        }
+        switch (code) {
+            case "SYSTEM_ERROR":
+                return "系统错误";
+            case "SYSTEM_BUSY":
+                return "系统繁忙";
+            case "TIMEOUT":
+                return "请求超时";
+            case "NETWORK_ERROR":
+                return "网络异常";
+            case "PROCESS_FAILED":
+                return "处理失败";
+            case "SOLD_OUT":
+            case "STOCK_EMPTY":
+            case "BENEFIT_SOLD_OUT":
+                return "已抢光";
+            case "OFF_SHELF":
+            case "BENEFIT_OFF_SHELF":
+            case "BENEFIT_NOT_EXIST":
+                return "已下架";
+            case "LIMIT_EXCEEDED":
+                return "超出限购";
+            case "POINT_NOT_ENOUGH":
+                return "积分不足";
+            case "UNKNOWN":
+                return "未知结果";
+            default:
+                return code;
+        }
+    }
+
+    /** 抢不到且本整点重试无意义的结果：已抢光 / 已下架 / 超出限购 / 积分不足。 */
+    private static boolean isTerminalFailure(JSONObject jo, String code) {
+        if (code != null) {
+            switch (code) {
+                case "SOLD_OUT":
+                case "STOCK_EMPTY":
+                case "BENEFIT_SOLD_OUT":
+                case "OFF_SHELF":
+                case "BENEFIT_OFF_SHELF":
+                case "BENEFIT_NOT_EXIST":
+                case "LIMIT_EXCEEDED":
+                case "POINT_NOT_ENOUGH":
+                    return true;
+                default:
+                    break;
+            }
+        }
+        if (jo == null) {
+            return false;
+        }
+        String text = jo.optString("desc") + jo.optString("resultDesc") + jo.optString("errorMessage");
+        return text.contains("抢光") || text.contains("抢完") || text.contains("兑完")
+                || text.contains("下架") || text.contains("库存不足") || text.contains("超出限购");
     }
 
     /**
@@ -1644,13 +1710,32 @@ public class AntMemberExchange {
      * 抢购比的是「谁的请求先到」，串行点 3 件等于自废 600ms。
      */
     private static int firstShotParallel(int hour, java.util.List<SecKillCandidate> todo,
-                                         java.util.Map<String, Integer> codes) {
-        int n = Math.min(SEC_KILL_FIRST_SHOT_PARALLEL, todo.size());
+                                         java.util.Map<String, Integer> codes,
+                                         java.util.Set<String> attempted) {
+        // 首枪只并发「纯积分」商品：混合支付会拉起收银台，同时开多个会把手机刷满跳转
+        java.util.List<SecKillCandidate> heads = new java.util.ArrayList<>();
+        for (SecKillCandidate candidate : todo) {
+            if (!candidate.mixedPay()) {
+                heads.add(candidate);
+            }
+            if (heads.size() >= SEC_KILL_FIRST_SHOT_PARALLEL) {
+                break;
+            }
+        }
+        int n = heads.size();
+        if (n <= 1) {
+            // 只有一件（或全是混合支付）时不值得起线程，串行打即可
+            return 0;
+        }
         java.util.concurrent.atomic.AtomicInteger ok = new java.util.concurrent.atomic.AtomicInteger();
         java.util.Map<String, Integer> syncCodes = java.util.Collections.synchronizedMap(codes);
+        java.util.Set<String> syncAttempted = java.util.Collections.synchronizedSet(attempted);
         java.util.List<Thread> threads = new java.util.ArrayList<>(n);
+        StringBuilder names = new StringBuilder();
         for (int i = 0; i < n; i++) {
-            final SecKillCandidate candidate = todo.get(i);
+            final SecKillCandidate candidate = heads.get(i);
+            syncAttempted.add(candidate.benefitId);
+            names.append(i == 0 ? "" : "、").append(candidate.name);
             Thread t = new Thread(() -> {
                 int used = secKillExchange(hour, candidate, syncCodes);
                 if (used > 0) {
@@ -1675,7 +1760,7 @@ public class AntMemberExchange {
                 break;
             }
         }
-        Log.i(TAG, "首枪并发" + n + "件，成功" + ok.get());
+        Log.i(TAG, "首枪并发" + n + "件（" + names + "），成功" + ok.get());
         return ok.get();
     }
 
@@ -1684,6 +1769,7 @@ public class AntMemberExchange {
      */
     private static int secKillExchange(int hour, SecKillCandidate candidate,
                                        java.util.Map<String, Integer> codes) {
+        long startedAt = System.currentTimeMillis();
         try {
             if (candidate.mixedPay()) {
                 // 混合支付：下单成功后立刻拉起官方收银台，用户马上输密码即可锁单
@@ -1695,8 +1781,9 @@ public class AntMemberExchange {
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Status.memberPointExchangeBenefitToday(candidate.benefitId);
                 // 抢到即进入本机全账号静默期，防止连续薅
-                MemberExchangeGuard.startCooldown("秒杀[" + candidate.name + "]");
-                Log.other("会员积分秒杀[" + candidate.name + "]#花费[" + candidate.point + "积分]");
+                MemberExchangeGuard.startSilence(candidate.name);
+                Log.other("会员积分秒杀[" + candidate.name + "]#花费[" + candidate.point + "积分]"
+                        + "#用时" + (System.currentTimeMillis() - startedAt) + "ms");
                 return candidate.point;
             }
             if (MessageUtil.isRiskControl(jo)) {
@@ -1714,11 +1801,12 @@ public class AntMemberExchange {
                 if (MessageUtil.checkResultCode(TAG, joRetry)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
                 // 抢到即进入本机全账号静默期，防止连续薅
-                MemberExchangeGuard.startCooldown("秒杀[" + candidate.name + "]");
+                MemberExchangeGuard.startSilence(candidate.name);
                     Log.other("会员积分秒杀[" + candidate.name + "]#重试成功，花费" + candidate.point + "积分");
                     return candidate.point;
                 }
                 resultCode = joRetry.optString("resultCode", resultCode);
+                jo = joRetry;
             }
             // 策略不匹配时按混合支付再抢一次（原逻辑保留，仅一次）
             if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
@@ -1727,20 +1815,38 @@ public class AntMemberExchange {
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
                 // 抢到即进入本机全账号静默期，防止连续薅
-                MemberExchangeGuard.startCooldown("秒杀[" + candidate.name + "]");
+                MemberExchangeGuard.startSilence(candidate.name);
                     Log.other("会员积分秒杀[" + candidate.name + "]#切换混合支付成功");
                     return candidate.point;
                 }
+                if (isTerminalFailure(jo2, jo2.optString("resultCode"))) {
+                    markDead(candidate, jo2, jo2.optString("resultCode"));
+                    return 0;
+                }
             }
-            Log.i(TAG, "秒杀[" + candidate.name + "]未抢到 " + resultCode + " " + jo.optString("desc"));
-            // 失败码汇总：区分「已抢光 / 已下架 / 限购 / 风控」，决定下一枪还要不要打
             String code = resultCode.isEmpty() ? "UNKNOWN" : resultCode;
+            Log.i(TAG, "秒杀[" + candidate.name + "]未抢到 " + code + "(" + codeText(code) + ") "
+                    + jo.optString("desc") + " 用时" + (System.currentTimeMillis() - startedAt) + "ms");
+            // 失败码汇总：区分「已抢光 / 已下架 / 限购 / 风控」，决定下一枪还要不要打
+            if (isTerminalFailure(jo, code)) {
+                markDead(candidate, jo, code);
+                return 0;
+            }
             Integer c = codes.get(code);
             codes.put(code, c == null ? 1 : c + 1);
         } catch (Throwable t) {
             Log.err(TAG, "secKillExchange err:", t);
         }
         return 0;
+    }
+
+    /** 记录「本整点不用再抢」的商品，并写一条明确日志。 */
+    private static void markDead(SecKillCandidate candidate, JSONObject jo, String code) {
+        if (secKillDeadIds.add(candidate.benefitId)) {
+            Log.other("会员积分秒杀[" + candidate.name + "]#本次抢不到（"
+                    + codeText(code) + "），本整点剩余补枪跳过"
+                    + (jo == null || jo.optString("desc").isEmpty() ? "" : "#" + jo.optString("desc")));
+        }
     }
 
     /* ==================== 工具方法 ==================== */

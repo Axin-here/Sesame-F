@@ -83,14 +83,17 @@ public class AntMember extends BaseAntMember {
     private SelectModelField AntMemberAdTaskList;
 
     private BooleanModelField memberSign;
-    private BooleanModelField memberPointExchangeBenefit;
     private SelectModelField memberPointExchangeBenefitList;
+    /** 额外兑换商品：权益列表之外的兜底候选，勾选顺序接在主列表之后 */
+    private SelectModelField memberPointExchangeExtraList;
     // ===== GR 积分兑换扩展：整点秒杀 / 额外按名称兑换 =====
     private BooleanModelField memberPointExchangeSecKill;
+    /** 秒杀静默：仅由秒杀成功自动开启，用户不能手动切换 */
+    private BooleanModelField memberSecKillSilence;
+    /** 10 点整点开关：绝大多数活动集中在 10 点与 20 点，用开关代替手写时间点 */
+    private BooleanModelField memberSecKillAtTen;
+    private BooleanModelField memberSecKillAtTwenty;
     private StringModelField memberPointExchangeSecKillTimes;
-    private StringModelField memberPointExchangeCustom;
-    /** 扩展功能-会员兑换页的「自动」开关落地：逗号分隔 benefitId，秒杀时优先级最高 */
-    private StringModelField memberPointExchangeAutoIds;
     /** 整点秒杀爆发窗口内是否让其他模块暂停（用户可关） */
     private BooleanModelField memberSecKillBurstYield;
     /** 秒杀库存自动刷新区间：前秒,后秒,间隔秒（整点前 N 秒到整点后 M 秒内每 K 秒刷一次库存） */
@@ -150,14 +153,22 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(AutoAntMemberAdTaskList = new BooleanModelField("AutoAntMemberAdTaskList", "会员广告任务 | 自动黑名单", true).setDependsOn("AntMemberAdTask"));
         modelFields.addField(AntMemberAdTaskList = new SelectModelField("AntMemberAdTaskList", "会员广告任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberAdTaskList::getList).setDependsOn("AutoAntMemberAdTaskList"));
         modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false));
-        modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false));
-        modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList).setDependsOn("memberPointExchangeBenefit"));
-        modelFields.addField(memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "会员积分 | 整点秒杀", true));
-        modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 秒杀时间点(HH:mm[:ss])", "10:00:00,20:00:00").setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberPointExchangeCustom = new StringModelField("memberPointExchangeCustom", "会员积分 | 额外兑换(名称)", ""));
-        modelFields.addField(memberPointExchangeAutoIds = new StringModelField("memberPointExchangeAutoIds", "会员积分 | 自动兑换商品", ""));
-        modelFields.addField(memberSecKillBurstYield = new BooleanModelField("memberSecKillBurstYield", "会员积分 | 秒杀让路(暂停其他任务)", true).setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberPointExchangeStockRefresh = new StringModelField("memberPointExchangeStockRefresh", "会员积分 | 库存刷新区间(前秒,后秒,间隔秒)", "30,180,10").setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList,
+                "只列 10 点/20 点限量需抢的商品，勾选顺序即整点秒杀顺序；列表为空时点选择页顶部「刷新权益库」")
+                .setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "整点秒杀", true));
+        memberSecKillSilence = new BooleanModelField("memberSecKillSilence", "秒杀静默", false);
+        memberSecKillSilence.setDescription("秒杀成功后自动开启，7 天内暂停积分秒杀");
+        modelFields.addField(memberSecKillSilence.setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberSecKillAtTen = new BooleanModelField("memberSecKillAtTen", "整点秒杀 | 10 点", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberSecKillAtTwenty = new BooleanModelField("memberSecKillAtTwenty", "整点秒杀 | 20 点", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "整点秒杀 | 自定义时间点(可留空)", "").setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeExtraList = new SelectModelField("memberPointExchangeExtraList", "会员积分 | 额外兑换商品", new LinkedHashSet<>(), MemberBenefit::getAllList,
+                "权益列表里没出现的商品可在这里按名称搜索勾选，同样作为整点秒杀候选")
+                .setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberSecKillBurstYield = new BooleanModelField("memberSecKillBurstYield", "整点秒杀 | 暂停其他任务", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeStockRefresh = new StringModelField("memberPointExchangeStockRefresh", "整点秒杀 | 库存刷新(前秒,后秒,间隔秒；只填间隔也行)", "30,180,10")
+                .setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 领取", false));
         modelFields.addField(AutoMemberCreditSesameTaskList = new BooleanModelField("AutoMemberCreditSesameTaskList", "芝麻粒任务 | 自动黑名单", true).setDependsOn("collectSesame"));
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList).setDependsOn("AutoMemberCreditSesameTaskList"));
@@ -249,12 +260,13 @@ public class AntMember extends BaseAntMember {
                 runQueryAllStatusTaskList(true, AntMemberAdTaskList.getValue());
             }
             
+            // 权益库每天无条件刷新一次：勾选列表与整点秒杀的候选都依赖它
             if (!Status.hasFlagToday("MemberTask::memberPointExchangeBenefitDone")) {
-                if (memberPointExchangeBenefit()) {
+                if (refreshPointBenefitLibrary()) {
                     Status.flagToday("MemberTask::memberPointExchangeBenefitDone");
                 }
             }
-            AntMemberExchange.scheduleSecKill(this, memberPointExchangeSecKillTimes.getValue(), memberPointExchangeSecKill.getValue());
+            AntMemberExchange.scheduleSecKill(this, AntMemberExchange.secKillTimesFor(this), memberPointExchangeSecKill.getValue());
             if (collectSesame.getValue()) {
                 CheckInTaskRpcManager();
                 collectSesame();
@@ -1963,22 +1975,14 @@ public class AntMember extends BaseAntMember {
         }
     }
     */
-    // 会员积分兑换 - 获取权益列表（无条件）+ 兑换（受开关控制）
-    private boolean memberPointExchangeBenefit() {
+    // 会员积分兑换 - 每天刷新一次权益库（兑换动作只在整点秒杀里发生）
+    private boolean refreshPointBenefitLibrary() {
         try {
-            // GR 扩展：先动态拉全量权益库（多分类/分页），再按勾选与自定义名称兑换
             AntMemberExchange.fetchDynamicBenefits();
-            if (!memberPointExchangeBenefit.getValue()) {
-                Log.i(TAG, "会员积分兑换开关已关闭，仅更新权益库");
-                return true;
-            }
-            java.util.Set<String> selectedIds = memberPointExchangeBenefitList.getValue();
-            AntMemberExchange.exchangeSelected(selectedIds, 300);
-            AntMemberExchange.exchangeCustom(memberPointExchangeCustom.getValue(), 300);
             return true;
         }
         catch (Throwable t) {
-            Log.err(TAG, "memberPointExchangeBenefit err:", t);
+            Log.err(TAG, "refreshPointBenefitLibrary err:", t);
             return false;
         }
     }
@@ -2484,8 +2488,8 @@ public class AntMember extends BaseAntMember {
 
     // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
 
-    public StringModelField getMemberPointExchangeCustom() {
-        return memberPointExchangeCustom;
+    public SelectModelField getMemberPointExchangeExtraList() {
+        return memberPointExchangeExtraList;
     }
 
     // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
@@ -2500,15 +2504,24 @@ public class AntMember extends BaseAntMember {
         return memberPointExchangeSecKillTimes;
     }
 
-    public StringModelField getMemberPointExchangeAutoIds() {
-        return memberPointExchangeAutoIds;
+    public StringModelField getMemberPointExchangeStockRefresh() {
+        return memberPointExchangeStockRefresh;
+    }
+
+    public BooleanModelField getMemberSecKillAtTen() {
+        return memberSecKillAtTen;
+    }
+
+    public BooleanModelField getMemberSecKillAtTwenty() {
+        return memberSecKillAtTwenty;
     }
 
     public BooleanModelField getMemberSecKillBurstYield() {
         return memberSecKillBurstYield;
     }
 
-    public StringModelField getMemberPointExchangeStockRefresh() {
-        return memberPointExchangeStockRefresh;
+    /** 权益列表：勾选顺序即整点秒杀顺序 */
+    public SelectModelField getMemberPointExchangeBenefitList() {
+        return memberPointExchangeBenefitList;
     }
 }

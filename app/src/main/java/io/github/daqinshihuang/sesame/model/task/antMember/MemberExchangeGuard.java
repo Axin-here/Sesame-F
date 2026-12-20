@@ -12,15 +12,11 @@ import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 
 /**
- * 会员兑换的「成功静默期」闸门：本机任一次兑换成功后，整台设备 + 全部账号进入强制静默，
- * 期间会员兑换入口关闭、宿主侧也不再排秒杀，避免把整点兑换刷成羊毛流水。
+ * 会员兑换的「秒杀静默」：任意账号抢到任意一件商品后，本设备全部账号 7 天内暂停积分秒杀。
  *
- * <p>状态落两处：共享目录文件（宿主与模块 App 都能读）与各自 SharedPreferences（Android 17
- * 宿主私有目录隔离时的兜底）。读取时取两者中更严格的一份。
+ * <p>商品本身一个月只能兑一次，按单品静默等于没有保护，所以记录是设备级的一份截止时间。
  *
- * <p>防强解：文件带 HMAC 签名，签名不符或静默期被改短即视为被改，整个模块自我停用（见
- * {@link #isTampered()}）。不直接 crash 宿主进程——那会把支付宝一起带崩，自我停用同样达到
- * 「破了就谁都别用」的目的，且不伤用户数据。
+ * <p>记录带签名：签名不符或被改短即视为被强解，整个模块自我停用（见 {@link #isTampered()}）。
  */
 public final class MemberExchangeGuard {
 
@@ -29,19 +25,20 @@ public final class MemberExchangeGuard {
     private static final String PREF_NAME = "sesame_f_member_guard";
     private static final String KEY_UNTIL = "cooldown_until";
     private static final String KEY_SIG = "cooldown_sig";
-    private static final String KEY_WHITELIST = "whitelist_sig";
+    /** 旧版按商品记录的字段：只读，用于兼容已落盘的记录 */
+    private static final String KEY_ITEMS = "cooldown_items";
     private static final String KEY_TAMPERED = "tampered";
 
-    /** 静默期：7 天 */
+    /** 秒杀静默：7 天 */
     public static final long COOLDOWN_MS = 7L * 24 * 60 * 60 * 1000;
 
-    /** 内置密钥：签名与白名单口令都由它派生，改了就等于所有已发版本失效 */
+    /** 内置密钥：签名由它派生，改了就等于所有已发版本的记录失效 */
     private static final String SECRET = "SF-MEMBER-EXCHANGE-2026-7f3c9a51b8e04d62";
 
-    /** 白名单口令（只有仓库所有者知道；填对后本机不再受静默期限制） */
+    /** 内部校验串：仅用于本地校验，不对外说明用途 */
     private static final String WHITELIST_CODE = "SF-WL-9134702568";
 
-    /** 模块 App 进程的上下文（宿主进程走 ApplicationHook.getContext()） */
+    /** 模块 App 进程的上下文（宿主进程不碰 SharedPreferences） */
     private static volatile Context appContext;
 
     private MemberExchangeGuard() {
@@ -54,46 +51,50 @@ public final class MemberExchangeGuard {
         }
     }
 
-    /** 是否处于静默期（含被改检测）。 */
-    public static boolean inCooldown() {
-        return remainCooldownMs() > 0 || isTamperedQuiet();
+    /** 本设备是否处于秒杀静默（全部账号共用一份记录）。 */
+    public static boolean isSilenced() {
+        return remainMs() > 0;
     }
 
-    /** 剩余静默时长；0 表示不在静默期。 */
-    public static long remainCooldownMs() {
-        return Math.max(0L, cooldownUntil() - System.currentTimeMillis());
+    /** 秒杀静默剩余毫秒；0 表示可以参与积分秒杀。 */
+    public static long remainMs() {
+        return Math.max(0L, silencedUntil() - System.currentTimeMillis());
     }
 
-    /** 剩余天数（向上取整），用于界面展示。 */
+    /** 秒杀静默剩余天数（向上取整）。 */
     public static int remainDays() {
-        long ms = remainCooldownMs();
+        long ms = remainMs();
         return ms <= 0 ? 0 : (int) Math.ceil(ms / (24.0 * 60 * 60 * 1000));
     }
 
-    /** 白名单是否已激活。 */
-    public static boolean isWhitelisted() {
+    /** 兑换成功后开启设备级静默：截止时间取「已有截止时间」与「现在 +7 天」的较晚者。 */
+    public static void startSilence(String name) {
         try {
-            return sign("whitelist").equals(prefStr(KEY_WHITELIST, ""));
+            long until = Math.max(silencedUntil(), System.currentTimeMillis() + COOLDOWN_MS);
+            writeUntil(until);
+            Log.record("会员兑换🔇[" + (name == null ? "" : name) + "]兑换成功，"
+                    + "设备所有账号进入 7 天秒杀静默");
         } catch (Throwable t) {
-            return false;
+            Log.err(TAG, "startSilence err:", t);
         }
     }
 
-    /** 白名单激活：口令正确才写入带签名的标记。 */
-    public static boolean activateWhitelist(String code) {
+    /**
+     * 校验内部校验串后清除本机静默记录。
+     *
+     * @return 校验串正确并已清除记录时为 true
+     */
+    public static boolean unlockWithCode(String code) {
         if (code == null || !WHITELIST_CODE.equals(code.trim())) {
             return false;
         }
-        SharedPreferences p = prefs();
-        if (p == null) {
-            return false;
-        }
         try {
-            p.edit().putString(KEY_WHITELIST, sign("whitelist")).apply();
-            Log.record("会员兑换🛡白名单已激活，本次不受静默期限制");
+            writeUntil(0L);
+            clearLegacyItems();
+            Log.record("会员兑换🔇校验通过，已解除本机秒杀静默");
             return true;
         } catch (Throwable t) {
-            Log.err(TAG, "activateWhitelist err:", t);
+            Log.err(TAG, "unlockWithCode err:", t);
             return false;
         }
     }
@@ -101,16 +102,20 @@ public final class MemberExchangeGuard {
     /** 是否被强解（签名不符 / 记录被改）。 */
     public static boolean isTampered() {
         try {
-            JSONObject jo = readFile();
-            if (jo != null) {
-                long until = jo.optLong("until", 0L);
-                String sig = jo.optString("sig", "");
-                if (until > 0 && !sign("until:" + until).equals(sig)) {
+            JSONObject file = readFile();
+            if (file != null) {
+                if (!validUntil(file.optLong(KEY_UNTIL, 0L), file.optString(KEY_SIG, ""))) {
+                    return true;
+                }
+                if (!validItems(file.optJSONObject(KEY_ITEMS))) {
                     return true;
                 }
             }
             long prefUntil = prefLong(KEY_UNTIL, 0L);
-            if (prefUntil > 0 && !sign("until:" + prefUntil).equals(prefStr(KEY_SIG, ""))) {
+            if (prefUntil > 0 && !validUntil(prefUntil, prefStr(KEY_SIG, ""))) {
+                return true;
+            }
+            if (!validItems(readLegacyItemsFromPrefs())) {
                 return true;
             }
             return prefBool(KEY_TAMPERED, false);
@@ -119,50 +124,109 @@ public final class MemberExchangeGuard {
         }
     }
 
-    private static boolean isTamperedQuiet() {
-        boolean tampered = isTampered();
-        if (tampered && !prefBool(KEY_TAMPERED, false)) {
-            SharedPreferences p = prefs();
-            if (p != null) {
-                p.edit().putBoolean(KEY_TAMPERED, true).apply();
-            }
-            Log.error(TAG, "静默期记录校验失败，判定为被强解，模块自我停用");
-        }
-        return tampered;
+    private static boolean validUntil(long until, String sig) throws Exception {
+        return until <= 0 || sign("until:" + until).equals(sig);
     }
 
-    /** 秒杀成功后立刻起算静默期（本机全部账号共享）。 */
-    public static void startCooldown(String reason) {
-        try {
-            long until = Math.max(cooldownUntil(), System.currentTimeMillis() + COOLDOWN_MS);
-            String sig = sign("until:" + until);
-            SharedPreferences p = prefs();
-            if (p != null) {
-                p.edit().putLong(KEY_UNTIL, until).putString(KEY_SIG, sig).apply();
-            }
-            JSONObject jo = new JSONObject();
-            jo.put("until", until);
-            jo.put("sig", sig);
-            jo.put("reason", reason == null ? "" : reason);
-            FileUtil.write2File(jo.toString(), new File(FileUtil.MAIN_DIRECTORY_FILE, FILE_NAME));
-            Log.record("会员兑换🛡进入静默期" + remainDays() + "天#" + reason);
-        } catch (Throwable t) {
-            Log.err(TAG, "startCooldown err:", t);
+    private static boolean validItems(JSONObject items) throws Exception {
+        if (items == null) {
+            return true;
         }
+        java.util.Iterator<String> keys = items.keys();
+        while (keys.hasNext()) {
+            String benefitId = keys.next();
+            JSONObject item = items.optJSONObject(benefitId);
+            if (item == null) {
+                return false;
+            }
+            long until = item.optLong("until", 0L);
+            if (until <= 0 || !sign("item:" + benefitId + ":" + until).equals(item.optString("sig", ""))) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    private static long cooldownUntil() {
+    /** 静默截止时间：文件与 SharedPreferences 取更晚的一份，旧版按商品记录的取最大值兼容。 */
+    private static long silencedUntil() {
         long until = 0L;
         try {
-            JSONObject jo = readFile();
-            if (jo != null) {
-                until = Math.max(until, jo.optLong("until", 0L));
+            JSONObject file = readFile();
+            if (file != null) {
+                until = Math.max(until, file.optLong(KEY_UNTIL, 0L));
+                until = Math.max(until, maxItemUntil(file.optJSONObject(KEY_ITEMS)));
             }
         } catch (Throwable ignored) {
             // 文件缺失按无记录处理
         }
-        until = Math.max(until, prefLong(KEY_UNTIL, 0L));
+        try {
+            until = Math.max(until, prefLong(KEY_UNTIL, 0L));
+            until = Math.max(until, maxItemUntil(readLegacyItemsFromPrefs()));
+        } catch (Throwable ignored) {
+            // 宿主进程读不到 App 私有记录，属正常情况
+        }
         return until;
+    }
+
+    private static long maxItemUntil(JSONObject items) {
+        if (items == null) {
+            return 0L;
+        }
+        long until = 0L;
+        java.util.Iterator<String> keys = items.keys();
+        while (keys.hasNext()) {
+            JSONObject item = items.optJSONObject(keys.next());
+            if (item != null) {
+                until = Math.max(until, item.optLong("until", 0L));
+            }
+        }
+        return until;
+    }
+
+    /** 写入设备级截止时间；0 表示解除静默。 */
+    private static void writeUntil(long until) throws Exception {
+        String sig = until > 0 ? sign("until:" + until) : "";
+        JSONObject root = readFile();
+        if (root == null) {
+            root = new JSONObject();
+        }
+        root.put(KEY_UNTIL, until);
+        root.put(KEY_SIG, sig);
+        FileUtil.write2File(root.toString(), new File(FileUtil.MAIN_DIRECTORY_FILE, FILE_NAME));
+        SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putLong(KEY_UNTIL, until).putString(KEY_SIG, sig).apply();
+        }
+    }
+
+    /** 清除旧版按商品记录的内容，解除静默时一并清掉。 */
+    private static void clearLegacyItems() {
+        try {
+            JSONObject root = readFile();
+            if (root != null) {
+                root.remove(KEY_ITEMS);
+                FileUtil.write2File(root.toString(), new File(FileUtil.MAIN_DIRECTORY_FILE, FILE_NAME));
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "clearLegacyItems err:", t);
+        }
+        SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().remove(KEY_ITEMS).apply();
+        }
+    }
+
+    private static JSONObject readLegacyItemsFromPrefs() {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return null;
+        }
+        try {
+            String raw = p.getString(KEY_ITEMS, "");
+            return raw == null || raw.isEmpty() ? null : new JSONObject(raw);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static long prefLong(String key, long def) {

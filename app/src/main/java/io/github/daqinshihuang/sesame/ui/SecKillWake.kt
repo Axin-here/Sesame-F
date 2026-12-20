@@ -69,6 +69,31 @@ object SecKillWake {
         schedule(context, prefs(context).getString(KEY_TIMES, null))
     }
 
+    /**
+     * 按当前配置重排唤醒闹钟：整点秒杀关闭时取消，开启时按「整点秒杀 | 时间点」排下一次。
+     * <p>配置页保存后调用。原先只有扩展功能的会员兑换页会排闹钟，页面移除后改由配置页接手，
+     * 否则冷启动一次都排不上，整点宿主没被拉起、秒杀任务根本不会执行。
+     */
+    fun rescheduleFromConfig(context: Context?) {
+        if (context == null) {
+            return
+        }
+        runCatching {
+            val fields = io.github.daqinshihuang.sesame.data.ConfigV2.INSTANCE.getModelFields("antMember")
+            val enabled = asBoolean(fields?.get("memberPointExchangeSecKill")?.value, false)
+            // 10 点 / 20 点开关默认开启，与配置项的默认值保持一致
+            val ten = asBoolean(fields?.get("memberSecKillAtTen")?.value, true)
+            val twenty = asBoolean(fields?.get("memberSecKillAtTwenty")?.value, true)
+            val custom = fields?.get("memberPointExchangeSecKillTimes")?.value?.toString().orEmpty()
+            val times = io.github.daqinshihuang.sesame.model.task.antMember.MemberSecKillTimes
+                .resolve(ten, twenty, custom)
+            schedule(context, if (enabled) times else null)
+        }
+    }
+
+    private fun asBoolean(value: Any?, def: Boolean): Boolean =
+        value?.let { it == true || it.toString().equals("true", true) } ?: def
+
     private fun prefs(context: Context) =
         context.getSharedPreferences("sesame_f_seckill_wake", Context.MODE_PRIVATE)
 

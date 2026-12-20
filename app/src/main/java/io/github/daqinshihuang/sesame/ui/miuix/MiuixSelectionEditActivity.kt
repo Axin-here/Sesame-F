@@ -148,6 +148,9 @@ fun SelectionEditContent(
     val defaultCount = if (withCount) ((liveField as? SelectAndCountModelField)?.valueRangeMin?.toInt() ?: 1) else 1
     // 合种列表的候选项来自宿主进程查到的合种数据，App 进程拿不到，需要手动触发刷新
     val isCooperateList = liveField.code == "cooperateWaterList" || liveField.code == "cooperateWaterTotalLimitList"
+    // 会员权益库同样由宿主进程拉取：列表为空时给一个手动刷新入口，不必等到第二天任务
+    val isMemberBenefitList = liveField.code == "memberPointExchangeBenefitList" ||
+        liveField.code == "memberPointExchangeExtraList"
 
     @Suppress("UNCHECKED_CAST")
     val smf = when {
@@ -384,6 +387,29 @@ fun SelectionEditContent(
                         onClick = {
                             HostBridge.send(activity, "refreshCooperateList", userId, null, false)
                             ToastUtil.show(activity, "已请求刷新合种列表，请稍候重新进入本页")
+                        }
+                    )
+                }
+            }
+            // 会员权益库同样由宿主进程拉取：列表为空时先刷新，不必等到第二天的会员任务
+            if (isMemberBenefitList) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    top.yukonga.miuix.kmp.basic.Text(
+                        "权益库在支付宝进程拉取，列表为空时先点刷新",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "刷新权益库",
+                        onClick = {
+                            HostBridge.send(activity, "memberExchange", null, "fetch", null, false)
+                            ToastUtil.show(activity, "已请求刷新权益库，请稍候重新进入本页")
                         }
                     )
                 }

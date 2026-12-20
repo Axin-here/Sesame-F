@@ -116,12 +116,6 @@
             android:resizeableActivity="true" />
 
         <activity
-            android:name=".ui.miuix.MiuixMemberExchangeActivity"
-            android:exported="false"
-            android:resizeableActivity="true"
-            tools:targetApi="n" />
-
-        <activity
             android:name=".ui.miuix.MiuixExtensionsActivity"
             android:exported="false"
             android:resizeableActivity="true"

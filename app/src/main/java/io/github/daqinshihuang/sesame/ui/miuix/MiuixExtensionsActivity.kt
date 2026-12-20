@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.data.TokenConfig
-import io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -89,30 +88,6 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            SmallTitle(text = "会员兑换")
-            CardColumn {
-                MemberExchangeGuard.init(context)
-                val cooling = MemberExchangeGuard.inCooldown() && !MemberExchangeGuard.isWhitelisted()
-                ArrowPreference(
-                    title = if (cooling)
-                        "会员兑换 · 静默期（剩余${MemberExchangeGuard.remainDays()}天）"
-                    else "会员兑换",
-                    summary = if (cooling)
-                        "本机已抢到过兑换，静默期内入口关闭"
-                    else "10点/20点整点开抢商品列表，逐商品自动或立即兑换（优先级最高）",
-                    onClick = {
-                        if (cooling) {
-                            ToastUtil.show(context, "静默期剩余${MemberExchangeGuard.remainDays()}天，入口已关闭")
-                        } else {
-                            context.startActivity(
-                                Intent(context, MiuixMemberExchangeActivity::class.java)
-                            )
-                        }
-                    }
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-
             SmallTitle(text = "森林查询")
             CardColumn {
                 val forestButtons = listOf(

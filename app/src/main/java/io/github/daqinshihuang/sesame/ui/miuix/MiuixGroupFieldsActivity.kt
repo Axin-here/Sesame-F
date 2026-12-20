@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.SecKillWake
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -155,6 +156,8 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         }
         if (ConfigV2.save(userId, true)) {
             restartPending = false
+            // 整点秒杀的唤醒闹钟跟着配置走：页面移除后由配置保存这一处负责重排
+            SecKillWake.rescheduleFromConfig(this)
             ToastUtil.show(this, "保存成功！")
             sendRestartIfNeeded()
         } else {
@@ -171,6 +174,7 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         try {
             if (ConfigV2.save(userId, true)) {
                 restartPending = true
+                SecKillWake.rescheduleFromConfig(this)
             } else {
                 Log.error("MiuixGroupFields", "静默保存失败，改动尚未落盘")
             }
