@@ -248,10 +248,10 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(teamPriority = new BooleanModelField("teamPriority", "组队收集能量优先", false));
         modelFields.addField(dontCollectList = new SelectModelField("dontCollectList", "不收取能量列表", new LinkedHashSet<>(), AlipayUser::getList));
         modelFields.addField(batchRobEnergy = new BooleanModelField("batchRobEnergy", "一键收取", false));
-        modelFields.addField(CollectSelfEnergyType = new ChoiceModelField("CollectSelfEnergyType", "收单个能量球 | " + "方式", CollectSelfType.ALL, CollectSelfType.nickNames));
-        modelFields.addField(CollectSelfEnergyThreshold = new IntegerModelField("CollectSelfEnergyThreshold", "收单个能量球阈值(0不限制)", 0, 0, 10000));
-        modelFields.addField(pkEnergy = new BooleanModelField("pkEnergy", "Pk榜收取 | 开关", false));
-        modelFields.addField(energyPvp = new BooleanModelField("energyPvp", "1V1能量挑战 | 开关", false));
+        modelFields.addField(CollectSelfEnergyType = new ChoiceModelField("CollectSelfEnergyType", "收能量球 | 方式", CollectSelfType.ALL, CollectSelfType.nickNames));
+        modelFields.addField(CollectSelfEnergyThreshold = new IntegerModelField("CollectSelfEnergyThreshold", "收能量球 | 阈值(0不限)", 0, 0, 10000));
+        modelFields.addField(pkEnergy = new BooleanModelField("pkEnergy", "Pk榜收取", false));
+        modelFields.addField(energyPvp = new BooleanModelField("energyPvp", "1V1能量挑战", false));
         modelFields.addField(pvpQuiz = new BooleanModelField("pvpQuiz", "1V1能量补给站 | 每日竞猜", true)
                 .setDependsOn("energyPvp")
                 .setDescription("在1V1能量补给站浇水若干克能量答一题换奖品；题目优先由「AI答」自定义AI作答，未配置接口地址/令牌等时自动改用百度搜索答案"));
@@ -270,9 +270,9 @@ public class AntForestV2 extends ModelTask {
         AntForestGame.addGameCenterFields(modelFields);
         modelFields.addField(CollectBombEnergyLimit = new IntegerModelField("CollectBombEnergyLimit", "单个炸弹能量大于该值收取", 0, 0, 100000));
         modelFields.addField(continuousUseCardOptions = new SelectAndCountModelField("continuousUseCardOptions", "连续兑换使用道具卡片", new LinkedHashMap<>(), CustomOption::getContinuousUseCardOptions, "请填写使用次数(每日,0不限)"));
-        modelFields.addField(autoUseShieldCard = new BooleanModelField("autoUseShieldCard", "自动续用保护罩", false));
-        modelFields.addField(continuousUseShieldHour = new IntegerModelField("continuousUseShieldHour", "自动续用保护罩(小时)", 24, 1, 168).setDependsOn("autoUseShieldCard"));
-        modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用(新规则)", false));
+        modelFields.addField(autoUseShieldCard = new BooleanModelField("autoUseShieldCard", "保护罩 | 自动续用", false));
+        modelFields.addField(continuousUseShieldHour = new IntegerModelField("continuousUseShieldHour", "保护罩 | 续用时长(小时)", 24, 1, 168).setDependsOn("autoUseShieldCard"));
+        modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用", false));
         modelFields.addField(robExpandCardPlanMode = new ChoiceModelField("robExpandCardPlanMode", "翻倍卡 | 使用方案", MultiplierCardPlanner.MODE_LONGEST, new String[]{"仅最后一张2倍", "每天2倍收尾", "最长时长"}).setDependsOn("smartUseRobExpandCard"));
         modelFields.addField(robExpandCardMaxRouteDays = new IntegerModelField("robExpandCardMaxRouteDays", "翻倍卡 | 路线最多天数(0=不限)", 0, 0, 9999).setDependsOn("smartUseRobExpandCard"));
         modelFields.addField(robExpandCardLimits = new SelectAndCountModelField("robExpandCardLimits", "翻倍卡 | 限制", AntForestProp.defaultRobExpandCardLimits(), CustomOption::getRobExpandCardLimitOptions, "每日次数或天数上限，0=使用默认值", 0, 9999).setDependsOn("smartUseRobExpandCard"));
@@ -317,13 +317,16 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(ecoLifeOptions = new SelectModelField("ecoLifeOptions", "绿色行动 | 选项", new LinkedHashSet<>(), CustomOption::getEcoLifeOptions, "光盘行动需要先手动完成一次").setDependsOn("ecoLife"));
         AntForestTeam.addFields(modelFields);
         modelFields.addField(ForestHunt = new BooleanModelField("ForestHunt", "森林寻宝", false));
-        modelFields.addField(AutoAntForestHuntTaskList = new BooleanModelField("AutoAntForestHuntTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("ForestHunt"));
-        modelFields.addField(AntForestHuntTaskList = new SelectModelField("AntForestHuntTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntForestHuntTaskList::getList).setDependsOn("AutoAntForestHuntTaskList"));
-        modelFields.addField(ForestHuntDraw = new BooleanModelField("ForestHuntDraw", "森林寻宝抽奖", false).setDependsOn("ForestHunt"));
-        modelFields.addField(ForestHuntHelp = new BooleanModelField("ForestHuntHelp", "森林寻宝助力", false).setDependsOn("ForestHunt"));
-        modelFields.addField(NORMALForestHuntHelp = new BooleanModelField("NORMALForestHuntHelp", "普通场景强制助力" + "(助力任务不在列表中时使用，如果日志显示失效请关闭)", false).setDependsOn("ForestHunt"));
-        modelFields.addField(ACTIVITYForestHuntHelp = new BooleanModelField("ACTIVITYForestHuntHelp", "活动场景强制助力" + "(同上)", false).setDependsOn("ForestHunt"));
-        modelFields.addField(ForestHuntHelpList = new SelectModelField("ForestHuntHelpList", "点击配置寻宝助力列表" + "(填写shareId中开头的22-24位字符在\"4O7FEYDgn\"前的)", new LinkedHashSet<>(), AlipayForestHunt::getList).setDependsOn("ForestHunt"));
+        modelFields.addField(AutoAntForestHuntTaskList = new BooleanModelField("AutoAntForestHuntTaskList", "森林寻宝 | 自动拉黑", true).setDependsOn("ForestHunt"));
+        modelFields.addField(AntForestHuntTaskList = new SelectModelField("AntForestHuntTaskList", "森林寻宝 | 黑名单列表", new LinkedHashSet<>(), AlipayAntForestHuntTaskList::getList).setDependsOn("AutoAntForestHuntTaskList"));
+        modelFields.addField(ForestHuntDraw = new BooleanModelField("ForestHuntDraw", "森林寻宝 | 抽奖", false).setDependsOn("ForestHunt"));
+        modelFields.addField(ForestHuntHelp = new BooleanModelField("ForestHuntHelp", "森林寻宝 | 助力好友", false).setDependsOn("ForestHunt"));
+        modelFields.addField(NORMALForestHuntHelp = new BooleanModelField("NORMALForestHuntHelp", "森林寻宝 | 普通场景强制助力", false)
+                .setDescription("助力任务不在列表时使用；日志显示失效请关闭").setDependsOn("ForestHunt"));
+        modelFields.addField(ACTIVITYForestHuntHelp = new BooleanModelField("ACTIVITYForestHuntHelp", "森林寻宝 | 活动场景强制助力", false)
+                .setDescription("助力任务不在列表时使用；日志显示失效请关闭").setDependsOn("ForestHunt"));
+        modelFields.addField(ForestHuntHelpList = new SelectModelField("ForestHuntHelpList", "森林寻宝 | 助力好友列表", new LinkedHashSet<>(), AlipayForestHunt::getList,
+                "填 shareId 中 4O7FEYDgn 之前的 22-24 位字符").setDependsOn("ForestHunt"));
         AntForestDress.addFields(modelFields);
         return modelFields;
     }

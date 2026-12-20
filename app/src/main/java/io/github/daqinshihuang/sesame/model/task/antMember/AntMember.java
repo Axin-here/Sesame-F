@@ -135,7 +135,8 @@ public class AntMember extends BaseAntMember {
     private BooleanModelField merchantSignIn;
     private BooleanModelField merchantKMDK;
 
-    /** 蚂蚁保障：安心豆签到、兑换与保障金领取 */
+    /** 蚂蚁保障：父开关，控制下面四路动作是否执行 */
+    private BooleanModelField insGroup;
     private BooleanModelField insBeanSignIn;
     private BooleanModelField insBeanExchangeBubbleBoost;
     private BooleanModelField insBeanExchangeGoldenTicket;
@@ -153,22 +154,23 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(AutoAntMemberAdTaskList = new BooleanModelField("AutoAntMemberAdTaskList", "会员广告任务 | 自动黑名单", true).setDependsOn("AntMemberAdTask"));
         modelFields.addField(AntMemberAdTaskList = new SelectModelField("AntMemberAdTaskList", "会员广告任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberAdTaskList::getList).setDependsOn("AutoAntMemberAdTaskList"));
         modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false));
-        modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList,
+        // 会员积分：父开关统一控制「秒杀兑换」下的商品、时间点与刷新节奏，避免平铺一长串
+        modelFields.addField(memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "会员积分 | 秒杀兑换", true));
+        modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 秒杀商品", new LinkedHashSet<>(), MemberBenefit::getList,
                 "只列 10 点/20 点限量需抢的商品，勾选顺序即整点秒杀顺序；列表为空时点选择页顶部「刷新权益库」")
                 .setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "整点秒杀", true));
-        memberSecKillSilence = new BooleanModelField("memberSecKillSilence", "秒杀静默", false);
+        modelFields.addField(memberPointExchangeExtraList = new SelectModelField("memberPointExchangeExtraList", "会员积分 | 补充商品", new LinkedHashSet<>(), MemberBenefit::getAllList,
+                "秒杀商品里没出现的可按名称搜索勾选，排在秒杀商品之后")
+                .setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberSecKillAtTen = new BooleanModelField("memberSecKillAtTen", "会员积分 | 10 点", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberSecKillAtTwenty = new BooleanModelField("memberSecKillAtTwenty", "会员积分 | 20 点", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 自定义时间点(可留空)", "").setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberSecKillBurstYield = new BooleanModelField("memberSecKillBurstYield", "会员积分 | 暂停其他任务", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeStockRefresh = new StringModelField("memberPointExchangeStockRefresh", "会员积分 | 库存刷新(前秒,后秒,间隔秒；只填间隔也行)", "30,180,10")
+                .setDependsOn("memberPointExchangeSecKill"));
+        memberSecKillSilence = new BooleanModelField("memberSecKillSilence", "会员积分 | 秒杀静默", false);
         memberSecKillSilence.setDescription("秒杀成功后自动开启，7 天内暂停积分秒杀");
         modelFields.addField(memberSecKillSilence.setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberSecKillAtTen = new BooleanModelField("memberSecKillAtTen", "整点秒杀 | 10 点", true).setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberSecKillAtTwenty = new BooleanModelField("memberSecKillAtTwenty", "整点秒杀 | 20 点", true).setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "整点秒杀 | 自定义时间点(可留空)", "").setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberPointExchangeExtraList = new SelectModelField("memberPointExchangeExtraList", "会员积分 | 额外兑换商品", new LinkedHashSet<>(), MemberBenefit::getAllList,
-                "权益列表里没出现的商品可在这里按名称搜索勾选，同样作为整点秒杀候选")
-                .setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberSecKillBurstYield = new BooleanModelField("memberSecKillBurstYield", "整点秒杀 | 暂停其他任务", true).setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberPointExchangeStockRefresh = new StringModelField("memberPointExchangeStockRefresh", "整点秒杀 | 库存刷新(前秒,后秒,间隔秒；只填间隔也行)", "30,180,10")
-                .setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 领取", false));
         modelFields.addField(AutoMemberCreditSesameTaskList = new BooleanModelField("AutoMemberCreditSesameTaskList", "芝麻粒任务 | 自动黑名单", true).setDependsOn("collectSesame"));
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList).setDependsOn("AutoMemberCreditSesameTaskList"));
@@ -180,23 +182,25 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(sesameAlchemy = new BooleanModelField("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", false));
         modelFields.addField(sesameAlchemySign = new BooleanModelField("sesameAlchemySign", "芝麻炼金 | 签到", false));
         modelFields.addField(pointTreasureBox = new BooleanModelField("pointTreasureBox", "芝麻积分 | 宝箱", false));
-        modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票 | 开启", false));
+        modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票", false));
         modelFields.addField(enableGoldTicketSign = new BooleanModelField("enableGoldTicketSign", "黄金票 | 签到", false).setDependsOn("enableGoldTicketTask"));
         modelFields.addField(enableGoldTicketConsume = new BooleanModelField("enableGoldTicketConsume", "黄金票 | 提取", false).setDependsOn("enableGoldTicketTask"));
         modelFields.addField(enableGoldTicketBrowse = new BooleanModelField("enableGoldTicketBrowse", "黄金票 | 任务", false).setDependsOn("enableGoldTicketTask"));
         modelFields.addField(AutoGoldTicketTaskList = new BooleanModelField("AutoGoldTicketTaskList", "黄金票任务 | 自动黑名单", true).setDependsOn("enableGoldTicketBrowse"));
         modelFields.addField(GoldTicketTaskList = new SelectModelField("GoldTicketTaskList", "黄金票任务 | 黑名单列表", new LinkedHashSet<>(), AlipayGoldTicketTaskList::getList).setDependsOn("AutoGoldTicketTaskList"));
-        modelFields.addField(welfareFund = new BooleanModelField("welfareFund", "福利金 | 开启", false));
+        modelFields.addField(welfareFund = new BooleanModelField("welfareFund", "福利金", false));
         modelFields.addField(welfareFundSign = new BooleanModelField("welfareFundSign", "福利金 | 签到", true).setDependsOn("welfareFund"));
         modelFields.addField(welfareFundTask = new BooleanModelField("welfareFundTask", "福利金 | 任务", true).setDependsOn("welfareFund"));
         modelFields.addField(AutoWelfareFundTaskList = new BooleanModelField("AutoWelfareFundTaskList", "福利金任务 | 自动黑名单", true).setDependsOn("welfareFundTask"));
         modelFields.addField(WelfareFundTaskList = new SelectModelField("WelfareFundTaskList", "福利金任务 | 黑名单列表", new LinkedHashSet<>(), AlipayWelfareFundTaskList::getList).setDependsOn("AutoWelfareFundTaskList"));
         modelFields.addField(merchantSignIn = new BooleanModelField("merchantSignIn", "商家服务 | 签到", false));
         modelFields.addField(merchantKMDK = new BooleanModelField("merchantKMDK", "商家服务 | 开门打卡", false));
-        modelFields.addField(insBeanSignIn = new BooleanModelField("insBeanSignIn", "蚂蚁保障 | 安心豆签到", false));
-        modelFields.addField(insBeanExchangeBubbleBoost = new BooleanModelField("insBeanExchangeBubbleBoost", "蚂蚁保障 | 安心豆兑换时光加速器", false));
-        modelFields.addField(insBeanExchangeGoldenTicket = new BooleanModelField("insBeanExchangeGoldenTicket", "蚂蚁保障 | 安心豆兑换黄金票", false));
-        modelFields.addField(insGainSumInsured = new BooleanModelField("insGainSumInsured", "蚂蚁保障 | 保障金领取", false));
+        // 蚂蚁保障：四路动作原来平铺在同一页，收进一个父开关，展开后仍是各自独立开关
+        modelFields.addField(insGroup = new BooleanModelField("insGroup", "蚂蚁保障", true));
+        modelFields.addField(insBeanSignIn = new BooleanModelField("insBeanSignIn", "蚂蚁保障 | 安心豆签到", false).setDependsOn("insGroup"));
+        modelFields.addField(insBeanExchangeBubbleBoost = new BooleanModelField("insBeanExchangeBubbleBoost", "蚂蚁保障 | 安心豆兑换时光加速器", false).setDependsOn("insGroup"));
+        modelFields.addField(insBeanExchangeGoldenTicket = new BooleanModelField("insBeanExchangeGoldenTicket", "蚂蚁保障 | 安心豆兑换黄金票", false).setDependsOn("insGroup"));
+        modelFields.addField(insGainSumInsured = new BooleanModelField("insGainSumInsured", "蚂蚁保障 | 保障金领取", false).setDependsOn("insGroup"));
         return modelFields;
     }
     
@@ -309,9 +313,9 @@ public class AntMember extends BaseAntMember {
                     }
                 }
             }
-            // 蚂蚁保障：安心豆签到/兑换、保障金领取
-            if (insBeanSignIn.getValue() || insBeanExchangeBubbleBoost.getValue()
-                    || insBeanExchangeGoldenTicket.getValue() || insGainSumInsured.getValue()) {
+            // 蚂蚁保障：安心豆签到/兑换、保障金领取（父开关关闭时整块不做）
+            if (insGroup.getValue() && (insBeanSignIn.getValue() || insBeanExchangeBubbleBoost.getValue()
+                    || insBeanExchangeGoldenTicket.getValue() || insGainSumInsured.getValue())) {
                 Set<String> insuranceTasks = new HashSet<>();
                 if (insBeanSignIn.getValue()) {
                     insuranceTasks.add("beanSignIn");
