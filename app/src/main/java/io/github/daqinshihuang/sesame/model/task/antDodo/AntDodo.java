@@ -110,8 +110,10 @@ public class AntDodo extends ModelTask {
 
     /**
      * 神奇物种信息记录(信息记录): 当前图鉴/抽卡余量/收集成就/勋章等级, 读不到的字段以空格占位, 随物种模块执行
+     *
+     * @return false 表示宿主会话不可用（接口返回空应答），此时后续接口也必然失败，调用方应整模块跳过
      */
-    private void dodoInfo() {
+    private boolean dodoInfo() {
         String bookName = "";
         String endDate = "";
         Integer totalCount = null;
@@ -126,7 +128,13 @@ public class AntDodo extends ModelTask {
         Integer expPoint = null;
         Integer totalExp = null;
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
+            String homeRes = AntDodoRpcCall.homePage();
+            // 宿主会话不可用（未授权/换 token 失败）时接口返回空串：
+            // 继续逐个调用只会刷一串 err，这里直接判定整模块本轮跳过
+            if (homeRes == null || homeRes.trim().isEmpty()) {
+                return false;
+            }
+            JSONObject jo = new JSONObject(homeRes);
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject data = jo.getJSONObject("data");
                 JSONObject animalBook = data.optJSONObject("animalBook");
@@ -160,8 +168,10 @@ public class AntDodo extends ModelTask {
                 }
             }
         } catch (Throwable t) {
+            // 主页应答都解析不了，说明会话/网关已经不可用，后面的接口不必再打
             Log.error(TAG, "dodoInfo homePage err:");
             Log.printStackTrace(TAG, t);
+            return false;
         }
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.queryMyAchievement());
@@ -285,6 +295,7 @@ public class AntDodo extends ModelTask {
             }
         }
         Log.info("神奇物种🦕[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "]图鉴[" + bookName + "](" + endDate + "止)卡片" + Log.n(totalCount) + "(神奇" + Log.n(magicCount) + "/稀有" + Log.n(rareCount) + "/普通" + Log.n(commonCount) + ")已集" + (collectProgress.isEmpty() ? " " : collectProgress) + "持卡共" + Log.n(cardTotalNum) + "张今日剩余抽卡" + Log.n(leftFreeQuota) + ";累计收集" + Log.n(collectedCount) + "勋章" + Log.n(allMedalCount) + "(图鉴" + Log.n(bookMedalCount) + ");[" + medalName + "]经验" + Log.n(expPoint) + "/" + Log.n(totalExp) + ";");
+        return true;
     }
 
     // 图鉴列表分页查询：服务器偶发SYSTEM_ERROR(retryable=true)，逐次退避最多重试3次
@@ -322,9 +333,12 @@ public class AntDodo extends ModelTask {
                 Status.flagToday("BlackList::initAntDodo");
             }
 
+            // 会话探活 + 信息记录：会话不可用时整模块跳过，只留一条结果，不再逐个接口刷 err
+            if (!dodoInfo()) {
+                Log.record("神奇物种⚠️宿主会话不可用，本轮跳过");
+                return;
+            }
             collect();
-            // 神奇物种信息记录：当前图鉴/抽卡余量/收集成就/勋章等级（移植自 GR）
-            dodoInfo();
             if (dodoTaskList.getValue()) {
                 taskList();
             }

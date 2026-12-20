@@ -101,6 +101,17 @@ public final class ServerGuard {
             "alipay.antforest.forest.h5.fillUserRobFlag",
             "alipay.antmember.forest.h5.collectEnergy"));
 
+    /**
+     * 业务状态码：文案里可能带「服务器开小差…请稍后再试」这类字样，但语义是「当前状态做不了」，
+     * 不是服务端限流。不排除的话，保护地节点错位连发 3 次就会命中 THROTTLE 成串判定、
+     * 把整轮任务暂停 10 分钟（实机日志 23:27:34 即由此触发）。
+     */
+    private static final Set<String> BUSINESS_STATE_CODES = new HashSet<>(Arrays.asList(
+            "USER_PATROL_CURRENT_NODE_DIFFERENT",
+            "RAIN_ENERGY_GRANTED_CHANCE_NOT_ENOUGH",
+            "AE13116030004263",
+            "2600000021"));
+
     private static final long VERIFY_LOG_GAP_MS = 30 * 60_000L;
     private static final long THROTTLE_LOG_GAP_MS = 10 * 60_000L;
     private static final long BUSY_LOG_GAP_MS = 10 * 60_000L;
@@ -142,6 +153,11 @@ public final class ServerGuard {
         }
         if ("400000040".equals(code)) {
             return Kind.UNSUPPORTED;
+        }
+        // 业务状态码先出队：这类应答的文案常带「请稍后再试」，不能参与下面的限流文本匹配
+        if (BUSINESS_STATE_CODES.contains(code)
+                || BUSINESS_STATE_CODES.contains(jo.optString("resultCode", "").trim())) {
+            return Kind.NONE;
         }
         // 成功应答里也可能出现「风险测评」「验证码」等字样，只有失败应答才参与风控分类
         boolean failed = !jo.optBoolean("success", false) && !jo.optBoolean("isSuccess", false)

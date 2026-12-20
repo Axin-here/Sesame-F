@@ -57,6 +57,9 @@ public final class AntForestPatrol {
     private static final int MAX_PATROL_ROUNDS = 100;
     private static final int MAX_MONOPOLY_TASK_ROUNDS = 100;
 
+    /** 服务端判定「当前巡护节点已经变了」：本次请求作废，重发同一节点只会得到同样的应答 */
+    private static final String PATROL_NODE_CHANGED = "USER_PATROL_CURRENT_NODE_DIFFERENT";
+
     private static BooleanModelField protectionGroup;
     private static BooleanModelField userPatrol;
     private static BooleanModelField monopolyGroup;
@@ -260,6 +263,12 @@ public final class AntForestPatrol {
                     if (leftChance > 0) {
                         jo = new JSONObject(AntForestRpcCall.patrolGo(currentNode, patrolId));
                         TimeUtil.sleep(500);
+                        // 节点已被推进（含服务端回放）：同一节点再发只会得到同样的应答，
+                        // 重试既推进不了，还会被误判成限流，直接结束本轮、下次重新拉状态
+                        if (PATROL_NODE_CHANGED.equals(jo.optString("resultCode"))) {
+                            Log.record("巡护⚖️节点已变化，本轮结束");
+                            break th;
+                        }
                         patrolKeepGoing(jo.toString(), currentNode, patrolId);
                         continue;
                     } else if (leftStep >= 2000 && usedStep < 10000) {
@@ -298,6 +307,11 @@ public final class AntForestPatrol {
                     current = AntForestRpcCall.patrolKeepGoing(nodeIndex, patrolId, "image");
                 }
                 JSONObject jo = new JSONObject(current);
+                // 节点过期：放弃本次前行，交给下一轮重新拉取巡护状态，不再重发同一请求
+                if (PATROL_NODE_CHANGED.equals(jo.optString("resultCode"))) {
+                    Log.i(TAG, "巡护⚖️节点已变化，停止前行");
+                    return;
+                }
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     return;
                 }

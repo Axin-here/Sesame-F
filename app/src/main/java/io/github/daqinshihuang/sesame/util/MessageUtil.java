@@ -136,6 +136,10 @@ public class MessageUtil {
                 case "B_USER_SHOP_OPENING":      // 摆摊：已在营业中
                 case "10000801":                 // 财资凭证点数不足
                 case "MAP_BRANCH_STATUS_WRONG":  // 地图分支已变化，下一轮重试
+                case "AE13116030004263":         // 蚂蚁保障：当前账号没有生效中的合约条款
+                case "2600000021":               // 森林寻宝：账号资产不足，兑换不了
+                case "USER_PATROL_CURRENT_NODE_DIFFERENT":   // 保护地：节点已被推进，本轮状态过期
+                case "RAIN_ENERGY_GRANTED_CHANCE_NOT_ENOUGH": // 能量雨：今日机会已用完
                     return true;
                 default:
             }
@@ -143,6 +147,11 @@ public class MessageUtil {
         for (String field : FAIL_TEXT_FIELDS) {
             String text = jo.optString(field, "");
             if (text.contains("次数超过限制") || text.contains("已全部满额")) {
+                return true;
+            }
+            // 上面这些业务码的文案兜底：字段名各接口不统一，缺码时按文案同样归为常态
+            if (text.contains("有效的合约条款不存在") || text.contains("用户资产不足")
+                    || text.contains("暂无可用机会")) {
                 return true;
             }
             // 关系/幂等类常态返回：非好友、已打卡、小鸡已起床、未绑定淘宝等，均非程序故障
