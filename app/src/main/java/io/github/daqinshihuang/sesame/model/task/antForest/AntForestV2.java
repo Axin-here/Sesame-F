@@ -235,7 +235,7 @@ public class AntForestV2 extends ModelTask {
         // 风控降速按账号落盘：命中自动升档、无命中自然衰减，这是默认的自动状态。
         // 只有打开「手动结束风控」后，下面才会展开降档面板，避免误点把保护机制关掉。
         modelFields.addField(forestThrottleManual = new BooleanModelField("forestThrottleManual",
-                "风控降速 | 手动结束风控", false)
+                "风控降速", false)
                 .setDescription("关闭即默认自动状态：命中风控自动升档，10 分钟无命中降一级，30 分钟干净回满速；打开后才能手动结束风控。"));
         modelFields.addField(new RiskThrottleModelField("forestThrottleEnd", "结束风控",
                 () -> ForestCollectThrottle.level(UserIdMap.getCurrentUid()),
@@ -269,7 +269,7 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(retryInterval = new IntegerModelField("retryInterval", "重试间隔(毫秒)", 1000, 0, 10000));
         AntForestGame.addGameCenterFields(modelFields);
         modelFields.addField(CollectBombEnergyLimit = new IntegerModelField("CollectBombEnergyLimit", "单个炸弹能量大于该值收取", 0, 0, 100000));
-        modelFields.addField(continuousUseCardOptions = new SelectAndCountModelField("continuousUseCardOptions", "连续兑换使用道具卡片", new LinkedHashMap<>(), CustomOption::getContinuousUseCardOptions, "请填写使用次数(每日,0不限)"));
+        modelFields.addField(continuousUseCardOptions = new SelectAndCountModelField("continuousUseCardOptions", "连续兑换道具卡", new LinkedHashMap<>(), CustomOption::getContinuousUseCardOptions, "请填写使用次数(每日,0不限)"));
         modelFields.addField(autoUseShieldCard = new BooleanModelField("autoUseShieldCard", "保护罩 | 自动续用", false));
         modelFields.addField(continuousUseShieldHour = new IntegerModelField("continuousUseShieldHour", "保护罩 | 续用时长(小时)", 24, 1, 168).setDependsOn("autoUseShieldCard"));
         modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用", false));
@@ -310,9 +310,9 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(readForest = new BooleanModelField("readForest", "无纸阅读", false));
         modelFields.addField(youthPrivilegeGroup = new BooleanModelField("youthPrivilegeGroup", "青春特权", false));
         modelFields.addField(youthPrivilege = new BooleanModelField("youthPrivilege", "青春特权 | 森林道具", false).setDependsOn("youthPrivilegeGroup"));
-        modelFields.addField(youthPrivilegeSignIn = new BooleanModelField("youthPrivilegeSignIn", "青春特权 | 签到青春豆", false).setDependsOn("youthPrivilegeGroup"));
-        modelFields.addField(youthPrivilegeTask = new BooleanModelField("youthPrivilegeTask", "青春特权 | 青春任务", false).setDependsOn("youthPrivilegeGroup"));
-        modelFields.addField(youthPrivilegeDraw = new BooleanModelField("youthPrivilegeDraw", "青春特权 | 青春豆十连抽", false).setDependsOn("youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeSignIn = new BooleanModelField("youthPrivilegeSignIn", "青春特权 | 签到", false).setDependsOn("youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeTask = new BooleanModelField("youthPrivilegeTask", "青春特权 | 任务", false).setDependsOn("youthPrivilegeGroup"));
+        modelFields.addField(youthPrivilegeDraw = new BooleanModelField("youthPrivilegeDraw", "青春特权 | 十连抽", false).setDependsOn("youthPrivilegeGroup"));
         modelFields.addField(ecoLife = new BooleanModelField("ecoLife", "绿色行动 | 开启", false));
         modelFields.addField(ecoLifeOptions = new SelectModelField("ecoLifeOptions", "绿色行动 | 选项", new LinkedHashSet<>(), CustomOption::getEcoLifeOptions, "光盘行动需要先手动完成一次").setDependsOn("ecoLife"));
         AntForestTeam.addFields(modelFields);

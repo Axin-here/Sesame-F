@@ -96,9 +96,9 @@ public class AntOcean extends ModelTask {
         modelFields.addField(exchangeUniversalPiece = new BooleanModelField("exchangeUniversalPiece", "万能拼图 | 制作", false));
         modelFields.addField(useUniversalPiece = new BooleanModelField("useUniversalPiece", "万能拼图 | 使用", false));
         modelFields.addField(replica = new BooleanModelField("replica", "潘多拉海域", false));
-        modelFields.addField(antfishEnable = new BooleanModelField("antfishEnable", "海洋摸鱼 | 开启摸鱼", false));
-        modelFields.addField(antfishAppraise = new BooleanModelField("antfishAppraise", "海洋摸鱼|点赞30次", false).setDependsOn("antfishEnable"));
-        modelFields.addField(antfishCollectAppraise = new BooleanModelField("antfishCollectAppraise", "海洋摸鱼|点赞收取", false).setDependsOn("antfishEnable"));
+        modelFields.addField(antfishEnable = new BooleanModelField("antfishEnable", "海洋摸鱼 | 开启", false));
+        modelFields.addField(antfishAppraise = new BooleanModelField("antfishAppraise", "海洋摸鱼 | 点赞30次", false).setDependsOn("antfishEnable"));
+        modelFields.addField(antfishCollectAppraise = new BooleanModelField("antfishCollectAppraise", "海洋摸鱼 | 点赞收取", false).setDependsOn("antfishEnable"));
         modelFields.addField(antfishAutoTask = new BooleanModelField("antfishAutoTask", "海洋摸鱼 | 摸鱼任务", false).setDependsOn("antfishEnable"));
         modelFields.addField(AutoAntOceanFishBlackList = new BooleanModelField("AutoAntOceanFishBlackList", "海洋摸鱼 | 自动黑名单", true).setDependsOn("antfishAutoTask"));
         modelFields.addField(AntOceanFishBlackList = new SelectModelField("AntOceanFishBlackList", "摸鱼任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOceanFishBlackList::getList).setDependsOn("AutoAntOceanFishBlackList"));

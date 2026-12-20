@@ -108,7 +108,7 @@ public final class AntForestGame {
     public static void addEnergyRainFields(ModelFields modelFields) {
         modelFields.addField(energyRain = new BooleanModelField("energyRain", "收集能量雨", false));
         modelFields.addField(giveEnergyRainList = new SelectModelField("giveEnergyRainList", "赠送能量雨好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("energyRain"));
-        modelFields.addField(useEnergyRainLimit = new BooleanModelField("useEnergyRainLimit", "兑换使用限时能量雨卡", false));
+        modelFields.addField(useEnergyRainLimit = new BooleanModelField("useEnergyRainLimit", "兑换限时能量雨卡", false));
     }
 
     /** 拼手速是否为「关闭」模式：主类据此决定要不要关掉服务端的强制弹窗。 */
