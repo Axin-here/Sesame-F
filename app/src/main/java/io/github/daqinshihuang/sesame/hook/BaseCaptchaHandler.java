@@ -308,7 +308,7 @@ public abstract class BaseCaptchaHandler {
                     + ",'" + candidate[2] + "')]";
             try {
                 SimpleViewImage match = SimplePageManager.tryGetTopView(xpath);
-                if (match != null) {
+                if (looksLikeSlideText(match)) {
                     return match;
                 }
             } catch (Exception e) {
@@ -318,8 +318,11 @@ public abstract class BaseCaptchaHandler {
                 try {
                     java.util.List<SimpleViewImage> results =
                             SimpleXpathParser.evaluate(activityRoot, xpath);
-                    if (!results.isEmpty()) {
-                        return results.get(0);
+                    for (SimpleViewImage result : results) {
+                        // 解析器退化时会返回整组视图，这里按真实文案再筛一遍
+                        if (looksLikeSlideText(result)) {
+                            return result;
+                        }
                     }
                 } catch (Exception e) {
                     Log.record("滑动验证⚠️回退 Activity 根视图查找验证码文本失败:" + e);
@@ -336,6 +339,27 @@ public abstract class BaseCaptchaHandler {
             }
         }
         return null;
+    }
+
+    /**
+     * 命中的节点是否真的是滑块提示文案。
+     * <p>网页标题、站点说明这类短文本也带 content-desc，一旦查询退化就会被当成验证锚点，
+     * 结果是在普通页面上反复「找到验证文本 → 找不到滑块 → 重试」。这里按关键词和长度再卡一道。
+     */
+    private static boolean looksLikeSlideText(SimpleViewImage node) {
+        if (node == null) {
+            return false;
+        }
+        String text = node.getText();
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        // 真实提示语都很短（如「向右滑动验证」「请按住滑块拖动到最右」），过长的直接排除
+        if (trimmed.isEmpty() || trimmed.length() > 20) {
+            return false;
+        }
+        return trimmed.contains("滑动") || trimmed.contains("拖动") || trimmed.contains("滑块");
     }
 
     /**

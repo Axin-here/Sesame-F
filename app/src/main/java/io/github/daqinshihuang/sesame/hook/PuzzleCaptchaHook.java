@@ -149,7 +149,7 @@ public final class PuzzleCaptchaHook {
     private static final int SLIDER_READY_MAX_POLLS_SHOWING = 15; // ~3s
     /** 窗口未显示（isShowing 始终为 false 的异常弹窗 / 异步 show）：只给较短窗口，
      *  避免每个弹窗空等 5 秒；整轮上千次会累加成数小时，占掉整轮 15% 以上。 */
-    private static final int SLIDER_READY_MAX_POLLS_NOT_SHOWING = 5; // ~1s
+    private static final int SLIDER_READY_MAX_POLLS_NOT_SHOWING = 15; // ~3s：宿主异步 show，1 秒常常等不到
     private static final Map<Object, Long> sLastDirectSubmitAt =
             Collections.synchronizedMap(new WeakHashMap<>());
     /** 正在等待视图就绪的弹窗，防止 show() 多次回调时重复排队。 */

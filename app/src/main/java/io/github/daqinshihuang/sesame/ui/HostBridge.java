@@ -169,6 +169,14 @@ public final class HostBridge {
     private static final int CONFIG_PUSH_MAX_CHARS = 700_000;
 
     /**
+     * 整包推送的串行锁。
+     * <p>onPause 推送、保存后推送、导入后推送可能同时进入；每轮分片之间要 sleep 1.3 秒，
+     * 一旦两轮交错，宿主按 total 收片就会撞上 1 秒频控丢片、把两轮的分片拼成半份配置，
+     * 表现是「配置推了但没生效」。这里让它们排队。
+     */
+    private static final Object CONFIG_PUSH_LOCK = new Object();
+
+    /**
      * 把共享目录里的配置文件整包推给宿主。
      * <p>Android 17 上宿主进程可能完全读写不了 {@code Android/media/<宿主>/sesame-F}
      * （议题 #7），本 App 有「所有文件访问」可以正常读，这里代读后经广播交给宿主，
@@ -214,6 +222,14 @@ public final class HostBridge {
         if (token == null) {
             return false;
         }
+        // 分片推送必须独占：并发进来的另一轮会把分片交错发出去，宿主收不齐就会丢配置
+        synchronized (CONFIG_PUSH_LOCK) {
+            return pushConfigLocked(app, userId, exec, token);
+        }
+    }
+
+    /** 真正执行一次整包/分片推送；调用方必须持有 {@link #CONFIG_PUSH_LOCK}。 */
+    private static boolean pushConfigLocked(Context app, String userId, boolean exec, String token) {
         try {
             org.json.JSONObject files = new org.json.JSONObject();
             int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);

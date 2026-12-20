@@ -3225,6 +3225,11 @@ public class ApplicationHook {
             int part = root.optInt("part", 1);
             int total = root.optInt("total", 1);
             if (total > 1) {
+                // 新一轮从 #1 开始：丢掉上一轮没发完的残留分片，
+                // 否则两轮的分片会拼成半新半旧的配置
+                if (part <= 1) {
+                    pendingPushedFiles.clear();
+                }
                 // 分片：前几片只暂存，收齐最后一片再一次性写入
                 java.util.Iterator<String> partKeys = files.keys();
                 while (partKeys.hasNext()) {

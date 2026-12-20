@@ -35,6 +35,8 @@ public class SimplePageManager {
     private static ClassLoader mClassLoader;
     /** 顶层 Activity 只持弱引用：静态强引用会把已销毁的 Activity 一直留到进程结束 */
     private static WeakReference<Activity> topActivityRef;
+    /** 宿主是否仍在前台：退到桌面后必须停掉验证链，否则会对着后台的旧视图空转 */
+    private static volatile boolean appResumed;
     
     private static final ConcurrentHashMap<String, ActivityFocusHandler> activityFocusHandlerMap = new ConcurrentHashMap<>();
     
@@ -242,11 +244,31 @@ public class SimplePageManager {
                         protected void beforeHookedMethod(MethodHookParam param) {
                             Activity activity = (Activity) param.args[0];
                             topActivityRef = new WeakReference<>(activity);
+                            appResumed = true;
                             if (mContextRef == null || mContextRef.get() == null) {
                                 mContextRef = new WeakReference<>(activity.getApplicationContext());
                             }
                             mClassLoader = activity.getClassLoader();
                             triggerActivity();
+                        }
+                    }
+            );
+            // 退到桌面时 Activity 会 pause：这里必须把前台标记清掉。
+            // 原先只记 resume 不清 pause，宿主早已在后台，验证链却仍按前台继续跑，
+            // 用户切到桌面滑动时看到的就是模块还在反复取视图、反复失败。
+            CompatHelpers.findAndHookMethod(
+                    Application.class,
+                    "dispatchActivityPaused",
+                    Activity.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            Activity activity = (Activity) param.args[0];
+                            WeakReference<Activity> ref = topActivityRef;
+                            if (ref != null && ref.get() == activity) {
+                                appResumed = false;
+                                topActivityRef = null;
+                            }
                         }
                     }
             );
@@ -438,6 +460,13 @@ public class SimplePageManager {
             final ActivityFocusHandler activityFocusHandler,
             final int triggerCount
     ) {
+        // 宿主已经退到后台（或页面已销毁）：这条链没有意义，直接按“已处理”结束，
+        // 避免在后台继续遍历视图、截图、派发手势。
+        if (!appResumed || activity.isFinishing()
+                || (android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+            onAttemptFinished(activity, activityFocusHandler, triggerCount, true);
+            return;
+        }
         SimpleViewImage root = null;
         try {
             View decorView = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
@@ -511,6 +540,6 @@ public class SimplePageManager {
 
     // Sesame-F 兼容：移植的滑块/账号限制 Hook 查询宿主前后台状态。
     public static boolean isAppForeground() {
-        return topActivityRef != null && topActivityRef.get() != null;
+        return appResumed && topActivityRef != null && topActivityRef.get() != null;
     }
 }
