@@ -25,8 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlipToBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.runtime.Composable
@@ -54,10 +54,12 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.daqinshihuang.sesame.entity.IdAndName
 import io.github.daqinshihuang.sesame.entity.KVNode
+import io.github.daqinshihuang.sesame.entity.MemberBenefit
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.MessageUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.CooperationIdMap
+import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
@@ -199,7 +201,9 @@ fun SelectionEditContent(
         }
         Triple(options, ids, initialCounts)
     }
-    val options = initialState.first
+    // 手动添加的条目（目前仅会员权益库）：追加进候选列表并自动勾选，退出时随勾选一起落盘
+    var manualOptions by remember { mutableStateOf(listOf<IdAndName>()) }
+    val options = initialState.first + manualOptions
     val selectedIds = initialState.second
     val initialCounts = initialState.third
 
@@ -292,7 +296,8 @@ fun SelectionEditContent(
                 )
             } else {
             LogTopBar(
-                title = field.name ?: "",
+                // 顶栏只显示简略名：「会员积分 | 权益列表」→「权益列表」，配置项里仍保留完整层级名
+                title = field.name?.substringAfterLast("|")?.trim() ?: "",
                 // 无改动时静默退出，不再提示"没有未保存的更改"
                 onBack = { activity.saveAndFinish() },
                 actions = {
@@ -340,18 +345,19 @@ fun SelectionEditContent(
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
-                        top.yukonga.miuix.kmp.basic.IconButton(onClick = {
-                            // 取消本次操作：恢复进入时的勾选快照，不写盘并退出
-                            sel = selectedIds
-                            counts = selectedIds.associateWith { initialCounts[it] ?: defaultCount }
-                            dirty = false
-                            activity.saveAndFinish()
-                        }) {
-                            top.yukonga.miuix.kmp.basic.Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "取消",
-                                tint = MiuixTheme.colorScheme.onBackground
-                            )
+                        // 权益库由支付宝进程拉取：刷新挪到顶栏图标，原位置留给「手动添加」卡片。
+                        // 原「取消」叉与左上角返回功能重叠，已移除（返回即保存并退出）。
+                        if (isMemberBenefitList) {
+                            top.yukonga.miuix.kmp.basic.IconButton(onClick = {
+                                HostBridge.send(activity, "memberExchange", null, "fetch", null, false)
+                                ToastUtil.show(activity, "已请求刷新权益库，请稍候重新进入本页")
+                            }) {
+                                top.yukonga.miuix.kmp.basic.Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "刷新权益库",
+                                    tint = MiuixTheme.colorScheme.onBackground
+                                )
+                            }
                         }
                     }
                 }
@@ -391,27 +397,68 @@ fun SelectionEditContent(
                     )
                 }
             }
-            // 会员权益库同样由宿主进程拉取：列表为空时先刷新，不必等到第二天的会员任务
+            // 会员权益库：原「刷新权益库」按钮已挪到顶栏刷新图标，这里改为常驻「手动添加」卡片。
+            // 权益库为空时也能手动补条目：名称 + 权益 ID，添加后立即入列并自动勾选；
+            // 兑换时若缺 itemId/strategyType 等详情，会按权益 ID 自动向服务端补全，无需手填。
             if (isMemberBenefitList) {
-                Row(
+                var manualName by remember { mutableStateOf("") }
+                var manualId by remember { mutableStateOf("") }
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 4.dp)
+                        .clip(GlassCardShape)
+                        .background(liquidGlassCardBrush(), GlassCardShape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     top.yukonga.miuix.kmp.basic.Text(
-                        "权益库在支付宝进程拉取，列表为空时先点刷新",
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.weight(1f)
+                        "手动添加",
+                        fontSize = 14.sp,
+                        color = MiuixTheme.colorScheme.onBackground
                     )
-                    TextButton(
-                        text = "刷新权益库",
-                        onClick = {
-                            HostBridge.send(activity, "memberExchange", null, "fetch", null, false)
-                            ToastUtil.show(activity, "已请求刷新权益库，请稍候重新进入本页")
-                        }
+                    top.yukonga.miuix.kmp.basic.Text(
+                        "权益库为空时可手动补条目：填商品名称与权益 ID，添加后即入列并勾选",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
+                    top.yukonga.miuix.kmp.basic.TextField(
+                        value = manualName,
+                        onValueChange = { manualName = it },
+                        label = "商品名称",
+                        colors = liquidTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    top.yukonga.miuix.kmp.basic.TextField(
+                        value = manualId,
+                        onValueChange = { manualId = it },
+                        label = "权益 ID（benefitId）",
+                        colors = liquidTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(
+                            text = "添加",
+                            onClick = {
+                                val id = manualId.trim()
+                                val name = manualName.trim().ifEmpty { id }
+                                when {
+                                    id.isEmpty() -> ToastUtil.show(activity, "请填写权益 ID")
+                                    options.any { it.id == id } -> ToastUtil.show(activity, "该权益已在列表中")
+                                    else -> {
+                                        MemberBenefitIdMap.load(userId ?: "")
+                                        MemberBenefitIdMap.add(id, name)
+                                        MemberBenefitIdMap.save(userId)
+                                        manualOptions = manualOptions + MemberBenefit(id, name)
+                                        sel = sel + id
+                                        dirty = true
+                                        manualName = ""
+                                        manualId = ""
+                                        ToastUtil.show(activity, "已添加并勾选，返回时保存")
+                                    }
+                                }
+                            }
+                        )
+                    }
                 }
             }
             Column(
