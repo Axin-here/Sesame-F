@@ -144,11 +144,20 @@ public class OldRpcBridge implements RpcBridge {
                                         }
                                     }
                                 } else if (msg.contains("[1004]") && "alipay.antmember.forest.h5.collectEnergy".equals(method)) {
-                                    if (BaseModel.getWaitWhenException().getValue() > 0) {
-                                        long waitTime = System.currentTimeMillis() + BaseModel.getWaitWhenException().getValue();
+                                    /*
+                                     * 1004 是「系统忙」的请求级软拒绝，不是账号被限制：
+                                     * 以前这里直接按「异常等待时间」(默认 60 分钟) 把森林整模块停掉，
+                                     * 实机日志里 23:59 命中一次就停到次日 00:59，整段收能量窗口无人值守。
+                                     * 现在交给森林降档：L1 只放慢、L2 起才给短冷却（上限 3 分钟）。
+                                     */
+                                    String uid = io.github.daqinshihuang.sesame.util.idMap.UserIdMap.getCurrentUid();
+                                    long pause = io.github.daqinshihuang.sesame.model.task.antForest.ForestCollectThrottle
+                                            .softRejectPauseMs(uid, BaseModel.getWaitWhenException().getValue());
+                                    if (pause > 0) {
+                                        long waitTime = System.currentTimeMillis() + pause;
                                         RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, waitTime);
                                         NotificationUtil.updateStatusText("异常");
-                                        Log.record("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
+                                        Log.record("系统繁忙[1004]#森林冷却至" + TimeUtil.getCommonDate(waitTime));
                                     }
                                     if (retryInterval < 0) {
                                         try {

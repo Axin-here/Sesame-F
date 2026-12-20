@@ -825,16 +825,21 @@ final class AntForestEnergy {
                             return;
                         }
                         if (throttleLevel >= ForestCollectThrottle.LEVEL_MODERATE) {
+                            // L2：本批不再重试，剩余好友也由降档挡掉；只在用户接受等待时给一次短冷却
+                            long pause = ForestCollectThrottle.softRejectPauseMs(
+                                    host.selfId, BaseModel.getWaitWhenException().getValue());
+                            if (pause > 0) {
+                                long until = System.currentTimeMillis() + pause;
+                                RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, until);
+                                NotificationUtil.updateStatusText("异常");
+                                Log.record("系统繁忙[1004]#档位L" + throttleLevel
+                                        + "，森林冷却至 " + TimeUtil.getCommonDate(until));
+                                AntForestV2.hasErrorWait = true;
+                            }
                             return;
                         }
-                        if (BaseModel.getWaitWhenException().getValue() > 0) {
-                            long waitTime = System.currentTimeMillis() + BaseModel.getWaitWhenException().getValue();
-                            RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, waitTime);
-                            NotificationUtil.updateStatusText("异常");
-                            Log.record("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
-                            AntForestV2.hasErrorWait = true;
-                            return;
-                        }
+                        // L1：只放慢节奏，**不停整模块**。以前这里按「异常等待时间」(默认 60 分钟)
+                        // 把森林锁死，一次 1004 就让整段收能量窗口没人收，好友能量全被偷。
                         TimeUtil.sleep(600 + RandomUtil.delay());
                     }
                     if (tryCount < ForestCollectThrottle.retryLimit(host.selfId, host.tryCountInt)) {

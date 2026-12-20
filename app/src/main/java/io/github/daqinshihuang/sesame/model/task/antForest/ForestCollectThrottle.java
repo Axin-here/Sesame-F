@@ -55,6 +55,16 @@ public final class ForestCollectThrottle {
     private static final int[] BATCH_LIMIT = {6, 3, 2, 1};
     /** 下标即档位：额外重试次数上限 */
     private static final int[] RETRY_LIMIT = {Integer.MAX_VALUE, 1, 0, 0};
+    /**
+     * 下标即档位：「系统忙 / 1004」这类**请求级软拒绝**后，森林模块最多停多久。
+     * <p>0 表示不停（只放慢节奏、继续收剩下的）；L2 起才让模块歇一会儿，L3 由
+     * {@link #heavyPauseUntil} 统一给 12 分钟。
+     * <p>为什么不直接用「异常等待时间」：那是用户按分钟配的，默认 60 分钟。
+     * 实机日志里一次 collectEnergy 1004 就把整段收能量停到一小时后
+     * （23:59 命中 → 停到次日 00:59），早上 7 点那一波好友能量全程没有人收。
+     * 1004 只是"这批先别点了"，不是账号被限制，不该按小时计。
+     */
+    private static final long[] SOFT_REJECT_PAUSE_MS = {0L, 0L, 3 * 60_000L, HEAVY_PAUSE_MS};
 
     private static final Map<String, State> STATES = new ConcurrentHashMap<>();
 
@@ -132,6 +142,20 @@ public final class ForestCollectThrottle {
     /** L2 起本轮不再访问剩余好友 */
     public static boolean shouldSkipRemainingFriends(String uid) {
         return level(uid) >= LEVEL_MODERATE;
+    }
+
+    /**
+     * 「系统忙 / 1004」软拒绝后本次应让森林模块停多久。
+     * <p>只在 L2 及以上才停，且以 {@link #SOFT_REJECT_PAUSE_MS} 为上限、再受用户的
+     * 「异常等待时间」约束（用户填 0 = 不接受任何等待）。L1 返回 0：只放慢节奏、继续收。
+     *
+     * @param configuredMs 用户配置的「异常等待时间」，&lt;=0 表示不要等待
+     */
+    public static long softRejectPauseMs(String uid, long configuredMs) {
+        if (configuredMs <= 0) {
+            return 0L;
+        }
+        return Math.min(configuredMs, SOFT_REJECT_PAUSE_MS[level(uid)]);
     }
 
     /** L3 的冷却截止时刻；未进入 L3 返回 0 */

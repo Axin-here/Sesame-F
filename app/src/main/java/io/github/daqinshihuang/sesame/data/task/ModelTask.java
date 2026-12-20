@@ -88,6 +88,12 @@ public abstract class ModelTask extends Model {
 
     /** 异步模型提交间隔：保留基础限流，不再每轮固定空转约 25 秒。 */
     private static final long DISPATCH_INTERVAL_MS = 150L;
+    /**
+     * 派发抖动上限：固定 150ms 会让十几个模块以完全相同的节奏起跑，
+     * 秒级内形成一串同时到达的请求，既像脚本也更容易撞限流。
+     * 加 0~650ms 随机后，整轮起跑摊到十秒左右，节奏更接近人工。
+     */
+    private static final long DISPATCH_JITTER_MS = 650L;
 
     /**
      * 主任务线程池：上限为模型数，饱和后回退到调用线程执行。
@@ -151,8 +157,12 @@ public abstract class ModelTask extends Model {
                 ledgerReason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 Log.printStackTrace(e);
             } finally {
+                // 先取本轮操作条数与「是否仍有待完成/待领取」再写台账：
+                // 「1 秒跑完但一条操作都没有」和「跑完还有待领」都要能在今日概览里看见
+                int actions = Log.stopModuleLogCount();
+                boolean unresolved = Log.isUnresolved();
                 TodayLedger.finish(task.getName(), ledgerState,
-                        System.currentTimeMillis() - startAt, ledgerReason);
+                        System.currentTimeMillis() - startAt, ledgerReason, actions, unresolved);
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
                 int dropped = Log.takeDroppedStaleLogCount();
                 if (dropped > 0) {
@@ -163,8 +173,8 @@ public abstract class ModelTask extends Model {
                 RunGeneration.restore(prevGen);
                 // 模块收尾汇总：按「是否还有未处理任务」与「本轮是否有动作」给状态
                 Log.moduleSummary(task.getName()
-                        + (Log.isUnresolved() ? "⏳仍有待完成或待领取任务"
-                        : (Log.stopModuleLogCount() == 0 ? "✅本轮无操作" : "✅本轮完成")));
+                        + (unresolved ? "⏳仍有待完成或待领取任务"
+                        : (actions == 0 ? "✅本轮无操作" : "✅本轮完成")));
                 Log.record("执行结束-" + task.getName() + "，耗时" + formatCost(System.currentTimeMillis() - startAt));
                 // 耗时埋点：调试日志开启时输出本模块 RPC 次数/累计耗时，供后续优化定位慢模块
                 if (Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog())) {
@@ -474,7 +484,8 @@ public abstract class ModelTask extends Model {
                             if (task.startTask(force) && !task.isSync()) {
                                 // 同步任务返回时已经跑完，不再追加等待；异步提交之间保留短暂限流
                                 try {
-                                    TimeUtil.sleep(DISPATCH_INTERVAL_MS);
+                                    TimeUtil.sleep(DISPATCH_INTERVAL_MS
+                                            + (long) (Math.random() * DISPATCH_JITTER_MS));
                                 } catch (TaskCancelledException e) {
                                     return;
                                 }
