@@ -88,6 +88,8 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     val scope = rememberCoroutineScope()
 
     var enabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupEnabled ?: false) }
+    // 本地整包恢复确认框：全量备份/恢复入口统一收到云备份页，设置-系统不再重复提供
+    var showFullRestore by remember { mutableStateOf(false) }
     var afterTask by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupAfterTask ?: true) }
     var scheduledEnabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupScheduledEnabled ?: true) }
     var url by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupUrl ?: "") }
@@ -438,6 +440,49 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                     summary = "保存地址、账号、时间与备份内容，并重排定时",
                     enabled = !busy,
                     onClick = { if (!busy && persist()) ToastUtil.show(context, "已保存") }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
+            SmallTitle(text = "本地整包")
+            CardColumn {
+                ArrowPreference(
+                    title = "全量备份",
+                    summary = "全部账号配置与设置打包到 Download 目录，卸载重装后可整包找回",
+                    onClick = {
+                        val zip = io.github.daqinshihuang.sesame.ui.FullBackup.backup(context)
+                        ToastUtil.show(
+                            context,
+                            if (zip != null) "已备份到 Download/${zip.name}" else "备份失败，请检查文件权限"
+                        )
+                    }
+                )
+                ArrowPreference(
+                    title = "全量恢复",
+                    summary = "用最近一次整包备份覆盖当前配置，随后自动重载",
+                    onClick = { showFullRestore = true }
+                )
+            }
+            if (showFullRestore) {
+                ConfirmDialog(
+                    title = "全量恢复",
+                    text = "将用最近一次全量备份覆盖当前全部账号配置与设置，恢复后需要重载模块。确认继续？",
+                    onConfirm = {
+                        showFullRestore = false
+                        val zip = io.github.daqinshihuang.sesame.ui.FullBackup.latestBackup(context)
+                        if (zip == null) {
+                            ToastUtil.show(context, "没有找到备份文件")
+                        } else {
+                            val n = io.github.daqinshihuang.sesame.ui.FullBackup.restore(context, zip)
+                            if (n > 0) {
+                                HostBridge.pushConfigNow(context, null, true)
+                                ToastUtil.show(context, "已恢复 $n 个配置文件，正在重载")
+                            } else {
+                                ToastUtil.show(context, "恢复失败，请检查备份文件")
+                            }
+                        }
+                    },
+                    onDismiss = { showFullRestore = false }
                 )
             }
             Spacer(Modifier.height(12.dp))
