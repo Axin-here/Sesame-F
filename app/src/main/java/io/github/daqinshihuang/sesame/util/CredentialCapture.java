@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.util;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +26,9 @@ import io.github.daqinshihuang.sesame.util.compat.XposedBridge;
 public final class CredentialCapture {
 
     private static final String TAG = "CredentialCapture";
+
+    /** 小程序 my.request 实际经过的原生网络代理；3 小时公益的凭证只在这条通道出现。 */
+    private static final String CRV_REQUEST_PROXY = "com.alibaba.xriver.android.proxy.CRVRequestProxy";
 
     /** 一个凭证目标：host 命中且请求头里带齐 headers 时才采纳 */
     private static final class Target {
@@ -61,8 +65,8 @@ public final class CredentialCapture {
     /**
      * 独立安装轻量拦截通道。
      * <p>不能挂在 MiniProgramCaptureHook 上：调试开关关闭时它整套都不安装，凭证功能会随之失效。
-     * 这里只 hook WebView 的 setWebViewClient，再在具体 WebViewClient 上监听 shouldInterceptRequest，
-     * 不开 WebView 调试、不注入 JS，与抓包功能完全无关。
+     * WebViewClient 覆盖普通 WebView 资源请求，CRVRequestProxy 覆盖小程序 my.request 原生网络请求；
+     * 两条都只读目标请求头，不开 WebView 调试、不注入 JS，与完整抓包开关无关。
      */
     public static void install(ClassLoader classLoader) {
         if (classLoader == null || !installed.compareAndSet(false, true)) {
@@ -70,6 +74,77 @@ public final class CredentialCapture {
         }
         hookWebView(classLoader, "android.webkit.WebView");
         hookWebView(classLoader, "com.uc.webview.export.WebView");
+        hookNativeRequestProxy(classLoader);
+    }
+
+    /** 原生请求只读监听：handleRequest(Page, JSONObject, long)，不改参数与返回值。 */
+    private static void hookNativeRequestProxy(ClassLoader classLoader) {
+        try {
+            Class<?> proxyClass = XHelpers.findClassIfExists(CRV_REQUEST_PROXY, classLoader);
+            if (proxyClass == null) {
+                return;
+            }
+            int count = XposedBridge.hookAllMethods(proxyClass, "handleRequest", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!isEnabled() || p.args == null) {
+                        return;
+                    }
+                    for (Object arg : p.args) {
+                        if (arg instanceof Map && captureNativeRequest((Map<?, ?>) arg)) {
+                            return;
+                        }
+                    }
+                }
+            }).size();
+            if (count > 0) {
+                Log.debug("凭证原生请求监听已安装: handleRequest(" + count + ")");
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /** 从 my.request 参数取 URL 和 headers；不是请求 JSON 时返回 false，继续检查其他参数。 */
+    private static boolean captureNativeRequest(Map<?, ?> request) {
+        Object url = request.get("url");
+        if (url == null || url.toString().isEmpty()) {
+            return false;
+        }
+        Map<String, String> headers = new HashMap<>();
+        collectHeaders(request.get("headers"), headers);
+        onRequest(url.toString(), headers);
+        return true;
+    }
+
+    /** 宿主 headers 常见两种结构：{名称:值} 的 Map，或 [{名称:值}, ...] 的 JSON 数组。 */
+    private static void collectHeaders(Object raw, Map<String, String> output) {
+        if (raw instanceof Map) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) raw).entrySet()) {
+                addHeader(output, entry.getKey(), entry.getValue());
+            }
+        } else if (raw instanceof Iterable) {
+            for (Object item : (Iterable<?>) raw) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<?, ?> header = (Map<?, ?>) item;
+                Object name = header.get("name");
+                if (name != null && header.containsKey("value")) {
+                    addHeader(output, name, header.get("value"));
+                } else {
+                    for (Map.Entry<?, ?> entry : header.entrySet()) {
+                        addHeader(output, entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+        }
+    }
+
+    private static void addHeader(Map<String, String> output, Object name, Object value) {
+        if (name != null && value != null) {
+            output.put(name.toString(), value.toString());
+        }
     }
 
     private static void hookWebView(ClassLoader classLoader, String className) {

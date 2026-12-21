@@ -3457,6 +3457,10 @@ public class ApplicationHook {
     private static void reloadAppConfig() {
         try {
             AppConfig.load();
+            // 启动时若关着自动更新，运行中重新开启也要能补装轻量监听，不必再重启支付宝
+            if (CredentialCapture.isEnabled()) {
+                CredentialCapture.install(classLoader);
+            }
             // PC 调试仍只受原「抓包记录」开关控制；手动抓包不会安装 RPC 执行入口或共享令牌。
             if (Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {
                 installRpcRecordHook();
