@@ -16,6 +16,7 @@ import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
+import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap;
@@ -1781,8 +1782,12 @@ public class AntMemberExchange {
         try {
             if (candidate.mixedPay()) {
                 // 混合支付：下单成功后立刻拉起官方收银台，用户马上输密码即可锁单
-                return startMixedPayment(candidate.name, candidate.benefitId, candidate.itemId,
+                int consumed = startMixedPayment(candidate.name, candidate.benefitId, candidate.itemId,
                         candidate.point, secKillPointBalance);
+                if (consumed > 0) {
+                    notifySecKillSuccess(candidate, true);
+                }
+                return consumed;
             }
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
                     candidate.benefitId, candidate.itemId, candidate.strategyType));
@@ -1790,6 +1795,7 @@ public class AntMemberExchange {
                 Status.memberPointExchangeBenefitToday(candidate.benefitId);
                 // 抢到即进入本机全账号静默期，防止连续薅
                 MemberExchangeGuard.startSilence(candidate.name);
+                notifySecKillSuccess(candidate, false);
                 Log.other("会员积分秒杀[" + candidate.name + "]#花费[" + candidate.point + "积分]"
                         + "#用时" + (System.currentTimeMillis() - startedAt) + "ms");
                 return candidate.point;
@@ -1808,8 +1814,9 @@ public class AntMemberExchange {
                         candidate.benefitId, candidate.itemId, candidate.strategyType));
                 if (MessageUtil.checkResultCode(TAG, joRetry)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
-                // 抢到即进入本机全账号静默期，防止连续薅
-                MemberExchangeGuard.startSilence(candidate.name);
+                    // 抢到即进入本机全账号静默期，防止连续薅
+                    MemberExchangeGuard.startSilence(candidate.name);
+                    notifySecKillSuccess(candidate, false);
                     Log.other("会员积分秒杀[" + candidate.name + "]#重试成功，花费" + candidate.point + "积分");
                     return candidate.point;
                 }
@@ -1822,8 +1829,9 @@ public class AntMemberExchange {
                         candidate.benefitId, candidate.itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
-                // 抢到即进入本机全账号静默期，防止连续薅
-                MemberExchangeGuard.startSilence(candidate.name);
+                    // 抢到即进入本机全账号静默期，防止连续薅
+                    MemberExchangeGuard.startSilence(candidate.name);
+                    notifySecKillSuccess(candidate, true);
                     Log.other("会员积分秒杀[" + candidate.name + "]#切换混合支付成功");
                     return candidate.point;
                 }
@@ -1846,6 +1854,31 @@ public class AntMemberExchange {
             Log.err(TAG, "secKillExchange err:", t);
         }
         return 0;
+    }
+
+    /** 按配置发送秒杀成功通知；混合支付与支付策略回退都明确提示尽快付款。 */
+    private static void notifySecKillSuccess(SecKillCandidate candidate, boolean pendingPayment) {
+        try {
+            AntMember member = Model.getModel(AntMember.class);
+            if (member == null || !Boolean.TRUE.equals(member.getMemberSecKillSuccessNotify().getValue())) {
+                return;
+            }
+            StringBuilder content = new StringBuilder("已抢到「").append(candidate.name).append("」");
+            if (candidate.point > 0) {
+                content.append(pendingPayment ? "，需" : "，已消耗")
+                        .append(candidate.point).append("积分");
+            }
+            if (pendingPayment) {
+                if (isPositiveAmount(candidate.yuan)) {
+                    content.append(" + ").append(candidate.yuan).append("元");
+                }
+                content.append("，请尽快在支付宝完成支付");
+            }
+            NotificationUtil.notifyMemberSecKillSuccess(content.toString());
+        } catch (Throwable t) {
+            // 通知失败不能影响已经成功的兑换结果
+            Log.i(TAG, "秒杀成功通知发送失败：" + t);
+        }
     }
 
     /** 记录「本整点不用再抢」的商品，并写一条明确日志。 */

@@ -96,6 +96,8 @@ public class AntMember extends BaseAntMember {
     private StringModelField memberPointExchangeSecKillTimes;
     /** 整点秒杀爆发窗口内是否让其他模块暂停（用户可关） */
     private BooleanModelField memberSecKillBurstYield;
+    /** 秒杀成功后通过支付宝独立通知渠道提醒，待支付订单也会提示 */
+    private BooleanModelField memberSecKillSuccessNotify;
     /** 秒杀库存自动刷新区间：前秒,后秒,间隔秒（整点前 N 秒到整点后 M 秒内每 K 秒刷一次库存） */
     private StringModelField memberPointExchangeStockRefresh;
     
@@ -166,6 +168,9 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(memberSecKillAtTwenty = new BooleanModelField("memberSecKillAtTwenty", "会员积分 | 20 点", true).setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 自定义时间(可留空)", "").setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(memberSecKillBurstYield = new BooleanModelField("memberSecKillBurstYield", "会员积分 | 暂停其他任务", true).setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberSecKillSuccessNotify = new BooleanModelField("memberSecKillSuccessNotify", "会员积分 | 秒杀成功通知", true)
+                .setDescription("由支付宝发出高优先级通知；可在系统通知设置的「芝麻粒-F 秒杀成功」渠道中单独设置铃声和震动")
+                .setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(memberPointExchangeStockRefresh = new StringModelField("memberPointExchangeStockRefresh", "会员积分 | 库存刷新(前秒,后秒,间隔秒)", "30,180,10")
                 .setDescription("只填一个数字表示间隔秒")
                 .setDependsOn("memberPointExchangeSecKill"));
@@ -2523,6 +2528,10 @@ public class AntMember extends BaseAntMember {
 
     public BooleanModelField getMemberSecKillBurstYield() {
         return memberSecKillBurstYield;
+    }
+
+    public BooleanModelField getMemberSecKillSuccessNotify() {
+        return memberSecKillSuccessNotify;
     }
 
     /** 权益列表：勾选顺序即整点秒杀顺序 */
