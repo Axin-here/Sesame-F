@@ -63,13 +63,15 @@ public final class AlipayAccountSwitchBridge {
             int depth = 0;
             while (cause != null && depth < 8) {
                 String name = cause.getClass().getName();
-                // 支付宝传输层与网络异常
+                // 支付宝传输层与网络异常；SSLException 覆盖 SSLHandshakeException/SSLProtocolException，
+                // 深睡或后台被断网时 loginPb 常报 "SSLHandshakeException: connection closed"（实机 06:28 起连续出现）
                 if (name.contains("HttpException")
                         || name.contains("NetworkException")
                         || name.contains("SocketException")
                         || name.contains("SocketTimeoutException")
                         || name.contains("UnknownHostException")
-                        || name.contains("ConnectException")) {
+                        || name.contains("ConnectException")
+                        || name.contains("SSLException")) {
                     return true;
                 }
                 String msg = cause.getMessage();
@@ -78,6 +80,8 @@ public final class AlipayAccountSwitchBridge {
                     if (lower.contains("network")
                             || lower.contains("当前网络不可用")
                             || lower.contains("网络不可用")
+                            || lower.contains("connection closed")
+                            || lower.contains("sslhandshake")
                             || lower.contains("timeout")) {
                         return true;
                     }
@@ -209,7 +213,6 @@ public final class AlipayAccountSwitchBridge {
         try {
             result = login.invoke(loginService, loginId, null, "switchAccount", null, null, true, bundle);
         } catch (Throwable t) {
-            Log.record("自动切号🔄️ 调用切号接口异常: " + t);
             Log.record("自动切号🔄️ 调用切号接口异常: " + t);
             throw t;
         }

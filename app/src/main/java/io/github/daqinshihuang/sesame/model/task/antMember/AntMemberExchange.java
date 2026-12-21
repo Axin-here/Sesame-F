@@ -362,6 +362,13 @@ public class AntMemberExchange {
     private static void persistOnlineSnapshot() {
         try {
             Set<String> old = readOnlineSnapshot();
+            // 本轮一件都没拉到（限流/会话失效/宿主重启中）时不能写空快照：
+            // 否则一次失败就会把上一批在售商品全判成下架，App 侧权益列表跟着空掉
+            // （实机 02:04 曾出现「新增0件，下架441件」）。
+            if (crawlSeen.isEmpty() && !old.isEmpty()) {
+                Log.record("会员兑换📋本轮未拉到权益，保留上一版在售快照（" + old.size() + "件）");
+                return;
+            }
             JSONArray ids = new JSONArray();
             for (String id : crawlSeen) {
                 ids.put(id);

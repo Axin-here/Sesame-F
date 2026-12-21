@@ -1254,6 +1254,10 @@ final class AntForestEnergy {
                 if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("蹲点收取")) {
                     return;
                 }
+                // 处罚期间蹲点必然失败：直接跳过，避免闹钟拉起宿主后仍空发请求
+                if (isPunishedToday()) {
+                    return;
+                }
                 // 抢点放开并发：蹲点集中触发时临时提升 CE 组上限，窗口过后自动恢复
                 boostCollectConcurrency();
                 Log.record("执行蹲点收取[" + userName + "]" + "时差[" + averageInteger + "]ms" + "提前[" + host.advanceTimeInt + "]ms");

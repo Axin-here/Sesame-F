@@ -155,6 +155,7 @@ public class MessageUtil {
                 case "311":                                  // 农场：小鸡还在吃，"还没吃完呢"
                 case "3D16":                                 // 农场：加速卡今日已达上限
                 case "DRAW_MACHINE01":                       // 抽奖次数不足
+                case "NPC_ANIMAL05":                         // 农场：NPC小鸡雇佣冷却中，下一轮再雇
                 case "BUSINESS_CONCURRENCE_INTERCEPT":       // 同一操作并发拦截，下一轮重试即可
                     return true;
                 default:
