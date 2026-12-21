@@ -5,10 +5,12 @@ import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_REFRACTION
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
+import io.github.daqinshihuang.sesame.ui.theme.ThemeRenderEngines
 import io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass as HostGlass
 
 // Schema 2 extensions select only compiled layouts. No executable content is loaded.
 internal fun resolveNativeLayout(theme: ThemePackage): HomeStyle? {
+    if (theme.renderEngine != ThemeRenderEngines.COMPAT_HOME) return null
     val key = theme.pages["home"]?.str("sesameLayout") ?: return null
     return HomeStyle.entries.firstOrNull { it.name == key }
 }

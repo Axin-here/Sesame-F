@@ -167,6 +167,19 @@ val defaultThemeSettings: List<ThemeSettingDefinition> = listOf(
 )
 
 /**
+ * 主题渲染引擎白名单：主题包只能声明宿主内置的引擎 id，不携带、不加载任何可执行代码。
+ * 新增引擎需随宿主版本发布并在这里注册；未知引擎在导入时直接拒绝。
+ */
+object ThemeRenderEngines {
+    const val DECLARATIVE = "declarative"
+    const val COMPAT_HOME = "compat-home"
+    val SUPPORTED = setOf(DECLARATIVE, COMPAT_HOME)
+    private val LEGACY_LAYOUTS = setOf("BLUE", "SUN", "LILAC", "SEA", "MINT", "DATE")
+    fun isSupported(id: String): Boolean = id in SUPPORTED
+    fun isLegacyLayout(value: String?): Boolean = value != null && value in LEGACY_LAYOUTS
+}
+
+/**
  * 主题包：内置主题（经典 / 液态玻璃，使用默认界面）或导入的声明式 UI 主题包。
  * 导入主题只提供数据（JSON UI 树 + 资源图 + token + 设置项定义），不执行代码。
  */
@@ -197,6 +210,8 @@ data class ThemePackage(
     val defaultUiPercent: Int = THEME_UI_PERCENT_DEFAULT,
     /** 主题设置页字体项呈现方式：expanded（默认）或 combined */
     val fontSettingsStyle: String = FONT_SETTINGS_STYLE_EXPANDED,
+    /** 渲染引擎白名单 id：默认 declarative；六套兼容布局为 compat-home */
+    val renderEngine: String = ThemeRenderEngines.DECLARATIVE,
     val builtIn: Boolean = false,
     /** 内置主题强制绑定的外观能力（不显示为设置项），例如经典主题强制关闭液态玻璃 */
     val fixedBindings: Map<String, String> = emptyMap(),

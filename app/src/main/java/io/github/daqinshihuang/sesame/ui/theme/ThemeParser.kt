@@ -28,6 +28,7 @@ object ThemeParser {
     private val SETTING_KEY_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*$")
     private val COLOR_KEY_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*$")
     private val PAGE_ID_REGEX = Regex("^[A-Za-z][A-Za-z0-9]*$")
+    private val ENGINE_ID_REGEX = Regex("^[a-z][a-z0-9-]{0,31}$")
     private val ASSET_NAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.(png|jpe?g|webp)$", RegexOption.IGNORE_CASE)
 
     private val BINDING_TYPES = mapOf(
@@ -151,6 +152,14 @@ object ThemeParser {
             style
         }
 
+        val engineNode = root.get("engine")
+        val explicitEngine = if (engineNode == null || engineNode.isNull) null else {
+            if (!engineNode.isTextual) throw ThemeImportException("engine 必须是字符串")
+            val value = engineNode.asText().trim()
+            if (!ENGINE_ID_REGEX.matches(value)) throw ThemeImportException("engine 引擎 id 非法：$value")
+            value
+        }
+
         val tokens = parseTokens(root.get("tokens"))
         val settings = parseSettings(root.get("settings"))
         val pagesNode = root.get("pages") ?: throw ThemeImportException("theme.json 缺少 pages（声明式 UI 页面）")
@@ -167,6 +176,13 @@ object ThemeParser {
                 throw ThemeImportException("页面 id「$pageId」只能包含字母和数字，且以字母开头")
             }
             pages[pageId] = parseNode(entry.value, "pages.$pageId", 0, budget)
+        }
+
+        val legacyNative = ThemeRenderEngines.isLegacyLayout(pages["home"]?.str("sesameLayout"))
+        val renderEngine = explicitEngine
+            ?: if (legacyNative) ThemeRenderEngines.COMPAT_HOME else ThemeRenderEngines.DECLARATIVE
+        if (!ThemeRenderEngines.isSupported(renderEngine)) {
+            throw ThemeImportException("主题声明的渲染引擎「$renderEngine」当前应用不支持，请升级应用后再导入")
         }
 
         val navNode = root.get("nav")
@@ -204,6 +220,7 @@ object ThemeParser {
             defaultFontPercent = fontPercent,
             defaultUiPercent = uiPercent,
             fontSettingsStyle = fontSettingsStyle,
+            renderEngine = renderEngine,
             builtIn = false
         )
     }
@@ -411,6 +428,7 @@ object ThemeParser {
         root.put("fontPercent", pkg.defaultFontPercent)
         root.put("uiPercent", pkg.defaultUiPercent)
         root.put("fontSettingsStyle", pkg.fontSettingsStyle)
+        root.put("engine", pkg.renderEngine)
 
         val tokens = root.putObject("tokens")
         val colors = tokens.putObject("colors")
