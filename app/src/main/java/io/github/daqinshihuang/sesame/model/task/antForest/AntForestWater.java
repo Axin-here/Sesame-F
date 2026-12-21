@@ -100,6 +100,10 @@ final class AntForestWater {
         if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("返水")) {
             return new KVNode<>(0, true);
         }
+        // 处罚期间浇水同样会被拒，直接跳过
+        if (AntForestEnergy.isPunishedToday()) {
+            return new KVNode<>(0, true);
+        }
         int wateredTimes = 0;
         boolean isContinue = true;
         try {
@@ -125,6 +129,10 @@ final class AntForestWater {
                     break label;
                 }
                 switch (resultCode) {
+                    case "USER_HAS_BEEN_PUNISHED":
+                        // 账号被处罚：当天停收停浇，不再重发
+                        AntForestEnergy.markPunishedToday(jo.optString("resultDesc", ""));
+                        break label;
                     case "SUCCESS":
                         //记录浇水次数
                         Status.wateringFriendToday(userId);

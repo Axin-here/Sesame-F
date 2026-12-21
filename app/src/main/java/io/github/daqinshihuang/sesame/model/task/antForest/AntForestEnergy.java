@@ -342,8 +342,26 @@ final class AntForestEnergy {
         return null;
     }
 
+    /** 今天是否已确认被森林处罚（USER_HAS_BEEN_PUNISHED）：处罚期间收取/浇水都必然失败 */
+    static boolean isPunishedToday() {
+        return Status.hasFlagToday("forest::punished");
+    }
+
+    /** 记录处罚状态：只在首次写日志，避免每个好友都刷一条；当天标记过期后自动恢复 */
+    static void markPunishedToday(String resultDesc) {
+        if (Status.hasFlagToday("forest::punished")) {
+            return;
+        }
+        Status.flagToday("forest::punished");
+        Log.forest("账号被蚂蚁森林限制⛔" + resultDesc + "#今日暂停收取与浇水，解封后自动恢复");
+    }
+
     JSONObject collectFriendEnergy(String userId, String getType) {
         if (AntForestV2.hasErrorWait || io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
+            return null;
+        }
+        // 处罚期间不再逐个好友发请求：每次都是同一个处罚应答，空耗且可能加重处罚
+        if (isPunishedToday()) {
             return null;
         }
         if (Status.hasFlagToday("forest::notFriend::" + userId)) {
@@ -368,10 +386,17 @@ final class AntForestEnergy {
         if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
             return userHomeObject;
         }
+        if (isPunishedToday()) {
+            return userHomeObject;
+        }
         try {
             if (!MessageUtil.checkResultCode(TAG, userHomeObject)) {
                 String code = userHomeObject.optString("resultCode", "");
                 String memo = userHomeObject.optString("memo", "");
+                if ("USER_HAS_BEEN_PUNISHED".equals(code)) {
+                    markPunishedToday(userHomeObject.optString("resultDesc", memo));
+                    return userHomeObject;
+                }
                 if ("302".equals(code) || "NOT_FRIEND".equals(code) || "非好友".equals(memo)) {
                     if (!Status.hasFlagToday("forest::notFriend::" + userId)) {
                         Status.flagToday("forest::notFriend::" + userId);
@@ -851,6 +876,11 @@ final class AntForestEnergy {
                 JSONObject jo = new JSONObject(rpcEntity.getResponseString());
                 String resultCode = jo.optString("resultCode", "");
                 if (!"SUCCESS".equalsIgnoreCase(resultCode)) {
+                    if ("USER_HAS_BEEN_PUNISHED".equals(resultCode)) {
+                        // 账号被处罚（"暂时无法使用蚂蚁森林，请6天后再试"）：当天停收且不重试
+                        markPunishedToday(jo.optString("resultDesc", ""));
+                        return;
+                    }
                     if ("PARAM_ILLEGAL2".equals(resultCode)) {
                         Log.forest("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.optString("resultDesc", ""));
                         return;
