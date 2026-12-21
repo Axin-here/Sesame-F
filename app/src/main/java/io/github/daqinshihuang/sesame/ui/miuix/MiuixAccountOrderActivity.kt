@@ -40,13 +40,14 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 宿主包名：「添加」拉起支付宝去登录新账号 */
 private const val HOST_PACKAGE = "com.eg.android.AlipayGphone"
 
-/** 列表行固定高度：拖动排序按这个高度换算目标位置，行高不一致会算错 */
-private val ROW_HEIGHT = 64.dp
+/** 列表行固定高度：拖动排序按这个高度换算目标位置，行高不一致会算错（标题+副标题两行） */
+private val ROW_HEIGHT = 76.dp
 
 /**
  * 账号切换顺序编辑页：长按拖动排序、左滑删除，保存后写回公共配置文件 config/config_common.json。
@@ -174,7 +175,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                 )
                 Spacer(Modifier.height(12.dp))
             } else {
-                SmallTitle(text = "切号顺序（第 1 个先执行，循环执行）")
+                SmallTitle(text = "切号顺序（第 1 个先执行，循环执行；取消勾选则不参与）")
                 CardColumn {
                     accounts.forEachIndexed { index, account ->
                         // 必须按 uid 分组：拖动交换后同一行会换到别的下标，
@@ -241,21 +242,27 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                     )
                                     .then(dragModifier)
                             ) {
-                                Row(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${index + 1}. ${account.displayName}",
-                                        style = MiuixTheme.textStyles.headline1,
-                                        color = MiuixTheme.colorScheme.onBackground,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                // 与会员积分/额外兑换等通用勾选列表同一套样式：标题＋副标题＋右侧勾选框
+                                CheckboxPreference(
+                                    title = "${index + 1}. ${account.displayName}",
+                                    summary = if (account.isEnabled) "参与自动切号" else "已跳过自动切号",
+                                    checked = account.isEnabled,
+                                    onCheckedChange = { checked ->
+                                        accounts = accounts.map {
+                                            if (it.uid == account.uid) {
+                                                it.copy().apply { isEnabled = checked }
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                        ToastUtil.show(
+                                            context,
+                                            if (checked) "已勾选参与切号，点「保存」生效"
+                                            else "已跳过该账号，点「保存」生效"
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
                         }
                     }

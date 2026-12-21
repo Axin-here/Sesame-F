@@ -699,7 +699,8 @@ public final class AccountSwitchConfig {
                         accounts.add(new Account(
                                 object.optString("uid", null),
                                 object.optString("loginId", null),
-                                object.optString("name", null)));
+                                object.optString("name", null),
+                                object.optBoolean("enabled", true)));
                     } else if (item != null) {
                         accounts.add(new Account(String.valueOf(item), null, null));
                     }
@@ -773,6 +774,7 @@ public final class AccountSwitchConfig {
                 if (!StringUtil.isEmpty(account.getName())) {
                     object.put("name", account.getName());
                 }
+                object.put("enabled", account.isEnabled());
                 array.put(object);
             }
             json.put("accountSwitchAccounts", array);
@@ -846,7 +848,7 @@ public final class AccountSwitchConfig {
                         ? null : account.getLoginId().trim();
                 String name = StringUtil.isEmpty(account.getName())
                         ? null : account.getName().trim();
-                unique.put(uid, new Account(uid, loginId, name));
+                unique.put(uid, new Account(uid, loginId, name, account.isEnabled()));
             }
         }
         return new ArrayList<>(unique.values());
@@ -882,14 +884,29 @@ public final class AccountSwitchConfig {
         private String uid;
         private String loginId;
         private String name;
+        /** 是否参与自动切号；旧配置没有这个字段时默认参与，避免升级后账号被静默跳过 */
+        private boolean enabled = true;
 
         public Account() {
         }
 
         public Account(String uid, String loginId, String name) {
+            this(uid, loginId, name, true);
+        }
+
+        public Account(String uid, String loginId, String name, boolean enabled) {
             this.uid = uid;
             this.loginId = loginId;
             this.name = name;
+            this.enabled = enabled;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
 
         public String getUid() {
@@ -928,7 +945,7 @@ public final class AccountSwitchConfig {
         }
 
         public Account copy() {
-            return new Account(uid, loginId, name);
+            return new Account(uid, loginId, name, enabled);
         }
     }
 
