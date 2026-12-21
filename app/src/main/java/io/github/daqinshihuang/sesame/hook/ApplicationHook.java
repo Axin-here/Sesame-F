@@ -520,6 +520,10 @@ public class ApplicationHook {
                 hooked = true;
             }
             classLoader = lpparam.classLoader;
+            // 主进程同样隔离 WebView 数据目录：支付宝 :push 等未注入的进程会占用默认目录，
+            // 主进程一旦初始化 WebView 就会被系统判为多进程共用而杀掉（表现为点开就退、连点几次才进）。
+            // 必须在任何 WebView 类初始化之前调用，且只允许调用一次。
+            isolateMainProcessWebViewData();
             // 持锁标记「宿主主进程在运行」：模块 App 删账号前靠它判断，
             // 宿主活着的时候不能删（注入进程会把账号目录立刻写回来）
             FileUtil.acquireHostLock();
@@ -813,6 +817,8 @@ public class ApplicationHook {
                                         Log.record("启动保护：宿主 " + (BOOT_STORM_WINDOW_MS / 60_000)
                                                 + " 分钟内已启动 " + bootStormCount + " 次，本轮跳过自动执行（下一轮自动恢复）");
                                         bootStormDetected = false;
+                                        // 只跳过任务，不冻结切号：否则驻留再久也等不到切号判定
+                                        AccountSwitchController.onRoundSkippedByBootStorm();
                                         execDelayedHandler(checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL);
                                         NotificationUtil.updateIdleText(System.currentTimeMillis()
                                                 + (checkInterval > 0 ? checkInterval : FALLBACK_INTERVAL));
@@ -3171,6 +3177,16 @@ public class ApplicationHook {
                             .grabNow(benefitId));
                     return null;
                 }
+                if ("search".equals(group)) {
+                    // 手动添加权益时按商品名称代查 benefitId：RPC 只能在宿主进程发
+                    if (StringUtil.isEmpty(data)) {
+                        return "missing data";
+                    }
+                    final String keyword = data.trim();
+                    startMemberThread("searchBenefit", () -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
+                            .searchBenefitByName(keyword));
+                    return null;
+                }
                 if ("selftest".equals(group)) {
                     startMemberThread("selfTest", () -> io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange
                             .selfTest());
@@ -3311,6 +3327,29 @@ public class ApplicationHook {
      * Android 9+ 不允许同一应用的多个进程共用默认 WebView 数据目录。
      * 主进程继续使用默认目录；每个子进程使用自己的进程名后缀，避免与主进程及其他子进程争锁。
      */
+    /**
+     * 主进程 WebView 数据目录隔离。
+     * <p>支付宝的 :push 等进程不在模块注入范围内，无法由模块给它加后缀；
+     * 它们一旦占用默认目录，主进程首次初始化 WebView 就会抛
+     * 「Using WebView from more than one process at once」并被系统反复杀掉。
+     * <p>主进程必须在使用 WebView 之前给定自己的后缀；系统只允许调用一次，
+     * 已初始化时调用会抛异常，此时只能留证，不能再改（改了也可能丢登录态）。
+     */
+    private static void isolateMainProcessWebViewData() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return;
+        }
+        try {
+            android.webkit.WebView.setDataDirectorySuffix(MAIN_WEBVIEW_SUFFIX);
+            Log.i(TAG, "WebView数据目录已隔离: 主进程，后缀=" + MAIN_WEBVIEW_SUFFIX);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + " WebView主进程目录隔离失败", t);
+        }
+    }
+
+    /** 主进程 WebView 目录后缀：与子进程的进程名后缀不会重名 */
+    private static final String MAIN_WEBVIEW_SUFFIX = "sesame_main";
+
     private static void isolateSubProcessWebViewData(String packageName, String childProcess) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P
                 || packageName == null || childProcess == null || packageName.equals(childProcess)) {

@@ -180,6 +180,12 @@ public class FileUtil {
     private static final String HOST_LOCK_FILE_NAME = "host.lock";
     private static RandomAccessFile hostLockRaf;
     private static FileLock hostLock;
+    /**
+     * 锁已被本进程（另一份模块类加载器）持有。
+     * <p>同一 JVM 内重复 tryLock 必然抛 OverlappingFileLockException，
+     * 重试和打印堆栈都没有意义，记下后直接当作已持锁。
+     */
+    private static volatile boolean hostLockHeldByProcess;
     
     public static File getHostLockFile() {
         return new File(MAIN_DIRECTORY_FILE, HOST_LOCK_FILE_NAME);
@@ -239,7 +245,7 @@ public class FileUtil {
      * <p>只在宿主主进程调用（写账号数据的也只有主进程）。
      */
     public static synchronized void acquireHostLock() {
-        if (hostLock != null) {
+        if (hostLock != null || hostLockHeldByProcess) {
             return;
         }
         // 模块 App 恰好在这一瞬间做探测时会短暂占锁，重试几次即可
@@ -258,6 +264,16 @@ public class FileUtil {
                     hostLock = lock;
                     return;
                 }
+            } catch (OverlappingFileLockException e) {
+                // 本进程已持有（模块被重复注入或新旧类加载器并存）：按已持锁处理，不重试、不打堆栈
+                hostLockHeldByProcess = true;
+                if (raf != null) {
+                    try {
+                        raf.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                return;
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }

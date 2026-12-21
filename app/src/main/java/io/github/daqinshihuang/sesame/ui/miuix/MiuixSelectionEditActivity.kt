@@ -450,9 +450,8 @@ fun SelectionEditContent(
                     )
                 }
             }
-            // 会员权益库：原「刷新权益库」按钮已挪到顶栏刷新图标，这里改为常驻「手动添加」卡片。
-            // 权益库为空时也能手动补条目：名称 + 权益 ID，添加后立即入列并自动勾选；
-            // 兑换时若缺 itemId/strategyType 等详情，会按权益 ID 自动向服务端补全，无需手填。
+            // 会员权益库：手动添加只要填商品名称，权益 ID 由本地权益库自动匹配；
+            // 本地匹配不到时请宿主按名称向服务端查询并写回权益库，用户不必知道 benefitId 从哪来。
             if (isMemberBenefitList) {
                 var manualName by remember { mutableStateOf("") }
                 var manualId by remember { mutableStateOf("") }
@@ -470,7 +469,7 @@ fun SelectionEditContent(
                         color = MiuixTheme.colorScheme.onBackground
                     )
                     top.yukonga.miuix.kmp.basic.Text(
-                        "权益库为空时可手动补条目：填商品名称与权益 ID，添加后即入列并勾选",
+                        "填商品名称即可，权益 ID 可留空自动获取；也可粘贴支付宝商品链接里的 benefitId",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
@@ -484,7 +483,7 @@ fun SelectionEditContent(
                     top.yukonga.miuix.kmp.basic.TextField(
                         value = manualId,
                         onValueChange = { manualId = it },
-                        label = "权益 ID（benefitId）",
+                        label = "权益 ID（可留空自动获取）",
                         colors = liquidTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -492,22 +491,52 @@ fun SelectionEditContent(
                         TextButton(
                             text = "添加",
                             onClick = {
-                                val id = manualId.trim()
-                                val name = manualName.trim().ifEmpty { id }
-                                when {
-                                    id.isEmpty() -> ToastUtil.show(activity, "请填写权益 ID")
-                                    options.any { it.id == id } -> ToastUtil.show(activity, "该权益已在列表中")
-                                    else -> {
-                                        MemberBenefitIdMap.load(userId ?: "")
-                                        MemberBenefitIdMap.add(id, name)
-                                        MemberBenefitIdMap.save(userId)
-                                        removedBenefitIds = removedBenefitIds - id
-                                        manualOptions = manualOptions + MemberBenefit(id, name)
-                                        sel = sel + id
-                                        dirty = true
-                                        manualName = ""
-                                        manualId = ""
-                                        ToastUtil.show(activity, "已添加并勾选，返回时保存")
+                                val typedId = manualId.trim()
+                                val name = manualName.trim()
+                                if (name.isEmpty() && typedId.isEmpty()) {
+                                    ToastUtil.show(activity, "请填写商品名称")
+                                } else {
+                                    MemberBenefitIdMap.load(userId ?: "")
+                                    // 填了 ID 就以用户为准；留空则依次按名称精确、关键字、列表包含匹配
+                                    val resolvedId = if (typedId.isNotEmpty()) {
+                                        typedId
+                                    } else {
+                                        options.firstOrNull { it.name == name }?.id
+                                            ?: MemberBenefitIdMap.getBenefitId(name)
+                                            ?: MemberBenefitIdMap.searchBenefitByKeyword(name)
+                                            ?: options.firstOrNull {
+                                                name.isNotEmpty() && it.name.contains(name, ignoreCase = true)
+                                            }?.id
+                                            ?: ""
+                                    }
+                                    val displayName = name.ifEmpty {
+                                        MemberBenefitIdMap.getRealName(typedId) ?: typedId
+                                    }
+                                    when {
+                                        resolvedId.isEmpty() -> {
+                                            HostBridge.send(activity, "memberExchange", null, "search", name, false)
+                                            ToastUtil.show(
+                                                activity,
+                                                "权益库暂无「$name」，已请服务端查询，请稍后重新进入本页再添加"
+                                            )
+                                        }
+                                        options.any { it.id == resolvedId } -> {
+                                            removedBenefitIds = removedBenefitIds - resolvedId
+                                            sel = sel + resolvedId
+                                            dirty = true
+                                            ToastUtil.show(activity, "已匹配权益 ID「$resolvedId」，并自动勾选")
+                                        }
+                                        else -> {
+                                            MemberBenefitIdMap.add(resolvedId, displayName)
+                                            MemberBenefitIdMap.save(userId)
+                                            removedBenefitIds = removedBenefitIds - resolvedId
+                                            manualOptions = manualOptions + MemberBenefit(resolvedId, displayName)
+                                            sel = sel + resolvedId
+                                            dirty = true
+                                            manualName = ""
+                                            manualId = ""
+                                            ToastUtil.show(activity, "已添加并勾选（ID $resolvedId），返回时保存")
+                                        }
                                     }
                                 }
                             }

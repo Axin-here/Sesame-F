@@ -837,6 +837,19 @@ public final class AccountSwitchController {
     }
 
     /**
+     * 本轮因启动风暴保护跳过了自动执行。
+     * <p>被跳过的是「跑任务」，不该连切号一起停：tasksStartedAt 长期为 0 时，
+     * tick 会在任务判定处直接返回，表现为「驻留早超过切号间隔却完全不切号」。
+     * 这里把本轮记为已下发，后续按「没有待跑任务」继续走切号判定。
+     */
+    public static void onRoundSkippedByBootStorm() {
+        if (tasksStartedAt <= 0) {
+            tasksStartedAt = System.currentTimeMillis();
+            idleSince = 0;
+        }
+    }
+
+    /**
      * 请求在后台线程同步支付宝登录账号。
      * 反射调用支付宝服务比较重，禁止在宿主主线程直接执行（会造成支付宝卡死）。
      */

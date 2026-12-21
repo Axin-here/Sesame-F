@@ -957,6 +957,31 @@ public class AntMemberExchange {
         }
     }
 
+    /**
+     * 按商品名称向服务端搜索，并把命中的权益收录进权益库。
+     * <p>给「权益列表-手动添加」用：用户只填商品名称时由宿主代查 benefitId，
+     * App 进程发不了这个 RPC，只能由这里执行后写回共享的权益库文件。
+     */
+    public static void searchBenefitByName(String keyword) {
+        try {
+            if (keyword == null || keyword.trim().isEmpty()) {
+                return;
+            }
+            String name = keyword.trim();
+            parseAndAddBenefit(AntMemberRpcCall.searchMemberBenefit(name, 1, 20));
+            MemberBenefitIdMap.save(UserIdMap.getCurrentUid());
+            String benefitId = MemberBenefitIdMap.getBenefitId(name);
+            if (benefitId == null) {
+                benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
+            }
+            Log.record("会员权益🔎按名称查询[" + name + "]#权益库共"
+                    + MemberBenefitIdMap.getMap().size() + "件"
+                    + (benefitId == null ? "#未匹配到权益 ID" : "#匹配[" + benefitId + "]"));
+        } catch (Throwable t) {
+            Log.err(TAG, "searchBenefitByName err:", t);
+        }
+    }
+
     /** 「立即兑换」：按 benefitId 立刻走一次兑换（不受整点/每日开关影响）。 */
     public static void grabNow(String benefitId) {
         try {

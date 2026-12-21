@@ -1612,8 +1612,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
             onClick = { context.startActivity(Intent(context, MiuixLogSettingsActivity::class.java)) }
         )
         ArrowPreference(
-            title = "配置云备份",
-            summary = "WebDAV 云备份任务配置、黑名单列表、统计与趋势，支持按分类还原",
+            title = "云端备份",
             onClick = { context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java)) }
         )
     }
@@ -1656,7 +1655,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 }
             }
         )
-        // 全量备份/恢复已并入「云备份」页的「本地整包」组，这里不再重复提供入口
+        // 全量备份/恢复已并入「云端备份」页的「本地整包」组，这里不再重复提供入口
         var iconHidden by remember { mutableStateOf(activity.isIconHidden()) }
         BooleanSwitch("隐藏图标", iconHidden) {
             activity.toggleHideIcon()

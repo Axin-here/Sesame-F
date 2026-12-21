@@ -58,7 +58,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 设置-功能-配置云备份。
+ * 设置-功能-云端备份。
  * <p>把任务配置、黑名单列表、WebDAV 设置、能量统计与每日统计快照打包上传到用户自己的 WebDAV（坚果云 / AList / 自建均可）。
  * 定时与任务结束后的自动触发由 [CloudBackupScheduler] 与宿主广播负责，本页负责配置、手动备份与从云端按分类还原。
  */
@@ -88,7 +88,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     val scope = rememberCoroutineScope()
 
     var enabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupEnabled ?: false) }
-    // 本地整包恢复确认框：全量备份/恢复入口统一收到云备份页，设置-系统不再重复提供
+    // 本地整包恢复确认框：全量备份/恢复入口统一收到云端备份页，设置-系统不再重复提供
     var showFullRestore by remember { mutableStateOf(false) }
     var afterTask by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupAfterTask ?: true) }
     var scheduledEnabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupScheduledEnabled ?: true) }
@@ -227,7 +227,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     }
 
     Scaffold(
-        topBar = { LogTopBar(title = "配置云备份", onBack = { activity.finish() }) },
+        topBar = { LogTopBar(title = "云端备份", onBack = { activity.finish() }) },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
         Column(
@@ -237,10 +237,10 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                 .padding(padding)
                 .padding(top = 8.dp)
         ) {
-            SmallTitle(text = "云备份")
+            SmallTitle(text = "云端备份")
             CardColumn {
                 BooleanSwitch(
-                    "启用云备份（总开关）", enabled,
+                    "启用云端备份（总开关）", enabled,
                     "开启后可按设定时间自动备份，任务结束后也可自动备份；关闭后仍可手动备份与还原"
                 ) {
                     enabled = it
