@@ -418,13 +418,13 @@ public class AntForestV2 extends ModelTask {
                         // 由 queryTaskList 内部按 vitalityTask::<firstTaskType> 逐任务标记
                         AntForestTask.queryVitalityYouthTaskList();
                     }
-                    // 青春特权其余能力按子开关分别执行（签到青春豆 / 青春任务 / 青春豆十连抽）
+                    // 青春特权其余能力按子开关分别执行（签到 / 任务 / 十连抽）
                     YouthPrivilege.runFromExtension(
                             Boolean.TRUE.equals(youthPrivilegeSignIn.getValue()),
                             Boolean.TRUE.equals(youthPrivilegeTask.getValue()),
                             Boolean.TRUE.equals(youthPrivilegeDraw.getValue()));
                 }
-                //连续兑换使用道具卡片
+                //连续兑换道具卡
                 prop.continuousUseCardOptions();
 
                 if (AntForestTask.isForestSignEnabled()) {

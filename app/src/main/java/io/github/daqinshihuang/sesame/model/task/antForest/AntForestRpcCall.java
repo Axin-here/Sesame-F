@@ -574,7 +574,7 @@ public class AntForestRpcCall {
         return ApplicationHook.requestString("alipay.antforest.forest.h5.protectBubble", "[{\"source" + "\":\"ANT_FOREST_H5\",\"targetUserId\":\"" + targetUserId + "\",\"version\":\"" + VERSION + "\"}]");
     }
     
-    /* 森林礼盒 */
+    /* 森林礼盒（好友种树礼盒） */
     public static String collectFriendGiftBox(String targetId, String targetUserId) {
         return ApplicationHook.requestString("alipay.antforest.forest.h5.collectFriendGiftBox", "[{\"source" + "\":\"chInfo_ch_appcenter__chsub_9patch\",\"targetId\":\"" + targetId + "\",\"targetUserId\":\"" + targetUserId + "\"}]");
     }
