@@ -18,7 +18,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private const val THEME_BG_CACHE_MAX_BYTES = 48 * 1024 * 1024
+/** 背景图缓存上限：按应用可用堆的 1/8 自适应，限制在 16–48MB，低内存机型不被缓存挤占 */
+private val THEME_BG_CACHE_MAX_BYTES: Int
+    get() = (Runtime.getRuntime().maxMemory() / 8)
+        .coerceIn(16L * 1024 * 1024, 48L * 1024 * 1024)
+        .toInt()
 
 private val themeBackgroundCache = object : LruCache<String, Bitmap>(THEME_BG_CACHE_MAX_BYTES) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)

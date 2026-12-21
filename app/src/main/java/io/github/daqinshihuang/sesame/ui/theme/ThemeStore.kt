@@ -168,17 +168,41 @@ object ThemeStore {
         if (!ID_REGEX.matches(id) || isBuiltInThemeId(id)) return false
         val dir = File(themesDir(context), id)
         if (!dir.exists()) return false
-        return dir.deleteRecursively()
+        val deleted = dir.deleteRecursively()
+        if (deleted) themeCache.remove(dir.absolutePath)
+        return deleted
     }
 
     private fun parseThemeDir(dir: File, appVersion: String): ThemePackage? {
         val jsonFile = File(dir, THEME_JSON_NAME)
         if (!jsonFile.isFile) return null
         if (jsonFile.length() > MAX_JSON_BYTES) return null
+        val stamp = jsonFile.lastModified()
+        val size = jsonFile.length()
+        val cached = themeCache[dir.absolutePath]
+        if (cached != null && cached.stamp == stamp && cached.size == size && cached.appVersion == appVersion) {
+            return cached.pkg
+        }
         val parsed = ThemeParser.parse(jsonFile.readText(Charsets.UTF_8), appVersion)
         if (parsed.id != dir.name) return null
-        return parsed.copy(dirPath = dir.absolutePath)
+        val pkg = parsed.copy(dirPath = dir.absolutePath)
+        themeCache[dir.absolutePath] = CachedTheme(stamp, size, appVersion, pkg)
+        return pkg
     }
+
+    /**
+     * 主题解析缓存：theme.json 的修改时间与大小都没变就复用上次解析结果。
+     * <p>每个页面创建都会调用 {@link ThemePrefs#ensureLoaded}，没有缓存时会把已安装主题的
+     * JSON 全部重读重解析一遍（每个可达 512KB），页面切换会因此掉帧。
+     */
+    private data class CachedTheme(
+        val stamp: Long,
+        val size: Long,
+        val appVersion: String,
+        val pkg: ThemePackage
+    )
+
+    private val themeCache = java.util.concurrent.ConcurrentHashMap<String, CachedTheme>()
 
     private fun extractZip(input: InputStream, tempDir: File) {
         val seenNames = HashSet<String>()
