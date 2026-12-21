@@ -6,7 +6,7 @@ import android.widget.EditText
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -246,39 +248,54 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                     )
                                     .then(dragModifier)
                             ) {
-                                // 与会员积分/额外兑换等通用勾选列表同一套样式：勾选框在左，标题＋副标题在右
-                                CheckboxPreference(
-                                    title = "${account.displayNumber.takeIf { it > 0 } ?: (index + 1)}. ${account.displayName}",
-                                    summary = if (account.isEnabled) "参与自动切号" else "已跳过自动切号",
-                                    checked = account.isEnabled,
-                                    checkboxLocation = CheckboxLocation.Start,
-                                    onCheckedChange = { checked ->
-                                        accounts = accounts.map {
-                                            if (it.uid == account.uid) {
-                                                it.copy().apply { isEnabled = checked }
-                                            } else {
-                                                it
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // 与会员积分/额外兑换等通用勾选列表同一套样式：勾选框在左，标题＋副标题在右
+                                    CheckboxPreference(
+                                        title = "${account.displayNumber.takeIf { it > 0 } ?: (index + 1)}. ${account.displayName}",
+                                        summary = if (account.isEnabled) "参与自动切号" else "已跳过自动切号",
+                                        checked = account.isEnabled,
+                                        checkboxLocation = CheckboxLocation.Start,
+                                        onCheckedChange = { checked ->
+                                            accounts = accounts.map {
+                                                if (it.uid == account.uid) {
+                                                    it.copy().apply { isEnabled = checked }
+                                                } else {
+                                                    it
+                                                }
                                             }
-                                        }
-                                        ToastUtil.show(
-                                            context,
-                                            if (checked) "已勾选参与切号，点「保存」生效"
-                                            else "已跳过该账号，点「保存」生效"
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .combinedClickable(
-                                            onClick = {},
-                                            onLongClick = {
+                                            ToastUtil.show(
+                                                context,
+                                                if (checked) "已勾选参与切号，点「保存」生效"
+                                                else "已跳过该账号，点「保存」生效"
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    // 改编号走独立小按钮：长按已用于拖动排序，不能再用长按抢同一个手势
+                                    Text(
+                                        text = "编号",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
                                                 showDisplayNumberEditor(context, account) { number ->
                                                     accounts = accounts.map {
-                                                        if (it.uid == account.uid) it.copy().apply { displayNumber = number } else it
+                                                        if (it.uid == account.uid) {
+                                                            it.copy().apply { displayNumber = number }
+                                                        } else {
+                                                            it
+                                                        }
                                                     }
                                                 }
                                             }
-                                        )
-                                )
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
