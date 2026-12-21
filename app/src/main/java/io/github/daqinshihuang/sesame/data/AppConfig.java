@@ -494,11 +494,8 @@ public class AppConfig {
                         FileUtil.write2File(mark, markFile);
                     }
                 }
-                String formatted = toSaveStr();
-                if (formatted != null && !formatted.equals(json)) {
-                    Log.i(TAG, "格式化APP配置");
-                    FileUtil.write2File(formatted, appConfigFile);
-                }
+                // load 只读：写回会触发子进程 FileObserver 的 MOVED_TO/CLOSE_WRITE，
+                // 再次 load 并写回，形成持续 I/O 风暴。迁移结果由后续显式保存落盘。
             } else {
                 unload();
                 Log.i(TAG, "初始APP配置");

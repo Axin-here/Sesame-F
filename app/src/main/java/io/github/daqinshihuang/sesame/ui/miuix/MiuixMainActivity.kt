@@ -494,6 +494,25 @@ class MiuixMainActivity : MiuixBaseActivity() {
         }
     }
 
+    /** 模块与宿主的通知权限分别由系统管理；直达失败时退回对应应用详情页。 */
+    fun openNotificationSettings(targetPackage: String) {
+        try {
+            // 直达 Intent 不附 data，避免部分 ROM 因 data 与过滤器不匹配而找不到页面
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, targetPackage)
+            })
+            return
+        } catch (_: Throwable) {
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$targetPackage")
+            })
+        } catch (_: Throwable) {
+            ToastUtil.show(this, "未找到通知设置，请在系统应用设置中手动打开")
+        }
+    }
+
     fun toggleLanguage() {
         val appConfig = AppConfig.INSTANCE
         appConfig.languageSimplifiedChinese = !appConfig.languageSimplifiedChinese
@@ -1605,6 +1624,16 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "系统")
     CardColumn {
+        ArrowPreference(
+            title = "系统通知设置",
+            summary = "管理芝麻粒-F 自身的通知权限",
+            onClick = { activity.openNotificationSettings(activity.packageName) }
+        )
+        ArrowPreference(
+            title = "支付宝常驻通知",
+            summary = "管理支付宝通知；常驻与秒杀成功的铃声、震动均在这里设置",
+            onClick = { activity.openNotificationSettings("com.eg.android.AlipayGphone") }
+        )
         // 文件权限：常驻显示当前授权状态，未授权时点击直接跳到系统授权页
         val hasFilePerm = try {
             PermissionUtil.checkFilePermissions(context)
