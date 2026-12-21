@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
+import io.github.daqinshihuang.sesame.data.TokenConfig;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
@@ -453,12 +454,48 @@ public final class AccountSwitchController {
             // 那时若直接重置驻留计时，会把「刚切入新账号」的计时清零，切号间隔永远不满。
             String actual = AlipayAccountSwitchBridge.currentUid();
             if (!StringUtil.isEmpty(actual) && !actual.equals(residentUid)) {
-                residentUid = actual;
-                residentSince = now;
-                Log.record("自动切号🔄️ 检测到登录账号变化为 " + label(actual) + "，重新开始计时");
+                if (StringUtil.isEmpty(residentUid)) {
+                    // 宿主刚启动后的首次识别不是换号，只是内存里的驻留起点丢了
+                    restoreResident(actual, now);
+                } else {
+                    residentUid = actual;
+                    residentSince = now;
+                    saveResident();
+                    Log.record("自动切号🔄️ 检测到登录账号变化为 " + label(actual) + "，重新开始计时");
+                }
             }
         }
         Log.record("自动切号🔄️ 账号开始运行: " + label(uid));
+    }
+
+    /**
+     * 宿主重启后的首次账号识别：从本地记录恢复驻留起点。
+     * <p>账号没变只是进程重起，若重新计时，切号间隔（如 49 分钟）在频繁重启的设备上永远凑不满，
+     * 表现为「设置了切号时间却完全不切」。
+     */
+    private static void restoreResident(String actual, long now) {
+        String savedUid = TokenConfig.INSTANCE.getSwitchResidentUid();
+        long savedSince = TokenConfig.INSTANCE.getSwitchResidentSince();
+        residentUid = actual;
+        if (actual.equals(savedUid) && savedSince > 0 && savedSince <= now) {
+            residentSince = savedSince;
+            Log.record("自动切号🔄️ 账号仍为 " + label(actual) + "，驻留计时沿用重启前记录（已驻留"
+                    + ((now - savedSince) / 60000) + " 分钟）");
+        } else {
+            residentSince = now;
+            Log.record("自动切号🔄️ 账号开始驻留: " + label(actual));
+        }
+        saveResident();
+    }
+
+    /** 驻留账号与起点落盘，供宿主重启后恢复 */
+    private static void saveResident() {
+        try {
+            TokenConfig.INSTANCE.setSwitchResidentUid(residentUid == null ? "" : residentUid);
+            TokenConfig.INSTANCE.setSwitchResidentSince(residentSince);
+            TokenConfig.save();
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -470,6 +507,7 @@ public final class AccountSwitchController {
         long now = System.currentTimeMillis();
         residentUid = uid;
         residentSince = now;
+        saveResident();
         runStartTime = now;
         tasksStartedAt = 0;
         idleSince = 0;
