@@ -503,6 +503,9 @@ public class ApplicationHook {
         installHostCrashRecorder();
         if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName)
                 && !ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
+            // 必须在任何 WebView 类初始化之前隔离目录；否则子进程持有默认目录锁后，
+            // 主进程首次使用 WebView 就会抛出 RuntimeException 并被系统反复拉起
+            isolateSubProcessWebViewData(lpparam.packageName, lpparam.processName);
             installSubProcessCapture(lpparam);
             return;
         }
@@ -3303,6 +3306,32 @@ public class ApplicationHook {
 
     private static boolean subProcessCaptureInstalled = false;
     private static android.os.FileObserver captureConfigObserver;
+
+    /**
+     * Android 9+ 不允许同一应用的多个进程共用默认 WebView 数据目录。
+     * 主进程继续使用默认目录；每个子进程使用自己的进程名后缀，避免与主进程及其他子进程争锁。
+     */
+    private static void isolateSubProcessWebViewData(String packageName, String childProcess) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+                || packageName == null || childProcess == null || packageName.equals(childProcess)) {
+            return;
+        }
+        try {
+            String prefix = packageName + ":";
+            String suffix = childProcess.startsWith(prefix)
+                    ? childProcess.substring(prefix.length()) : childProcess;
+            // 目录名不能含路径分隔符；支付宝进程名通常只有字母、数字和下划线
+            suffix = suffix.replace(':', '_').replace('/', '_').replace('\\', '_');
+            if (suffix.isEmpty() || ".".equals(suffix) || "..".equals(suffix)) {
+                return;
+            }
+            android.webkit.WebView.setDataDirectorySuffix(suffix);
+            Log.i(TAG, "WebView数据目录已按子进程隔离: " + childProcess + "，后缀=" + suffix);
+        } catch (Throwable t) {
+            // 若宿主或其他模块已提前初始化 WebView，保留明确证据，不能冒充隔离成功
+            Log.printStackTrace(TAG + " WebView子进程目录隔离失败#进程=" + childProcess, t);
+        }
+    }
 
     /** 小程序常运行在独立进程：只装只读抓包能力，不初始化主进程任务与 RPC 调试入口。 */
     private static synchronized void installSubProcessCapture(XC_LoadPackage.LoadPackageParam lpparam) {
