@@ -1,10 +1,15 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import android.os.Bundle
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -40,9 +47,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.Model
 import io.github.daqinshihuang.sesame.data.ModelField
@@ -62,6 +80,7 @@ import io.github.daqinshihuang.sesame.util.idMap.CooperationIdMap
 import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.basic.Text
@@ -102,6 +121,10 @@ class MiuixSelectionEditActivity : MiuixBaseActivity() {
         // 进入本页时重载一次，才能看到刚刷新出来的合种。
         if (fieldCode == "cooperateWaterList" || fieldCode == "cooperateWaterTotalLimitList") {
             CooperationIdMap.load(userId ?: "")
+        }
+        // 权益库明细（名称/价格/图片）存在共享目录：列表要展示缩略图与价格，进页前必须已加载
+        if (fieldCode == "memberPointExchangeBenefitList" || fieldCode == "memberPointExchangeExtraList") {
+            MemberBenefitIdMap.load(userId ?: "")
         }
         setAppContent {
             val modelCodeVal = modelCode
@@ -199,11 +222,12 @@ fun SelectionEditContent(
             }
             else -> emptyMap()
         }
-        // 权益列表默认只提供限量商品，但手动添加的商品没有开抢整点。
-        // 已从完整权益库勾选的商品必须补回候选，否则返回再进时商品仍在兑换配置里，页面却看不到。
-        val options = if (liveField.code == "memberPointExchangeBenefitList" && ids.isNotEmpty()) {
-            val existingIds = baseOptions.mapTo(mutableSetOf()) { it.id }
-            baseOptions + MemberBenefit.getAllList().filter { it.id in ids && it.id !in existingIds }
+        // 「权益列表」与「额外兑换」都展示完整权益库，不再按是否限量区分；
+        // 已勾选但库中已不存在的商品也要补回候选，否则配置里还勾着，页面上却看不到。
+        val options = if (isMemberBenefitList) {
+            val all = MemberBenefit.getAllList()
+            val allIds = all.mapTo(mutableSetOf()) { it.id }
+            all + baseOptions.filter { it.id in ids && it.id !in allIds }
         } else {
             baseOptions
         }
@@ -337,8 +361,50 @@ fun SelectionEditContent(
         activity.saveHandler = { if (dirty) applyAndSave() }
     }
 
+    /** 搜索弹窗点「确定」：按名称匹配权益库并勾选；库里没有就请宿主按名称向服务端代查。 */
+    fun addBenefitByName(rawName: String) {
+        val name = rawName.trim()
+        if (name.isEmpty()) {
+            ToastUtil.show(activity, "请填写商品名称")
+            return
+        }
+        MemberBenefitIdMap.load(userId ?: "")
+        // 展示名可能带「（150积分 · 10点）」后缀，所以除了全名还要按「去后缀」与原始名称匹配
+        val resolvedId = options.firstOrNull { it.name == name }?.id
+            ?: options.firstOrNull { (MemberBenefitIdMap.getRealName(it.id) ?: it.name) == name }?.id
+            ?: options.firstOrNull { it.name.substringBefore("（").trim() == name }?.id
+            ?: MemberBenefitIdMap.getBenefitId(name)
+            ?: MemberBenefitIdMap.searchBenefitByKeyword(name)
+            ?: options.firstOrNull { it.name.contains(name, ignoreCase = true) }?.id
+            ?: ""
+        when {
+            resolvedId.isEmpty() -> {
+                HostBridge.send(activity, "memberExchange", null, "search", name, false)
+                ToastUtil.show(activity, "权益库暂无「$name」，已请服务端查询，请稍后重新进入本页再添加")
+            }
+            options.any { it.id == resolvedId } -> {
+                removedBenefitIds = removedBenefitIds - resolvedId
+                sel = sel + resolvedId
+                dirty = true
+                ToastUtil.show(activity, "已选中「$name」")
+            }
+            else -> {
+                // 库里有这个 ID 但候选列表里没有（极少见）：补进候选再勾选
+                MemberBenefitIdMap.add(resolvedId, name)
+                MemberBenefitIdMap.save(userId)
+                removedBenefitIds = removedBenefitIds - resolvedId
+                manualOptions = manualOptions + MemberBenefit(resolvedId, name)
+                sel = sel + resolvedId
+                dirty = true
+                ToastUtil.show(activity, "已添加并勾选（ID $resolvedId），返回时保存")
+            }
+        }
+    }
+
     // 搜索默认收起，只在右上角留图标；展开后顶栏整体换成「返回 + 搜索框」，与日志页一致
     var searchExpanded by remember { mutableStateOf(false) }
+    // 会员权益两个列表用弹窗搜索（与 Xu 版一致），其它列表仍用顶栏内联搜索
+    var searchDialogVisible by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             if (searchExpanded) {
@@ -356,7 +422,10 @@ fun SelectionEditContent(
                 actions = {
                     if (!single) {
                         // 多选列表才有搜索意义：单选页保持原样，避免顶栏过挤
-                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = {
+                            // 权益两个页面：点搜索弹出「会员积分 | xxx(名称)」对话框
+                            if (isMemberBenefitList) searchDialogVisible = true else searchExpanded = true
+                        }) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 imageVector = Icons.Filled.Search,
                                 contentDescription = "展开搜索",
@@ -450,196 +519,142 @@ fun SelectionEditContent(
                     )
                 }
             }
-            // 会员权益库：手动添加只要填商品名称，权益 ID 由本地权益库自动匹配；
-            // 本地匹配不到时请宿主按名称向服务端查询并写回权益库，用户不必知道 benefitId 从哪来。
+            // 手动添加商品改名走右上角搜索弹窗（与 Xu 版一致），页面顶部不再放输入框
             if (isMemberBenefitList) {
-                var manualName by remember { mutableStateOf("") }
-                var manualId by remember { mutableStateOf("") }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(GlassCardShape)
-                        .background(liquidGlassCardBrush(), GlassCardShape)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    top.yukonga.miuix.kmp.basic.Text(
-                        "手动添加",
-                        fontSize = 14.sp,
-                        color = MiuixTheme.colorScheme.onBackground
-                    )
-                    top.yukonga.miuix.kmp.basic.Text(
-                        "填商品名称即可，权益 ID 可留空自动获取；也可粘贴支付宝商品链接里的 benefitId",
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                    top.yukonga.miuix.kmp.basic.TextField(
-                        value = manualName,
-                        onValueChange = { manualName = it },
-                        label = "商品名称",
-                        colors = liquidTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    top.yukonga.miuix.kmp.basic.TextField(
-                        value = manualId,
-                        onValueChange = { manualId = it },
-                        label = "权益 ID（可留空自动获取）",
-                        colors = liquidTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(
-                            text = "添加",
-                            onClick = {
-                                val typedId = manualId.trim()
-                                val name = manualName.trim()
-                                if (name.isEmpty() && typedId.isEmpty()) {
-                                    ToastUtil.show(activity, "请填写商品名称")
-                                } else {
-                                    MemberBenefitIdMap.load(userId ?: "")
-                                    // 填了 ID 就以用户为准；留空则依次按名称精确、关键字、列表包含匹配
-                                    val resolvedId = if (typedId.isNotEmpty()) {
-                                        typedId
-                                    } else {
-                                        options.firstOrNull { it.name == name }?.id
-                                            // 展示名带「（150积分 · 10点）」后缀，用户通常只填商品名
-                                            ?: options.firstOrNull {
-                                                it.name.substringBefore("（").trim() == name
-                                            }?.id
-                                            ?: MemberBenefitIdMap.getBenefitId(name)
-                                            ?: MemberBenefitIdMap.searchBenefitByKeyword(name)
-                                            ?: options.firstOrNull {
-                                                name.isNotEmpty() && it.name.contains(name, ignoreCase = true)
-                                            }?.id
-                                            ?: ""
-                                    }
-                                    val displayName = name.ifEmpty {
-                                        MemberBenefitIdMap.getRealName(typedId) ?: typedId
-                                    }
-                                    when {
-                                        resolvedId.isEmpty() -> {
-                                            HostBridge.send(activity, "memberExchange", null, "search", name, false)
-                                            ToastUtil.show(
-                                                activity,
-                                                "权益库暂无「$name」，已请服务端查询，请稍后重新进入本页再添加"
-                                            )
-                                        }
-                                        options.any { it.id == resolvedId } -> {
-                                            removedBenefitIds = removedBenefitIds - resolvedId
-                                            sel = sel + resolvedId
-                                            dirty = true
-                                            ToastUtil.show(activity, "已匹配权益 ID「$resolvedId」，并自动勾选")
-                                        }
-                                        else -> {
-                                            MemberBenefitIdMap.add(resolvedId, displayName)
-                                            MemberBenefitIdMap.save(userId)
-                                            removedBenefitIds = removedBenefitIds - resolvedId
-                                            manualOptions = manualOptions + MemberBenefit(resolvedId, displayName)
-                                            sel = sel + resolvedId
-                                            dirty = true
-                                            manualName = ""
-                                            manualId = ""
-                                            ToastUtil.show(activity, "已添加并勾选（ID $resolvedId），返回时保存")
-                                        }
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    // 先裁到圆角再画底；并且**不在这里加左右内边距**：
-                    // 行的文字缩进由行自身的 insideMargin 提供，行顶满卡片宽度后
-                    // 条目的按压效果才是通栏色带，否则会露出方框
-                    .clip(GlassCardShape)
-                    .background(liquidGlassCardBrush(), GlassCardShape)
-            ) {
+                // 权益卡片：左勾选 + 缩略图 + 名称/价格 + 右「兑换」，每行一张卡片
                 LazyColumn(
                     state = lazyListState,
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(count = sortedOptions.size, key = { idx -> sortedOptions[idx].id }) { idx ->
                         val opt = sortedOptions[idx]
-                        val isChecked = sel.contains(opt.id)
-                        val preferenceRow: @Composable () -> Unit = {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (single) {
-                                    RadioButtonPreference(
-                                        title = opt.name + (blackListMarks[opt.id] ?: ""),
-                                        selected = isChecked,
-                                        onClick = {
-                                            sel = setOf(opt.id)
-                                            dirty = true
-                                        }
-                                    )
-                                } else {
-                                    CheckboxPreference(
-                                        title = opt.name + (blackListMarks[opt.id] ?: ""),
-                                        checked = isChecked,
-                                        onCheckedChange = { checked ->
-                                            if (checked) {
-                                                sel = sel + opt.id
-                                                if (!counts.containsKey(opt.id)) {
-                                                    counts = counts + (opt.id to (initialCounts[opt.id] ?: defaultCount))
-                                                }
-                                            } else {
-                                                sel = sel - opt.id
-                                            }
-                                            dirty = true
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        if (isMemberBenefitList) {
-                            SwipeRevealRow(
-                                rowKey = opt.id,
-                                revealedKey = revealedBenefitId,
-                                onRevealChange = { revealedBenefitId = it },
-                                onDelete = { pendingDelete = opt }
-                            ) {
-                                preferenceRow()
-                            }
-                        } else {
-                            preferenceRow()
-                        }
-                        if (withCount && isChecked) {
-                            key(opt.id) {
-                                var sliderValue by remember(opt.id) {
-                                    mutableFloatStateOf((counts[opt.id] ?: defaultCount).toFloat())
-                                }
-                                SliderModePreference(
-                                    title = if (isCooperateList) "数量（克）" else "数量",
-                                    value = sliderValue,
-                                    valueRange = run {
-                                        val f = liveField as? SelectAndCountModelField
-                                        (f?.valueRangeMin ?: 0f)..(f?.valueRangeMax ?: 100f)
-                                    },
-                                    valueText = if (isCooperateList) "${sliderValue.roundToInt()} 克" else sliderValue.roundToInt().toString(),
-                                    onValueChange = { sliderValue = it },
-                                    onValueChangeFinished = {
-                                        val value = sliderValue.roundToInt()
-                                        sliderValue = value.toFloat()
-                                        counts = counts + (opt.id to value)
-                                        dirty = true
+                        SwipeRevealRow(
+                            rowKey = opt.id,
+                            revealedKey = revealedBenefitId,
+                            onRevealChange = { revealedBenefitId = it },
+                            onDelete = { pendingDelete = opt }
+                        ) {
+                            BenefitCardRow(
+                                option = opt,
+                                checked = sel.contains(opt.id),
+                                onToggle = {
+                                    sel = if (sel.contains(opt.id)) sel - opt.id else sel + opt.id
+                                    dirty = true
+                                },
+                                onExchange = {
+                                    val displayName = MemberBenefitIdMap.getRealName(opt.id) ?: opt.name
+                                    if (!HostBridge.isPaired(activity)) {
+                                        // 未配对时广播发不到宿主，先说明原因，避免用户以为点了没反应
+                                        ToastUtil.show(activity, "尚未与支付宝配对：先打开支付宝让模块运行一次")
+                                    } else {
+                                        // 兑换要在宿主进程发 RPC，这里只投递请求，结果写会员日志
+                                        HostBridge.send(activity, "memberExchange", userId, "grab", opt.id, false)
+                                        ToastUtil.show(activity, "已请求兑换「$displayName」，结果见会员日志")
                                     }
-                                )
-                            }
+                                }
+                            )
                         }
                     }
-                    if (sortedOptions.isNotEmpty()) {
+                    if (sortedOptions.isEmpty()) {
                         item {
-                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "暂无权益数据：先运行一次会员任务抓取权益库，或点右上角刷新",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        // 先裁到圆角再画底；并且**不在这里加左右内边距**：
+                        // 行的文字缩进由行自身的 insideMargin 提供，行顶满卡片宽度后
+                        // 条目的按压效果才是通栏色带，否则会露出方框
+                        .clip(GlassCardShape)
+                        .background(liquidGlassCardBrush(), GlassCardShape)
+                ) {
+                    LazyColumn(
+                        state = lazyListState,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 4.dp)
+                    ) {
+                        items(count = sortedOptions.size, key = { idx -> sortedOptions[idx].id }) { idx ->
+                            val opt = sortedOptions[idx]
+                            val isChecked = sel.contains(opt.id)
+                            val preferenceRow: @Composable () -> Unit = {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (single) {
+                                        RadioButtonPreference(
+                                            title = opt.name + (blackListMarks[opt.id] ?: ""),
+                                            selected = isChecked,
+                                            onClick = {
+                                                sel = setOf(opt.id)
+                                                dirty = true
+                                            }
+                                        )
+                                    } else {
+                                        CheckboxPreference(
+                                            title = opt.name + (blackListMarks[opt.id] ?: ""),
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                if (checked) {
+                                                    sel = sel + opt.id
+                                                    if (!counts.containsKey(opt.id)) {
+                                                        counts = counts + (opt.id to (initialCounts[opt.id] ?: defaultCount))
+                                                    }
+                                                } else {
+                                                    sel = sel - opt.id
+                                                }
+                                                dirty = true
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            preferenceRow()
+                            if (withCount && isChecked) {
+                                key(opt.id) {
+                                    var sliderValue by remember(opt.id) {
+                                        mutableFloatStateOf((counts[opt.id] ?: defaultCount).toFloat())
+                                    }
+                                    SliderModePreference(
+                                        title = if (isCooperateList) "数量（克）" else "数量",
+                                        value = sliderValue,
+                                        valueRange = run {
+                                            val f = liveField as? SelectAndCountModelField
+                                            (f?.valueRangeMin ?: 0f)..(f?.valueRangeMax ?: 100f)
+                                        },
+                                        valueText = if (isCooperateList) "${sliderValue.roundToInt()} 克" else sliderValue.roundToInt().toString(),
+                                        onValueChange = { sliderValue = it },
+                                        onValueChangeFinished = {
+                                            val value = sliderValue.roundToInt()
+                                            sliderValue = value.toFloat()
+                                            counts = counts + (opt.id to value)
+                                            dirty = true
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (sortedOptions.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(8.dp))
+                            }
                         }
                     }
                 }
@@ -659,4 +674,307 @@ fun SelectionEditContent(
             onDismiss = { pendingDelete = null }
         )
     }
+
+    if (searchDialogVisible) {
+        MemberBenefitSearchDialog(
+            // 与截图一致：「会员积分 | 额外兑换(名称)」
+            title = "${liveField.name ?: "会员权益"}(名称)",
+            options = options,
+            onDismiss = { searchDialogVisible = false },
+            onConfirm = { name ->
+                searchDialogVisible = false
+                addBenefitByName(name)
+            }
+        )
+    }
 }
+
+/** 会员权益缩略图：UI 进程直接拉小图，内存缓存 + IO 线程解码，避免滚动时卡顿。 */
+private object BenefitThumbLoader {
+    private val cache = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun cached(url: String): Bitmap? = cache.get(url)
+
+    /** 同步下载并解码；调用方必须保证在 IO 线程执行（Compose 侧用 withContext(Dispatchers.IO)）。 */
+    fun loadBlocking(url: String): Bitmap? {
+        cache.get(url)?.let { return it }
+        return try {
+            val request = Request.Builder()
+                .url(url)
+                // 权益图走阿里 CDN，不带 UA 可能被拦
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                        "Version/4.0 Chrome/89.0.4389.72 Mobile Safari/537.36 AlipayClient/12.12.12.8000"
+                )
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return null
+                }
+                val bytes = response.body.bytes()
+                val bitmap = decodeSampled(bytes, 160)
+                if (bitmap != null) {
+                    cache.put(url, bitmap)
+                }
+                bitmap
+            }
+        } catch (t: Throwable) {
+            Log.printStackTrace(t)
+            null
+        }
+    }
+
+    /** 两段式解码：先读尺寸再按目标边长降采样，避免几 MB 的原图直接进内存。 */
+    private fun decodeSampled(bytes: ByteArray, target: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= target && bounds.outHeight / (sample * 2) >= target) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+}
+
+/** 权益商品缩略图：加载完成前显示与主题同色的圆角占位块。 */
+@Composable
+private fun BenefitThumb(url: String?, modifier: Modifier = Modifier) {
+    val finalUrl = remember(url) {
+        when {
+            url.isNullOrBlank() -> null
+            url.startsWith("//") -> "https:$url"
+            else -> url
+        }
+    }
+    var bitmap by remember(finalUrl) {
+        mutableStateOf(finalUrl?.let { BenefitThumbLoader.cached(it) })
+    }
+    LaunchedEffect(finalUrl) {
+        val target = finalUrl ?: return@LaunchedEffect
+        if (bitmap != null) {
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.IO) { BenefitThumbLoader.loadBlocking(target) }
+        if (loaded != null) {
+            bitmap = loaded
+        }
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+        contentAlignment = Alignment.Center
+    ) {
+        val image = bitmap
+        if (image != null) {
+            Image(
+                bitmap = image.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/** 权益卡片的计价文案：「19999积分 + 1元」/「99积分」/「1元」。 */
+private fun benefitPriceText(benefitId: String): String {
+    val point = MemberBenefitIdMap.getPoint(benefitId)
+    val yuan = MemberBenefitIdMap.getYuan(benefitId)
+    return when {
+        point.isNotEmpty() && yuan.isNotEmpty() -> "${point}积分 + ${yuan}元"
+        point.isNotEmpty() -> "${point}积分"
+        yuan.isNotEmpty() -> "${yuan}元"
+        else -> ""
+    }
+}
+
+/** 勾选标记：未选中画灰色圆，选中画主题色实心圆 + 白勾，与截图一致。 */
+@Composable
+private fun BenefitCheckMark(checked: Boolean) {
+    val scheme = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (checked) scheme.primary else scheme.onSurface.copy(alpha = 0.18f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) {
+            top.yukonga.miuix.kmp.basic.Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 会员权益卡片行：左勾选 + 缩略图 + 名称（最多两行）/价格 + 右「兑换」。
+ * 点整行切换勾选，点「兑换」立即向宿主请求兑换该商品。
+ */
+@Composable
+private fun BenefitCardRow(
+    option: IdAndName,
+    checked: Boolean,
+    onToggle: () -> Unit,
+    onExchange: () -> Unit
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val scheme = MiuixTheme.colorScheme
+    val rawName = MemberBenefitIdMap.getRealName(option.id) ?: option.name
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(liquidGlassCardBrush(), shape)
+            .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), shape)
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BenefitCheckMark(checked)
+        Spacer(Modifier.width(10.dp))
+        BenefitThumb(
+            url = MemberBenefitIdMap.getPic(option.id),
+            modifier = Modifier.size(48.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = rawName,
+                fontSize = 15.sp,
+                color = scheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val price = benefitPriceText(option.id)
+            if (price.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(text = price, fontSize = 12.sp, color = scheme.onSurfaceVariantSummary)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(scheme.primary.copy(alpha = 0.12f))
+                .clickable(onClick = onExchange)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            Text("兑换", fontSize = 13.sp, color = scheme.primary, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/**
+ * 会员权益搜索弹窗（照 Xu 版）：标题「会员积分 | xxx(名称)」+ 单行输入 + 候选列表。
+ * 输入实时过滤，点候选项把名称填进输入框，点「确定」按名称匹配勾选。
+ */
+@Composable
+private fun MemberBenefitSearchDialog(
+    title: String,
+    options: List<IdAndName>,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(20.dp)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .shadow(20.dp, shape, clip = false)
+                .background(MiuixTheme.colorScheme.surface, shape)
+                .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+                .padding(16.dp)
+        ) {
+            Column {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onBackground
+                )
+                Spacer(Modifier.height(12.dp))
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = "商品名称",
+                    colors = liquidTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                val keyword = query.trim()
+                val candidates = remember(keyword, options) {
+                    if (keyword.isEmpty()) {
+                        emptyList()
+                    } else {
+                        options.filter {
+                            (MemberBenefitIdMap.getRealName(it.id) ?: it.name)
+                                .contains(keyword, ignoreCase = true)
+                        }.take(80)
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(240.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                ) {
+                    if (candidates.isEmpty()) {
+                        // 与截图一致：无匹配时直接显示「无匹配权益：关键字」
+                        Text(
+                            text = if (keyword.isEmpty()) "输入商品名称以搜索权益库" else "无匹配权益：$keyword",
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+                            items(count = candidates.size, key = { candidates[it].id }) { idx ->
+                                val opt = candidates[idx]
+                                Text(
+                                    text = MemberBenefitIdMap.getRealName(opt.id) ?: opt.name,
+                                    fontSize = 14.sp,
+                                    color = MiuixTheme.colorScheme.onBackground,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            // 点候选：把名称回填输入框，再点确定即选中
+                                            query = MemberBenefitIdMap.getRealName(opt.id) ?: opt.name
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(text = "取消", onClick = onDismiss)
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(text = "确定", onClick = { onConfirm(query) })
+                }
+            }
+        }
+    }
+}
+
+
