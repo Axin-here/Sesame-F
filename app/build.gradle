@@ -284,22 +284,13 @@ def distBranch = providers.exec {
     branch.isEmpty() ? 'unknown' : branch
 }
 def distVersion = project.ext.has('appVersion') ? project.ext.appVersion.toString() : '1.0.0'
-def sha256Hex = { File file ->
-    def digest = java.security.MessageDigest.getInstance('SHA-256')
-    file.withInputStream { input ->
-        byte[] buffer = new byte[16 * 1024]
-        int read
-        while ((read = input.read(buffer)) != -1) {
-            digest.update(buffer, 0, read)
-        }
-    }
-    digest.digest().encodeHex().toString()
-}
 
 // 路径在配置阶段解析成 File：doLast 里再碰 rootProject / layout 会被配置缓存判为不支持
 // （CI 上就是 copyApksToDist 报 invocations of 'rootProject' ... unsupported with the configuration cache）
 def distRootDir = rootProject.layout.projectDirectory.asFile
+def distCounterBase = new File(distRootDir, '.gradle')
 def apkOutputDir = layout.buildDirectory.dir("outputs/apk/normal").get().asFile
+def coexistApkDir = layout.buildDirectory.dir("outputs/apk/coexist/release").get().asFile
 def copyApksToDist = tasks.register('copyApksToDist') {
     group = 'verification'
     description = '复制构建出的 APK 到 dist/<分支名>/ 便于验证'
@@ -310,7 +301,19 @@ def copyApksToDist = tasks.register('copyApksToDist') {
         if (!distDir.exists() && !distDir.mkdirs()) {
             throw new GradleException("无法创建 dist 目录: ${distDir}")
         }
-        def counterFile = rootProject.layout.projectDirectory.file('.gradle/sesame-dist-build-count.properties').asFile
+        def counterFile = new File(distCounterBase, 'sesame-dist-build-count.properties')
+        // 在任务执行期再定义闭包：配置期创建的闭包会捕获脚本对象，配置缓存不允许
+        def sha256Hex = { File file ->
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            file.withInputStream { input ->
+                byte[] buffer = new byte[16 * 1024]
+                int read
+                while ((read = input.read(buffer)) != -1) {
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().encodeHex().toString()
+        }
         def props = new java.util.Properties()
         if (counterFile.isFile()) {
             counterFile.withInputStream { input -> props.load(input) }
@@ -346,7 +349,7 @@ def copyApksToDist = tasks.register('copyApksToDist') {
                 }
             }
         }
-        def coexistDir = layout.buildDirectory.dir("outputs/apk/coexist/release").get().asFile
+        def coexistDir = coexistApkDir
         if (coexistDir.isDirectory()) {
             coexistDir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.apk') }?.each { apk ->
                 def key = "${branch}|${version}"
