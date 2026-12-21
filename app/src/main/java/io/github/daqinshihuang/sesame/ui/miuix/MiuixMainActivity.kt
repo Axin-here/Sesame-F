@@ -9,21 +9,17 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import io.github.daqinshihuang.sesame.BuildConfig
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
+import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
-import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeCatalog
-import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeHome
-import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeSpec
-import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeStore
-import io.github.daqinshihuang.sesame.ui.homeTheme.isHomeThemeDark
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,6 +40,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -75,6 +72,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -82,7 +80,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -173,12 +170,6 @@ class MiuixMainActivity : MiuixBaseActivity() {
     /** 统计版本号：load / 广播刷新后自增,首页 StatisticsTable 订阅它来触发重组 */
     var statisticsVersion by mutableStateOf(0)
 
-    /**
-     * 首页主题版本号：从「首页主题」页返回时自增，让首页立刻按新主题重组。
-     * <p>主题只存在 SharedPreferences 里，不订阅它就得多等一次其它状态变化才生效。
-     */
-    var homeThemeVersion by mutableStateOf(0)
-
     private val handler = Handler(Looper.getMainLooper())
     private var isClick = false
     // 标记是否已通过系统设置页请求过权限，用于 onResume 中检测用户是否已授权
@@ -257,7 +248,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
             val action = intent.action
             if (action != null) {
                 when (action) {
-                    "io.github.daqinshihuang.sesame.status" -> {
+                    BuildConfig.APPLICATION_ID + ".status" -> {
                         // 回包必须带本机已配对的令牌：缺失或对不上就是别人伪造的探活，忽略
                         val token = intent.getStringExtra("token")
                         val localToken = HostBridge.getToken(context)
@@ -339,7 +330,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
             runOnUiThread { githubBuildState.value = state }
         }
         val intentFilter = IntentFilter()
-        intentFilter.addAction("io.github.daqinshihuang.sesame.status")
+        intentFilter.addAction(BuildConfig.APPLICATION_ID + ".status")
         // 状态广播来自注入宿主的模块进程 ⇒ EXPORTED；低版本由兼容层忽略该参数
         ContextCompat.registerReceiver(this, broadcastReceiver, intentFilter, ContextCompat.RECEIVER_EXPORTED)
         setAppContent {
@@ -364,8 +355,6 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 首页主题可能刚从选择页改过：自增让首页重组，不必等其它状态变化
-        homeThemeVersion++
         // 界面与副作用共用同一份判断：同意状态若在运行期被改变，界面随之退回门禁页
         agreed = Agreement.isAccepted()
         // 未同意协议前不产生任何副作用：不配对宿主、不探测激活状态、不刷统计
@@ -585,41 +574,30 @@ fun MainScreen(activity: MiuixMainActivity) {
     var selectedTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
+    val activeTheme = ThemePrefs.activeTheme
+    val homeOnlyOverride = ThemePrefs.replaceHomeOnly
+    val layout = io.github.daqinshihuang.sesame.ui.theme.layouts.resolveNativeLayout(activeTheme)
+    if (layout != null && (!homeOnlyOverride || selectedTab == 0)) {
+        io.github.daqinshihuang.sesame.ui.theme.layouts.NativeThemeScreen(activity, layout, selectedTab) {
+            selectedTab = it
+        }
+        return
+    }
+    val declarativeTheme = activeTheme.takeIf { it.isDeclarative && (!homeOnlyOverride || selectedTab == 0) }
+    val tabPageId = when (selectedTab) {
+        0 -> "home"
+        1 -> "logs"
+        2 -> "config"
+        3 -> "settings"
+        else -> ""
+    }
+    val customPage = declarativeTheme?.pages?.get(tabPageId)
+    val hideBottomNav = declarativeTheme != null && tabPageId in declarativeTheme.navHideOn
     val floatingNav = LiquidGlass.floatingNavEnabled
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 订阅主题版本：从「首页主题」页返回后立刻换成新主题的底色
-    activity.homeThemeVersion
-    val homeTheme = HomeThemeStore.current(context)
-    // 选中主题时页面底色跟着主题走，否则主题背景与纯色底会割裂成两块；
-    // 只在首页生效，日志/配置/设置继续用原来的底色，符合「主题只接管首页」
-    val homeDark = isHomeThemeDark()
-    val themedBackground = homeTheme?.colors(homeDark)?.background
-    val pageBackground = if (selectedTab == 0 && themedBackground != null) {
-        themedBackground
-    } else {
-        MiuixTheme.colorScheme.surface
-    }
-    // 首页光带的强调色也跟随主题，否则雾紫/深海主题下会冒出界面默认的紫色光带
-    val pageAccent = if (selectedTab == 0 && homeTheme != null) {
-        homeTheme.colors(homeDark).accent
-    } else {
-        MiuixTheme.colorScheme.primary
-    }
-    // 主题背景可能比默认底色深得多（例如各主题的深色档），
-    // 系统栏图标要跟着底色亮度走，否则会出现「深色底 + 深色图标」看不见的情况
-    val window = (context as? Activity)?.window
-    LaunchedEffect(pageBackground) {
-        if (window == null) {
-            return@LaunchedEffect
-        }
-        window.statusBarColor = pageBackground.toArgb()
-        val lightBars = pageBackground.luminance() >= 0.4f
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = lightBars
-            isAppearanceLightNavigationBars = lightBars
-        }
-    }
+    val pageBackground = MiuixTheme.colorScheme.surface
+    val pageAccent = MiuixTheme.colorScheme.primary
     // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
     val contentBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
@@ -630,8 +608,8 @@ fun MainScreen(activity: MiuixMainActivity) {
 
     Scaffold(
         bottomBar = {
-            // 关闭「悬浮底栏」时回退到库自带的贴底导航栏
-            if (!floatingNav) {
+            // 关闭「悬浮底栏」时回退到库自带的贴底导航栏；声明式主题可指定某些页面隐藏底栏
+            if (!floatingNav && !hideBottomNav) {
                 NavigationBar {
                     val icons = listOf(
                         Icons.Filled.Home to "首页",
@@ -653,13 +631,60 @@ fun MainScreen(activity: MiuixMainActivity) {
                 }
             }
         },
-        containerColor = pageBackground,
+        containerColor = if (customPage != null) Color.Transparent else pageBackground,
         // 底部不再预留系统导航栏的高度：内容与页面底色一直铺到屏幕底部，
         // 三键导航栏透明悬浮在内容之上，滚动时内容从按键下方穿过。
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal
         )
     ) { padding ->
+        if (customPage != null && declarativeTheme != null) {
+            // 声明式 UI 主题页面：由主题包 JSON 描述的组件树渲染，与上游 Miuix 页面/配色解耦
+            Box(Modifier.fillMaxSize()) {
+                ThemeSectionFontScale(tabPageId) {
+                    ThemeDeclarativePageHost(
+                        activity = activity,
+                        theme = declarativeTheme,
+                        page = customPage,
+                        onOpenTab = { tab ->
+                            selectedTab = tab
+                            if (tab == 0) activity.refreshStatistics()
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (declarativeTheme != null && (tabPageId == "settings" || hideBottomNav)) {
+                    ThemeManagerEscapeChip(
+                        theme = declarativeTheme,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 8.dp, end = 12.dp)
+                    )
+                }
+                // 声明式主题页面上方同样保留悬浮底栏（除非该页面被 nav.hideOn 隐藏）
+                if (floatingNav && !hideBottomNav) {
+                    FloatingGlassNavBar(
+                        backdrop = null,
+                        items = listOf(
+                            GlassNavItem(Icons.Filled.Home, "首页"),
+                            GlassNavItem(Icons.Filled.Description, "日志"),
+                            GlassNavItem(Icons.Filled.Tune, "配置"),
+                            GlassNavItem(Icons.Filled.Settings, "设置")
+                        ),
+                        selectedIndex = selectedTab,
+                        onSelect = { tab ->
+                            selectedTab = tab
+                            if (tab == 0) activity.refreshStatistics()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 12.dp + navBarInset)
+                    )
+                }
+            }
+        } else {
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides cardBackdrop) {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (useGlassBackdrop) {
@@ -704,11 +729,12 @@ fun MainScreen(activity: MiuixMainActivity) {
                     if (selectedTab == 1) {
                         // 日志 tab：直接全屏嵌入日志查看页（横向分类条 + 日志列表），
                         // 自管理滚动，不套外层 verticalScroll；embedded 模式不再重复预留状态栏
-                        LogScreen(
-                            activity, LogType.RUNTIME, embedded = true,
-                            // 底部留出悬浮底栏高度，最后一行日志不被遮住；滚动时内容从底栏下方穿过
-                            bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
-                        )
+                        ThemeSectionFontScale("logs") {
+                            LogScreen(
+                                activity, LogType.RUNTIME, embedded = true,
+                                bottomInset = (if (floatingNav) 88.dp else 12.dp) + navBarInset
+                            )
+                        }
                     } else {
                         Column(
                             Modifier
@@ -719,16 +745,18 @@ fun MainScreen(activity: MiuixMainActivity) {
                                 // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
                                 .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
                         ) {
-                            when (selectedTab) {
-                                0 -> HomeTab(activity, homeTheme) { selectedTab = it }
-                                2 -> ConfigTab(activity)
-                                3 -> SettingsTab(activity)
+                            ThemeSectionFontScale(when (selectedTab) { 0 -> "home"; 2 -> "config"; else -> "settings" }) {
+                                when (selectedTab) {
+                                    0 -> HomeTab(activity)
+                                    2 -> ConfigTab(activity)
+                                    3 -> SettingsTab(activity)
+                                }
                             }
                         }
                     }
                 }
 
-                if (floatingNav) {
+                if (floatingNav && !hideBottomNav) {
                     FloatingGlassNavBar(
                         backdrop = if (useGlassBackdrop) contentBackdrop else null,
                         items = listOf(
@@ -751,6 +779,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                     )
                 }
             }
+        }
         }
     }
 }
@@ -788,16 +817,7 @@ private fun DrawScope.drawGlassBackdropBands(active: Boolean, pageBackground: Co
 }
 
 @Composable
-fun HomeTab(
-    activity: MiuixMainActivity,
-    homeTheme: HomeThemeSpec? = null,
-    onSelectTab: (Int) -> Unit = {}
-) {
-    // 选中内置主题时整页交给主题渲染器；默认（经典）继续走下面原有首页，互不影响
-    if (homeTheme != null) {
-        HomeThemeHome(activity, homeTheme, onSelectTab)
-        return
-    }
+fun HomeTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
     // 订阅 Compose state：onServiceBind / 状态广播到达时会自动重组刷新首页状态
     val activated = activity.uiRunType == RunType.MODEL
@@ -805,7 +825,7 @@ fun HomeTab(
 
     // 标题与加载状态合并成一张主页横幅；示意图只表达排版，正文仍按统一边线对齐。
     val scheme = MiuixTheme.colorScheme
-    val darkCard = scheme.surface.luminance() < 0.35f
+    val darkCard = LocalHostThemeStyle.current?.dark ?: (scheme.surface.luminance() < 0.35f)
     val statusText = if (darkCard) Color(0xFFA5D6A7) else Color(0xFF2E7D32)
     val statusIcon = if (darkCard) Color(0xFF81C784) else Color(0xFF2E7D32)
     GlassCardColumn(
@@ -1716,12 +1736,24 @@ fun SettingsTab(activity: MiuixMainActivity) {
             activity.toggleHideIcon()
             iconHidden = activity.isIconHidden()
         }
-        var darkMode by remember { mutableStateOf(AppConfig.INSTANCE.darkMode ?: false) }
+        val uiPrefs = activity.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
+        var followSystem by remember {
+            mutableStateOf(if (uiPrefs.contains("follow_system")) uiPrefs.getBoolean("follow_system", true) else AppConfig.INSTANCE.followSystem ?: true)
+        }
+        var darkMode by remember {
+            mutableStateOf(if (uiPrefs.contains("dark_mode")) uiPrefs.getBoolean("dark_mode", false) else AppConfig.INSTANCE.darkMode ?: false)
+        }
         BooleanSwitch("深色模式", darkMode) {
             AppConfig.INSTANCE.darkMode = it
+            // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
+            AppConfig.INSTANCE.followSystem = false
             AppConfig.save()
+            uiPrefs.edit().putBoolean("dark_mode", it).putBoolean("follow_system", false).apply()
             darkMode = it
-            activity.recreate()
+            followSystem = false
+            activity.window.decorView.post {
+                runCatching { activity.recreate() }
+            }
         }
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看切换", logViewByRun) {
@@ -1729,12 +1761,14 @@ fun SettingsTab(activity: MiuixMainActivity) {
             AppConfig.save()
             logViewByRun = it
         }
-        var followSystem by remember { mutableStateOf(AppConfig.INSTANCE.followSystem ?: true) }
         BooleanSwitch("跟随系统设置", followSystem) {
             AppConfig.INSTANCE.followSystem = it
             AppConfig.save()
+            uiPrefs.edit().putBoolean("follow_system", it).apply()
             followSystem = it
-            activity.recreate()
+            activity.window.decorView.post {
+                runCatching { activity.recreate() }
+            }
         }
         var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
         BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
@@ -1814,11 +1848,10 @@ fun SettingsTab(activity: MiuixMainActivity) {
             },
             onClick = { showGlassLevelDialog = true }
         )
-        // 首页主题属于外观，跟在液态玻璃之后，避免在「功能」里和备份/日志混在一起
         ArrowPreference(
-            title = "首页主题",
-            summary = HomeThemeCatalog.byId(HomeThemeStore.currentId(context))?.name ?: "经典（默认）",
-            onClick = { context.startActivity(Intent(context, MiuixHomeThemeActivity::class.java)) }
+            title = "主题",
+            summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}% · UI 比例 ${ThemePrefs.uiPercentFor(ThemePrefs.activeTheme)}%",
+            onClick = { context.startActivity(Intent(context, MiuixThemeActivity::class.java)) }
         )
     }
     Spacer(Modifier.height(16.dp))
@@ -1871,7 +1904,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
         )
     }
     Spacer(Modifier.height(16.dp))
-
 }
 
 /**

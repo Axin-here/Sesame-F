@@ -338,6 +338,22 @@ public class Statistics {
             Log.debug(TAG + ", 统计文件加载失败，跳过保存");
             return;
         }
+        // 跨天重置前先把昨天那份按日归档，供主题首页的趋势图/区间汇总使用；
+        // 归档失败不影响统计正常落盘。
+        try {
+            int nowYear = nowCalendar.get(Calendar.YEAR);
+            int nowMonth = nowCalendar.get(Calendar.MONTH) + 1;
+            int nowDay = nowCalendar.get(Calendar.DAY_OF_MONTH);
+            boolean willRollover = INSTANCE.year.time != nowYear
+                    || INSTANCE.month.time != nowMonth
+                    || INSTANCE.day.time != nowDay;
+            if (willRollover && INSTANCE.year.time > 0 && INSTANCE.month.time > 0 && INSTANCE.day.time > 0) {
+                DailyStatsHistory.recordEnergy(
+                        uid, INSTANCE.year.time, INSTANCE.month.time, INSTANCE.day.time, INSTANCE.day.collected);
+            }
+        } catch (Throwable t) {
+            Log.debug(TAG + " 归档按日统计失败: " + t);
+        }
         if (updateDay(nowCalendar)) {
             Log.system(TAG, "重置 statistics.json");
         }

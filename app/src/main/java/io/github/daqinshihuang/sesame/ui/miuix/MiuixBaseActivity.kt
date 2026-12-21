@@ -16,9 +16,17 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.node.DelegatableNode
@@ -26,6 +34,7 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.core.view.WindowCompat
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
+import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.util.LanguageUtil
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -41,6 +50,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ViewAppInfo.init(applicationContext)
+        ThemePrefs.ensureLoaded(applicationContext)
         setupSystemBars()
     }
 
@@ -51,11 +61,16 @@ open class MiuixBaseActivity : AppCompatActivity() {
         setContent {
             // 外观偏好：Monet 动态取色（Android 12+，跟随系统壁纸）
             LaunchedEffect(Unit) { LiquidGlass.ensureLoaded(this@MiuixBaseActivity) }
+            val fontScale = ThemePrefs.fontScale
+            // 主题管理页固定经典样式，避免主题包异常时管理入口本身被影响
+            val classicOnly = this@MiuixBaseActivity is MiuixThemeActivity
+            val classicTextStyle = if (classicOnly) "classic" else ThemePrefs.classicTextStyle
             val monet = LiquidGlass.monetEnabled && LiquidGlass.monetSupported
+            val followSystem = preferUiFollowSystem()
             val colorSchemeMode = when {
-                AppConfig.INSTANCE.followSystem != false ->
+                followSystem ->
                     if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-                AppConfig.INSTANCE.darkMode == true ->
+                preferUiDarkMode() ->
                     if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
                 else ->
                     if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
@@ -65,7 +80,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
             }
             MiuixTheme(controller) {
                 val darkTheme = isDarkTheme()
-                val colors = controller.currentColors()
+            val colors = controller.currentColors()
                 val adaptedColors = if (isThreeButtonNavigation()) {
                     // 三键导航：部分 ROM 会为系统导航栏强制加一层不透明底色/遮罩，
                     // 页面与其之间就会出现一条明显的分界线，悬浮感被破坏。
@@ -78,9 +93,53 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 } else {
                     colors
                 }
+                // 声明式主题若选择「主题风格」，把主题配色、卡片与背景图映射到经典布局页面
+                val hostStyle = if (!classicOnly && classicTextStyle == "theme") ThemePrefs.hostStyle(darkTheme) else null
+                val finalColors = if (hostStyle != null) {
+                    val p = hostStyle.palette
+                    val onAccent = if (hostStyle.dark) p.background else ComposeColor.White
+                    adaptedColors.copy(
+                        primary = p.selectedGreen,
+                        onPrimary = onAccent,
+                        primaryVariant = p.selectedGreen,
+                        onPrimaryVariant = onAccent,
+                        secondary = p.textMuted,
+                        onSecondary = onAccent,
+                        secondaryVariant = p.textMuted,
+                        onSecondaryVariant = onAccent,
+                        background = ComposeColor.Transparent,
+                        onBackground = p.textPrimary,
+                        onBackgroundVariant = p.textSecondary,
+                        surface = ComposeColor.Transparent,
+                        onSurface = p.textPrimary,
+                        surfaceVariant = p.cardTop,
+                        onSurfaceSecondary = p.textSecondary,
+                        onSurfaceVariantSummary = p.textMuted,
+                        onSurfaceVariantActions = p.textSecondary,
+                        surfaceContainer = p.cardTop,
+                        onSurfaceContainer = p.textPrimary,
+                        onSurfaceContainerVariant = p.textSecondary,
+                        surfaceContainerHigh = p.cardTop,
+                        onSurfaceContainerHigh = p.textPrimary,
+                        surfaceContainerHighest = p.cardTop,
+                        onSurfaceContainerHighest = p.textPrimary,
+                        outline = p.outline,
+                        dividerLine = p.outline,
+                        primaryContainer = p.selectedGreen.copy(alpha = if (hostStyle.dark) 0.30f else 0.18f),
+                        onPrimaryContainer = p.textPrimary,
+                        secondaryContainer = p.selectedGreen.copy(alpha = if (hostStyle.dark) 0.30f else 0.18f),
+                        onSecondaryContainer = p.textPrimary,
+                        tertiaryContainer = p.selectedGreen.copy(alpha = if (hostStyle.dark) 0.30f else 0.18f),
+                        onTertiaryContainer = p.textPrimary,
+                        sliderKeyPoint = p.selectedGreen,
+                        sliderBackground = p.outline
+                    )
+                } else {
+                    adaptedColors
+                }
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
-                MiuixTheme(adaptedColors) {
-                    val systemBarColor = MiuixTheme.colorScheme.surface.toArgb()
+                MiuixTheme(finalColors) {
+                    val systemBarColor = (hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
                     LaunchedEffect(systemBarColor, darkTheme) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，
                         // 让页面底色/内容直接延伸到系统按键下方（按键浮在内容之上）。
@@ -101,13 +160,43 @@ open class MiuixBaseActivity : AppCompatActivity() {
                     // 让 GlassCardColumn 走官方 glassPanel 真玻璃（33+），低版本自动降级模拟卡。
                     val pageBackground = MiuixTheme.colorScheme.surface
                     val cardBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
+                    // 当前主题自己的字体大小：缩放全部界面文字（首页、日志、配置、设置项与弹窗）
+                    val density = LocalDensity.current
+                    val scaledDensity = remember(density, fontScale) {
+                        Density(density.density, density.fontScale * fontScale)
+                    }
                     // 全局移除点按波纹/指示气泡：Miuix 组件读取 LocalIndication.current，
                     // 在内层主题内提供 NoIndication，让底栏与界面的点按反馈更纯净，贴近 c001apk。
                     CompositionLocalProvider(
+                        LocalDensity provides scaledDensity,
                         LocalLiquidGlassBackdrop provides cardBackdrop,
-                        LocalIndication provides NoIndication
+                        LocalIndication provides NoIndication,
+                        LocalHostThemeStyle provides hostStyle
                     ) {
-                        content()
+                        Box(Modifier.fillMaxSize()) {
+                            if (hostStyle != null) {
+                                ThemeBackgroundImage(
+                                    filePath = hostStyle.backgroundPath,
+                                    modifier = Modifier.fillMaxSize(),
+                                    fallbackColor = hostStyle.palette.background
+                                )
+                                if (hostStyle.dark) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        hostStyle.tokens.darkScrimTop,
+                                                        hostStyle.tokens.darkScrimBottom
+                                                    )
+                                                )
+                                            )
+                                    )
+                                }
+                            }
+                            content()
+                        }
                     }
                 }
             }
@@ -131,12 +220,17 @@ open class MiuixBaseActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
     }
 
-    private fun isDarkTheme(): Boolean {
-        return if (AppConfig.INSTANCE.followSystem != false) {
-            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        } else {
-            AppConfig.INSTANCE.darkMode == true
-        }
+    private fun isDarkTheme(): Boolean = isAppInDarkMode(this)
+
+    // 独立界面进程可能无法写入宿主共享目录里的 appConfig.json，深色开关另存一份 UI 进程私有偏好确保生效
+    private fun preferUiFollowSystem(): Boolean {
+        val sp = getSharedPreferences("sesame_f_ui_state", MODE_PRIVATE)
+        return if (sp.contains("follow_system")) sp.getBoolean("follow_system", true) else AppConfig.INSTANCE.followSystem != false
+    }
+
+    private fun preferUiDarkMode(): Boolean {
+        val sp = getSharedPreferences("sesame_f_ui_state", MODE_PRIVATE)
+        return if (sp.contains("dark_mode")) sp.getBoolean("dark_mode", false) else AppConfig.INSTANCE.darkMode == true
     }
 
     private fun isThreeButtonNavigation(): Boolean {
@@ -164,6 +258,24 @@ open class MiuixBaseActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark
         }
+    }
+}
+
+/** 与 MiuixBaseActivity 同源的应用深浅色判定，供主题兼容布局复用 */
+fun isAppInDarkMode(context: Context): Boolean {
+    val app = context.applicationContext
+    val sp = app.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
+    val followSystem = if (sp.contains("follow_system")) {
+        sp.getBoolean("follow_system", true)
+    } else {
+        AppConfig.INSTANCE.followSystem != false
+    }
+    return if (followSystem) {
+        (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    } else if (sp.contains("dark_mode")) {
+        sp.getBoolean("dark_mode", false)
+    } else {
+        AppConfig.INSTANCE.darkMode == true
     }
 }
 
