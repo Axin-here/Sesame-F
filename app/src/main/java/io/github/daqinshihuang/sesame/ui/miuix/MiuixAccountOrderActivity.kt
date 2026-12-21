@@ -1,9 +1,12 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
+import android.text.InputType
+import android.widget.EditText
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -245,7 +248,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                             ) {
                                 // 与会员积分/额外兑换等通用勾选列表同一套样式：勾选框在左，标题＋副标题在右
                                 CheckboxPreference(
-                                    title = "${index + 1}. ${account.displayName}",
+                                    title = "${account.displayNumber.takeIf { it > 0 } ?: (index + 1)}. ${account.displayName}",
                                     summary = if (account.isEnabled) "参与自动切号" else "已跳过自动切号",
                                     checked = account.isEnabled,
                                     checkboxLocation = CheckboxLocation.Start,
@@ -263,7 +266,18 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                             else "已跳过该账号，点「保存」生效"
                                         )
                                     },
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                showDisplayNumberEditor(context, account) { number ->
+                                                    accounts = accounts.map {
+                                                        if (it.uid == account.uid) it.copy().apply { displayNumber = number } else it
+                                                    }
+                                                }
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -282,6 +296,33 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
  * 这里只负责把用户送过去；回到本页时由 {@link MiuixAccountOrderActivity#onResume} 触发一次自动刷新。
  * 只能用 launcher intent：直接启动支付宝内部页面会被宿主当成外部深链拦掉。
  */
+private fun showDisplayNumberEditor(
+    context: android.content.Context,
+    account: AccountSwitchConfig.Account,
+    onSaved: (Int) -> Unit
+) {
+    val input = EditText(context).apply {
+        inputType = InputType.TYPE_CLASS_NUMBER
+        setText(if (account.displayNumber > 0) account.displayNumber.toString() else "")
+        selectAll()
+    }
+    android.app.AlertDialog.Builder(context)
+        .setTitle("修改显示编号")
+        .setMessage("只影响界面显示，不会改变支付宝 UID 或切号逻辑")
+        .setView(input)
+        .setNegativeButton("取消", null)
+        .setPositiveButton("保存") { _, _ ->
+            val number = input.text.toString().trim().toIntOrNull()
+            if (number == null || number < 1) {
+                ToastUtil.show(context, "请输入大于 0 的整数")
+            } else {
+                onSaved(number)
+                ToastUtil.show(context, "显示编号已更新，点「保存」生效")
+            }
+        }
+        .show()
+}
+
 private fun openHostToAddAccount(activity: MiuixAccountOrderActivity, context: android.content.Context) {
     try {
         val intent = context.packageManager.getLaunchIntentForPackage(HOST_PACKAGE)
