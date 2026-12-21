@@ -80,6 +80,28 @@ public final class MemberExchangeGuard {
     }
 
     /**
+     * 混合支付下单成功但**尚未支付**：只静默到明天 0 点，不按兑换成功静默 7 天。
+     * <p>此时只是锁了一单库存，积分/现金都还没真正付出；订单超时未支付会自动取消，
+     * 若照样静默 7 天，用户什么也没买到却白等一周。当天仍静默是为了避免同一设备反复下单锁库存。
+     */
+    public static void startPendingPaymentSilence(String name) {
+        try {
+            java.util.Calendar tomorrow = java.util.Calendar.getInstance();
+            tomorrow.add(java.util.Calendar.DAY_OF_MONTH, 1);
+            tomorrow.set(java.util.Calendar.HOUR_OF_DAY, 0);
+            tomorrow.set(java.util.Calendar.MINUTE, 0);
+            tomorrow.set(java.util.Calendar.SECOND, 0);
+            tomorrow.set(java.util.Calendar.MILLISECOND, 0);
+            long until = Math.max(silencedUntil(), tomorrow.getTimeInMillis());
+            writeUntil(until);
+            Log.record("会员兑换🔇[" + (name == null ? "" : name) + "]下单成功，待支付："
+                    + "请尽快在支付宝完成支付；设备秒杀仅静默至明日 0 点，未支付订单超时取消后明天即可再抢");
+        } catch (Throwable t) {
+            Log.err(TAG, "startPendingPaymentSilence err:", t);
+        }
+    }
+
+    /**
      * 校验内部校验串后清除本机静默记录。
      *
      * @return 校验串正确并已清除记录时为 true

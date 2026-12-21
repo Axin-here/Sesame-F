@@ -795,7 +795,8 @@ public class AntMemberExchange {
                 return 0;
             }
             Status.memberPointExchangeBenefitToday(benefitId);
-            MemberExchangeGuard.startSilence(name);
+            // 只是下单待支付，不按兑换成功静默 7 天：当天停抢避免重复锁单，明天自动恢复
+            MemberExchangeGuard.startPendingPaymentSilence(name);
             Log.other("会员积分[" + name + "]混合支付下单成功调起! 消耗" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             return point;
         } catch (Throwable t) {
