@@ -56,6 +56,77 @@ public class TodayLedgerTest {
         assertEquals("海洋", entries.get(0).module);
     }
 
+    @Test
+    public void onlyActualResultsAccumulate() {
+        TodayLedger.Entry running = TodayLedger.start("测试实际累计");
+        try (TodayLedger.Scope ignored = TodayLedger.bind(running)) {
+            TodayLedger.actual("收取能量", 5, "g", "好友A实收5g");
+            TodayLedger.actual("收取能量", 7, "g", "好友B实收7g");
+            TodayLedger.estimate("页面预计可收100g");
+            TodayLedger.pending("商品待支付10积分");
+            TodayLedger.failure("收蛋失败：库存不足");
+        }
+        TodayLedger.finish(running, TodayLedger.DONE, 10L, "", 2, false);
+
+        TodayLedger.Entry entry = find("测试实际累计");
+        assertEquals(1, entry.totals.size());
+        assertEquals(12L, entry.totals.get("收取能量").value);
+        assertEquals(5, entry.details.size());
+        assertEquals(TodayLedger.ESTIMATE, entry.details.get(2).kind);
+        assertEquals(TodayLedger.PENDING, entry.details.get(3).kind);
+        assertEquals(TodayLedger.FAILED, entry.details.get(4).kind);
+    }
+
+    @Test
+    public void sameAccountRoundsKeepActualTotals() {
+        TodayLedger.Entry first = TodayLedger.start("测试跨轮累计");
+        try (TodayLedger.Scope ignored = TodayLedger.bind(first)) {
+            TodayLedger.actual("施肥消耗", 600, "g", "主树实耗600g");
+        }
+        TodayLedger.finish(first, TodayLedger.DONE, 10L, "", 1, false);
+
+        TodayLedger.Entry second = TodayLedger.start("测试跨轮累计");
+        try (TodayLedger.Scope ignored = TodayLedger.bind(second)) {
+            TodayLedger.actual("施肥消耗", 300, "g", "主树实耗300g");
+        }
+        TodayLedger.finish(second, TodayLedger.DONE, 20L, "", 1, false);
+
+        TodayLedger.Entry entry = find("测试跨轮累计");
+        assertEquals(900L, entry.totals.get("施肥消耗").value);
+        assertEquals(2, entry.details.size());
+        assertEquals(20L, entry.costMs);
+    }
+
+    @Test
+    public void snapshotWithSameLabelKeepsLatestValue() {
+        TodayLedger.Entry running = TodayLedger.start("测试状态快照");
+        try (TodayLedger.Scope ignored = TodayLedger.bind(running)) {
+            TodayLedger.snapshot("饲料库存", "180g");
+            TodayLedger.snapshot("饲料库存", "360g");
+        }
+        TodayLedger.finish(running, TodayLedger.DONE, 10L, "");
+
+        TodayLedger.Entry entry = find("测试状态快照");
+        assertEquals(1, entry.snapshots.size());
+        assertEquals("360g", entry.snapshots.get("饲料库存"));
+    }
+
+    @Test
+    public void detailLimitDoesNotTruncateActualTotals() {
+        TodayLedger.Entry running = TodayLedger.start("测试明细上限");
+        try (TodayLedger.Scope ignored = TodayLedger.bind(running)) {
+            for (int i = 0; i < 35; i++) {
+                TodayLedger.actual("浇水次数", 1, "次", "第" + (i + 1) + "次");
+            }
+        }
+        TodayLedger.finish(running, TodayLedger.DONE, 10L, "");
+
+        TodayLedger.Entry entry = find("测试明细上限");
+        assertEquals(30, entry.details.size());
+        assertEquals("第6次", entry.details.get(0).text);
+        assertEquals(35L, entry.totals.get("浇水次数").value);
+    }
+
     private static TodayLedger.Entry find(String module) {
         for (TodayLedger.Entry entry : TodayLedger.snapshot()) {
             if (module.equals(entry.module)) {

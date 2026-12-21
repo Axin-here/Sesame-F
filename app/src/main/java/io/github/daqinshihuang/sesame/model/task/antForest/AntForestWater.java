@@ -11,6 +11,7 @@ import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.util.TodayLedger;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 /**
@@ -138,6 +139,11 @@ final class AntForestWater {
                         Status.wateringFriendToday(userId);
                         Statistics.addData(Statistics.DataType.WATERINGCOUNT, 1);
                         int currentEnergy = jo.getJSONObject("userBaseInfo").getInt("currentEnergy");
+                        String showName = UserIdMap.getShowName(userId);
+                        TodayLedger.actual("浇水次数", 1, "次", "给[" + showName + "]浇水"
+                                + waterEnergy + "g，余额" + currentEnergy + "g");
+                        TodayLedger.actual("浇水消耗", waterEnergy, "g", null);
+                        TodayLedger.snapshot("能量余额", currentEnergy + "g");
                         Log.forest("好友浇水🚿给[" + UserIdMap.getShowName(userId) + "]浇" + waterEnergy + "g#剩余能量[" + currentEnergy + "g]");
                         Toast.show("好友浇水🚿给[" + UserIdMap.getShowName(userId) + "]浇" + waterEnergy + "g");
                         wateredTimes++;

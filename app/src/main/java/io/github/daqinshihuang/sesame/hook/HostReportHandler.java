@@ -49,7 +49,8 @@ public class HostReportHandler extends BaseHandler {
         data.put("generatedAt", now);
         data.put("version", BuildConfig.VERSION_NAME);
         String uid = UserIdMap.getCurrentUid();
-        data.put("uid", uid == null ? "" : uid);
+        uid = uid == null ? "" : uid;
+        data.put("uid", uid);
         data.put("online", !ApplicationHook.isOffline());
 
         // 全局限停：页面顶部状态条靠这块决定红/黄/绿
@@ -73,6 +74,10 @@ public class HostReportHandler extends BaseHandler {
         List<Map<String, Object>> modules = new ArrayList<>();
         Set<String> recordedModules = new HashSet<>();
         for (TodayLedger.Entry entry : TodayLedger.snapshot()) {
+            // 同名模块可能留着上一切号的记录，绝不能把旧账号的今日明细展示给新账号。
+            if (!uid.equals(entry.uid)) {
+                continue;
+            }
             Map<String, Object> item = new HashMap<>();
             item.put("name", entry.module);
             item.put("state", entry.state);
@@ -82,6 +87,24 @@ public class HostReportHandler extends BaseHandler {
             // 本轮实际操作条数与「是否仍有待完成/待领取」：用来区分「真做了」和「检查一遍就结束」
             item.put("actions", entry.actions);
             item.put("unresolved", entry.unresolved);
+            List<Map<String, Object>> details = new ArrayList<>();
+            for (TodayLedger.Detail detail : entry.details) {
+                Map<String, Object> detailItem = new HashMap<>();
+                detailItem.put("kind", detail.kind);
+                detailItem.put("text", detail.text);
+                details.add(detailItem);
+            }
+            item.put("details", details);
+            List<Map<String, Object>> totals = new ArrayList<>();
+            for (TodayLedger.Total total : entry.totals.values()) {
+                Map<String, Object> totalItem = new HashMap<>();
+                totalItem.put("label", total.label);
+                totalItem.put("value", total.value);
+                totalItem.put("unit", total.unit);
+                totals.add(totalItem);
+            }
+            item.put("totals", totals);
+            item.put("snapshots", new HashMap<>(entry.snapshots));
             Boolean enabled = enabledByName.get(entry.module);
             item.put("enabled", enabled == null ? !"未开启".equals(entry.reason) : enabled);
             modules.add(item);

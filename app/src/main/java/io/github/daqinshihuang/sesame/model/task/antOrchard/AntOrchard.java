@@ -1721,6 +1721,15 @@ public class AntOrchard extends ModelTask {
                 }
             }
             String exchangeText = canExchange == null ? " " : (canExchange ? "可兑换(已兑" + Log.n(exchangeCount) + "次)" : "未成熟");
+            TodayLedger.snapshot("作物进度", seedName + seedSubTitle + " " + stageName
+                    + "（" + Log.n(stageLevel) + "/" + Log.n(stageMaxLevel) + "级）"
+                    + Log.n(currentProgress) + "/" + Log.n(totalProgress) + "，" + exchangeText.trim());
+            if (happyPoint != null) {
+                TodayLedger.snapshot("肥料余额", happyPoint + "g");
+            }
+            if (wateringLeftTimes != null) {
+                TodayLedger.snapshot("今日可施肥", wateringLeftTimes + "次");
+            }
             Log.info("芭芭农场🌳[" + UserIdMap.getShowName(UserIdMap.getCurrentUid()) + "][" + seedName + seedSubTitle + "]"
                     + stageName + "(" + Log.n(stageLevel) + "/" + Log.n(stageMaxLevel) + "级)进度"
                     + Log.n(currentProgress) + "/" + Log.n(totalProgress) + ";肥料" + Log.n(happyPoint)
@@ -1902,20 +1911,30 @@ public class AntOrchard extends ModelTask {
             if ("P03".equals(resultCode) || "P14".equals(resultCode)) {
                 Status.flagToday("spreadManureLimit:" + sceneName, userId);
                 Log.record("农场施肥⏭️[" + sceneName + "]被拒：" + jo.optString("memo", resultCode));
+                TodayLedger.failure("施肥[" + scene.nickname() + "]：" + jo.optString("memo", resultCode));
                 return false;
             }
 
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                TodayLedger.failure("施肥[" + scene.nickname() + "]：" + jo.optString("memo",
+                        jo.optString("resultDesc", jo.optString("resultCode", "未返回原因"))));
                 return false;
             }
 
             JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
             int cost = taobaoData.getInt("currentCost");
             boolean batch = spreadUseBatchThisTime;
+            int actualTimes = batch ? BATCH_SPREAD_SIZE : 1;
             // 当前次数 = 施肥前服务端已计 + 本次实际生效量（一键5次按 5 计）
             Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g肥料]"
                     + (batch ? "#一键5次" : "") + "#目标[" + targetSpreadTimes() + "次]"
-                    + "#当前[" + (spreadUsedTimes + (batch ? BATCH_SPREAD_SIZE : 1)) + "次]");
+                    + "#当前[" + (spreadUsedTimes + actualTimes) + "次]");
+            TodayLedger.actual("施肥消耗", cost, "g", scene.nickname() + "施肥实耗" + cost
+                    + "g，" + actualTimes + "次" + (batch ? "（批量1次）" : ""));
+            TodayLedger.actual("施肥次数", actualTimes, "次", null);
+            if (batch) {
+                TodayLedger.actual("批量施肥", 1, "次", null);
+            }
             // 兜底路径（无 farmMainAccountInfo）拿不到服务端已施次数，本地自己累计
             if (spreadHappyPoint < 0) {
                 fallbackSpreadCount += batch ? BATCH_SPREAD_SIZE : 1;
@@ -1935,6 +1954,9 @@ public class AntOrchard extends ModelTask {
                     Status.flagToday("spreadManureLimit:" + sceneName, userId);
                 }
                 fertilizerProgress = newProgress;
+                TodayLedger.snapshot("施肥后进度", scene.nickname() + "总进度" + newProgress
+                        + (stage.has("currentLevelProgressPercentage")
+                        ? "，本阶段" + stage.optDouble("currentLevelProgressPercentage") + "%" : ""));
                 if (scene == PlantScene.main) {
                     // 刷新换种判定用的实时进度/等级/档位
                     curSeedTotalValue = newProgress;

@@ -138,8 +138,9 @@ public abstract class ModelTask extends Model {
             Log.startModuleLogCount();
             Log.resetUnresolved();
             long startAt = System.currentTimeMillis();
-            // 今日台账：记录本轮开始，供「今日概览」展示最近执行情况
-            TodayLedger.start(task.getName());
+            // 今日台账：绑定本轮实例，子任务与手工作线程只写入各自账号的这一轮
+            TodayLedger.Entry ledgerEntry = TodayLedger.start(task.getName());
+            TodayLedger.Scope ledgerScope = TodayLedger.bind(ledgerEntry);
             String ledgerState = TodayLedger.DONE;
             String ledgerReason = "";
             // 耗时埋点：开启本模块 RPC 统计会话（仅计数，不影响请求行为）
@@ -161,8 +162,9 @@ public abstract class ModelTask extends Model {
                 // 「1 秒跑完但一条操作都没有」和「跑完还有待领」都要能在今日概览里看见
                 int actions = Log.stopModuleLogCount();
                 boolean unresolved = Log.isUnresolved();
-                TodayLedger.finish(task.getName(), ledgerState,
+                TodayLedger.finish(ledgerEntry, ledgerState,
                         System.currentTimeMillis() - startAt, ledgerReason, actions, unresolved);
+                ledgerScope.close();
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
                 int dropped = Log.takeDroppedStaleLogCount();
                 if (dropped > 0) {
@@ -704,6 +706,8 @@ public abstract class ModelTask extends Model {
 
         /** 创建时的账号简称：子任务线程用它把日志归到正确的账号下 */
         private final String accountLabel;
+        /** 创建时所属轮次：普通线程池不会自动继承 ThreadLocal。 */
+        private final TodayLedger.Entry ledgerEntry;
 
         private volatile CancelTask cancelTask;
 
@@ -761,6 +765,7 @@ public abstract class ModelTask extends Model {
              * 看上去就是「两个账号在处理同一个任务」。
              */
             this.accountLabel = Log.getAccountLabel();
+            this.ledgerEntry = TodayLedger.current();
         }
 
         public Runnable setRunnable() {
@@ -775,7 +780,7 @@ public abstract class ModelTask extends Model {
             // 绑定创建时的账号简称：切号后全局简称已变成新账号，
             // 不绑定的话旧账号的子任务日志会被算到新账号头上
             Log.bindThreadAccountLabel(accountLabel);
-            try {
+            try (TodayLedger.Scope ignored = TodayLedger.bind(ledgerEntry)) {
                 runnable.run();
             } finally {
                 Log.unbindThreadAccountLabel();

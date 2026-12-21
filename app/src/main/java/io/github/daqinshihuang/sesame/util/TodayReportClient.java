@@ -10,8 +10,10 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import io.github.daqinshihuang.sesame.ui.HostBridge;
@@ -65,6 +67,21 @@ public final class TodayReportClient {
         public int actions = -1;
         /** 本轮结束时是否仍有待完成 / 待领取 */
         public boolean unresolved;
+        /** 实际累计只含服务端已确认结果；预计、待支付和失败在 details 中单列。 */
+        public final List<Total> totals = new ArrayList<>();
+        public final List<Detail> details = new ArrayList<>();
+        public final Map<String, String> snapshots = new LinkedHashMap<>();
+    }
+
+    public static final class Total {
+        public String label = "";
+        public long value;
+        public String unit = "";
+    }
+
+    public static final class Detail {
+        public String kind = "";
+        public String text = "";
     }
 
     /** 单个接口冷却 */
@@ -230,6 +247,41 @@ public final class TodayReportClient {
                 module.costMs = item.optLong("costMs", 0L);
                 module.actions = item.optInt("actions", -1);
                 module.unresolved = item.optBoolean("unresolved", false);
+                JSONArray totals = item.optJSONArray("totals");
+                if (totals != null) {
+                    for (int j = 0; j < totals.length(); j++) {
+                        JSONObject value = totals.optJSONObject(j);
+                        if (value == null) {
+                            continue;
+                        }
+                        Total total = new Total();
+                        total.label = value.optString("label", "");
+                        total.value = value.optLong("value", 0L);
+                        total.unit = value.optString("unit", "");
+                        module.totals.add(total);
+                    }
+                }
+                JSONArray details = item.optJSONArray("details");
+                if (details != null) {
+                    for (int j = 0; j < details.length(); j++) {
+                        JSONObject value = details.optJSONObject(j);
+                        if (value == null) {
+                            continue;
+                        }
+                        Detail detail = new Detail();
+                        detail.kind = value.optString("kind", "");
+                        detail.text = value.optString("text", "");
+                        module.details.add(detail);
+                    }
+                }
+                JSONObject snapshots = item.optJSONObject("snapshots");
+                if (snapshots != null) {
+                    java.util.Iterator<String> keys = snapshots.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        module.snapshots.put(key, snapshots.optString(key, ""));
+                    }
+                }
                 report.modules.add(module);
             }
         }

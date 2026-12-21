@@ -378,8 +378,53 @@ private fun ModuleCard(module: TodayReportClient.Module) {
                 color = moduleColor(module),
                 fontSize = 12.sp
             )
+            if (module.totals.isNotEmpty()) {
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    text = "今日实际（本次启动以来）",
+                    color = MiuixTheme.colorScheme.onBackground,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = module.totals.joinToString("・") {
+                        "${it.label} ${it.value}${it.unit}"
+                    },
+                    color = MiuixTheme.colorScheme.primary,
+                    fontSize = 12.sp
+                )
+            }
+            module.snapshots.entries.take(6).forEach { (label, value) ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "$label：$value",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp
+                )
+            }
+            // 每个模块共用这一套明细展示；森林的好友、庄园的饲料来源等仍保留具体语义。
+            module.details.takeLast(8).asReversed().forEach { detail ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${detailKindLabel(detail.kind)}｜${detail.text}",
+                    color = if (detail.kind == "failed") {
+                        MiuixTheme.colorScheme.error
+                    } else {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    },
+                    fontSize = 12.sp
+                )
+            }
         }
     }
+}
+
+private fun detailKindLabel(kind: String): String = when (kind) {
+    "actual" -> "实际"
+    "estimate" -> "预计/请求"
+    "pending" -> "待支付"
+    "failed" -> "失败"
+    else -> "记录"
 }
 
 /**

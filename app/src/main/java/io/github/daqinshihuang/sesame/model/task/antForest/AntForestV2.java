@@ -52,6 +52,7 @@ import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.util.TodayLedger;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import lombok.Getter;
 
@@ -511,6 +512,9 @@ public class AntForestV2 extends ModelTask {
                                                 //记录被浇水次数
                                                 Status.wateredFriendToday(wateringBubble.getString("userId"));
                                                 Statistics.addData(Statistics.DataType.WATEREDCOUNT, 1);
+                                                TodayLedger.actual("收取能量", collected, "g", "[" + friendShowName
+                                                        + "]浇水金球实收" + collected + "g，1个气泡");
+                                                TodayLedger.actual("收取气泡", 1, "个", null);
                                                 String msg = "收取金球🍯[" + friendShowName + "]的浇水[" + collected + "g]";
                                                 Log.forest(msg + "");
                                                 Toast.show(msg);
@@ -526,6 +530,11 @@ public class AntForestV2 extends ModelTask {
                                         JSONObject joEnergy = new JSONObject(AntForestRpcCall.collectRebornEnergy());
                                         if (MessageUtil.checkResultCode("收取[我]的复活金球", joEnergy)) {
                                             collected = joEnergy.getInt("energy");
+                                            if (collected > 0) {
+                                                TodayLedger.actual("收取能量", collected, "g", "复活金球实收"
+                                                        + collected + "g，1个气泡");
+                                                TodayLedger.actual("收取气泡", 1, "个", null);
+                                            }
                                             String msg = "收取金球🍯复活[" + collected + "g]";
                                             Log.forest(msg + "");
                                             Toast.show(msg);
@@ -542,6 +551,9 @@ public class AntForestV2 extends ModelTask {
                                                 collected += bubbles.getJSONObject(j).getInt("collectedEnergy");
                                             }
                                             if (collected > 0) {
+                                                TodayLedger.actual("收取能量", collected, "g", "[" + friendShowName
+                                                        + "]复活回赠实收" + collected + "g，1个气泡");
+                                                TodayLedger.actual("收取气泡", 1, "个", null);
                                                 String msg = "收取金球🍯[" + friendShowName + "]复活回赠[" + collected + "g]";
                                                 Log.forest(msg + "");
                                                 Toast.show(msg);

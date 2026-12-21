@@ -25,6 +25,7 @@ import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.util.TodayLedger;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
@@ -102,6 +103,9 @@ final class AntForestEnergy {
             JSONObject todayEnergySummary = jo.getJSONObject("todayEnergySummary");
             int obtainTotal = todayEnergySummary.optInt("obtainTotal", 0);
             int robbedTotal = todayEnergySummary.optInt("robbedTotal", 0);
+            TodayLedger.snapshot("能量余额", currentEnergy + "g");
+            TodayLedger.snapshot("首页气泡", bubblesNumber + "个");
+            TodayLedger.snapshot("服务端今日收取", obtainTotal + "g（含非本模块来源）");
 
             //获取能量日榜top
             jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("energyRank", "day"));
@@ -547,6 +551,18 @@ final class AntForestEnergy {
                             break;
                     }
                 }
+                if (!bubbleIdList.isEmpty()) {
+                    int estimatedEnergy = 0;
+                    for (int i = 0; i < jaBubbles.length(); i++) {
+                        JSONObject bubble = jaBubbles.getJSONObject(i);
+                        if (bubbleIdList.contains(bubble.optLong("id"))
+                                && "AVAILABLE".equals(bubble.optString("collectStatus"))) {
+                            estimatedEnergy += bubble.optInt("remainEnergy", 0);
+                        }
+                    }
+                    TodayLedger.estimate("[" + userName + "]可收" + bubbleIdList.size()
+                            + "个气泡，页面剩余能量合计" + estimatedEnergy + "g；以收取回包为准");
+                }
                 // 组队模式下走逐个收取，避免批量收取在合种场景下异常；
                 // 直接复用已查询的 userHomeObject 判定组队状态，不再额外请求首页。
                 if (host.batchRobEnergy.getValue() && (host.CollectSelfEnergyType.getValue() == AntForestV2.CollectSelfType.ALL) && !AntForestTeam.isTeam(userHomeObject)) {
@@ -918,14 +934,22 @@ final class AntForestEnergy {
                 int jaBubbleLength = jaBubbles.length();
                 if (jaBubbleLength > 1) {
                     List<Long> newBubbleIdList = new ArrayList<>();
+                    int collectedBubbles = 0;
                     for (int i = 0; i < jaBubbleLength; i++) {
                         JSONObject bubble = jaBubbles.getJSONObject(i);
                         if (bubble.getBoolean("canBeRobbedAgain")) {
                             newBubbleIdList.add(bubble.getLong("id"));
                         }
-                        collected += bubble.getInt("collectedEnergy");
+                        int bubbleEnergy = bubble.getInt("collectedEnergy");
+                        collected += bubbleEnergy;
+                        if (bubbleEnergy > 0) {
+                            collectedBubbles++;
+                        }
                     }
                     if (collected > 0) {
+                        TodayLedger.actual("收取能量", collected, "g", "[" + username + "]实收"
+                                + collected + "g，" + collectedBubbles + "个气泡，耗时" + spendTime + "ms");
+                        TodayLedger.actual("收取气泡", collectedBubbles, "个", null);
                         FriendWatch.friendWatch(userId, collected);
                         String str;
                         if (jo.has("bombCardEffect")) {
@@ -960,6 +984,9 @@ final class AntForestEnergy {
                     collected += bubble.getInt("collectedEnergy");
                     FriendWatch.friendWatch(userId, collected);
                     if (collected > 0) {
+                        TodayLedger.actual("收取能量", collected, "g", "[" + username + "]实收"
+                                + collected + "g，1个气泡，耗时" + spendTime + "ms");
+                        TodayLedger.actual("收取气泡", 1, "个", null);
                         String str;
                         if (jo.has("bombCardEffect")) {
                             JSONObject bombCardEffect = jo.getJSONObject("bombCardEffect");

@@ -515,6 +515,14 @@ public class AntMember extends BaseAntMember {
                 TimeUtil.sleep(500);
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     if (jo.getBoolean("autoSignInSuccess")) {
+                        int signinPoint = jo.optInt("signinPoint", 0);
+                        if (signinPoint > 0) {
+                            TodayLedger.actual("领取积分", signinPoint, "积分", "会员签到实领"
+                                    + signinPoint + "积分，连续" + jo.optString("signinSumDay") + "天");
+                        } else {
+                            TodayLedger.detail(TodayLedger.ACTUAL, "会员签到成功，奖励"
+                                    + jo.optString("signinPoint", "未知") + "积分");
+                        }
                         Log.other("会员任务📅签到[坚持" + jo.getString("signinSumDay") + "天]#获得[" + jo.getString("signinPoint") + "积分]");
                     }
                     Status.flagToday("member::sign");
@@ -580,15 +588,24 @@ public class AntMember extends BaseAntMember {
                 int pointAmount = jo.getInt("pointAmount");
                 jo = new JSONObject(AntMemberRpcCall.receivePointByUser(id));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
+                    TodayLedger.actual("领取积分", pointAmount, "积分", "[" + bizTitle + "]实领"
+                            + pointAmount + "积分");
                     Log.other("会员任务🎖️领取[" + bizTitle + "]奖励#获得[" + pointAmount + "积分]");
                 } else {
                     // 领奖收口：先按积分凭证列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
                     // 失败响应另存 final：jo 在循环里会被反复赋值，不能直接被 lambda 捕获
                     final JSONObject failJo = jo;
-                    TaskAward.confirmReceivedOrBlackList("会员任务🎖️领取",
+                    boolean confirmed = TaskAward.confirmReceivedOrBlackList("会员任务🎖️领取",
                             k -> probePointCertStatus(page, pageSize, id), id, bizTitle,
                             () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", bizTitle, failJo),
                             msg -> Log.other(msg));
+                    if (confirmed) {
+                        TodayLedger.actual("领取积分", pointAmount, "积分", "[" + bizTitle
+                                + "]经待领列表确认实领" + pointAmount + "积分");
+                    } else {
+                        TodayLedger.failure("积分领取[" + bizTitle + "]：" + failJo.optString("desc",
+                                failJo.optString("resultDesc", failJo.optString("resultCode", "未返回原因"))));
+                    }
                 }
             }
             if (hasNextPage) {
