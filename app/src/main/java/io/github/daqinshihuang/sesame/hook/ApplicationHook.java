@@ -3638,6 +3638,22 @@ public class ApplicationHook {
      * 不一定等于宿主 base.apk，于是被误判成「本地」。这里改为「宿主 assets 内嵌标记、
      * 框架释放目录（code_cache/mods）、同 APK 路径」三重判定，并打印决策日志便于后续核对。
      */
+    /**
+     * 运行环境只在本次进程内打印一次。
+     *
+     * <p>注入模式判定每次 hook 都会被调用，原先每轮都刷一条「运行环境#注入模式=… module=… host=…」，
+     * 日志里同一行重复十几遍、还带两条绝对路径，既没用又占行。这里压成一次、只留结论。
+     */
+    private static volatile boolean runtimeModeLogged = false;
+
+    private static void logRuntimeModeOnce(String mode) {
+        if (runtimeModeLogged) {
+            return;
+        }
+        runtimeModeLogged = true;
+        Log.i(TAG, "运行环境#" + mode);
+    }
+
     private static String getRuntimeInjectionMode(Context ctx) {
         String modulePath = runtimeModuleApkPath;
         String hostPath = null;
@@ -3649,7 +3665,7 @@ public class ApplicationHook {
         }
         // 1) 宿主 assets 里存在内嵌模块标记 → 内嵌（NPatch 集成/便携内置等）
         if (ctx != null && hasEmbeddedModuleMarker(ctx)) {
-            Log.i(TAG, "运行环境#注入模式=内嵌（宿主assets含内嵌模块标记） module=" + modulePath + " host=" + hostPath);
+            logRuntimeModeOnce("内嵌");
             return "内嵌";
         }
         // 2) NPatch 集成/内嵌模式的运行时特征：框架把内嵌模块释放到宿主
@@ -3659,7 +3675,7 @@ public class ApplicationHook {
         if (modulePath != null && !modulePath.isEmpty()) {
             String p = modulePath.replace('\\', '/');
             if (p.contains("/code_cache/mods/") || p.contains("/mods/" + MODULE_PACKAGE_NAME + "/")) {
-                Log.i(TAG, "运行环境#注入模式=内嵌（框架释放目录） module=" + modulePath + " host=" + hostPath);
+                logRuntimeModeOnce("内嵌");
                 return "内嵌";
             }
         }
@@ -3670,7 +3686,7 @@ public class ApplicationHook {
                 String moduleCanonical = new java.io.File(modulePath).getCanonicalPath();
                 String hostCanonical = new java.io.File(hostPath).getCanonicalPath();
                 if (moduleCanonical.equals(hostCanonical)) {
-                    Log.i(TAG, "运行环境#注入模式=内嵌（同APK） module=" + moduleCanonical + " host=" + hostCanonical);
+                    logRuntimeModeOnce("内嵌");
                     return "内嵌";
                 }
             } catch (Throwable ignored) {
@@ -3678,10 +3694,10 @@ public class ApplicationHook {
         }
         // 框架没上报模块路径时无法可靠判定，让 UI 只显示框架名，不硬写「本地」
         if (modulePath == null || modulePath.isEmpty()) {
-            Log.i(TAG, "运行环境#注入模式=未知（模块路径为空） host=" + hostPath);
+            logRuntimeModeOnce("未知");
             return null;
         }
-        Log.i(TAG, "运行环境#注入模式=本地 module=" + modulePath + " host=" + hostPath);
+        logRuntimeModeOnce("本地");
         return "本地";
     }
 

@@ -1670,11 +1670,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
             title = "云端备份",
             onClick = { context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java)) }
         )
-        ArrowPreference(
-            title = "首页主题",
-            summary = HomeThemeCatalog.byId(HomeThemeStore.currentId(context))?.name ?: "经典（默认）",
-            onClick = { context.startActivity(Intent(context, MiuixHomeThemeActivity::class.java)) }
-        )
     }
     Spacer(Modifier.height(16.dp))
 
@@ -1684,12 +1679,12 @@ fun SettingsTab(activity: MiuixMainActivity) {
     SmallTitle(text = "系统")
     CardColumn {
         ArrowPreference(
-            title = "系统通知设置",
+            title = "系统通知",
             summary = "管理芝麻粒-F 自身的通知权限",
             onClick = { activity.openNotificationSettings(activity.packageName) }
         )
         ArrowPreference(
-            title = "支付宝常驻通知",
+            title = "常驻通知",
             summary = "管理支付宝通知；常驻与秒杀成功的铃声、震动均在这里设置",
             onClick = { activity.openNotificationSettings("com.eg.android.AlipayGphone") }
         )
@@ -1819,53 +1814,49 @@ fun SettingsTab(activity: MiuixMainActivity) {
             },
             onClick = { showGlassLevelDialog = true }
         )
+        // 首页主题属于外观，跟在液态玻璃之后，避免在「功能」里和备份/日志混在一起
+        ArrowPreference(
+            title = "首页主题",
+            summary = HomeThemeCatalog.byId(HomeThemeStore.currentId(context))?.name ?: "经典（默认）",
+            onClick = { context.startActivity(Intent(context, MiuixHomeThemeActivity::class.java)) }
+        )
     }
     Spacer(Modifier.height(16.dp))
 
     if (showGlassLevelDialog) {
         Dialog(onDismissRequest = { showGlassLevelDialog = false }) {
-            val dialogShape = RoundedCornerShape(16.dp)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .shadow(20.dp, dialogShape, clip = false)
-                    .background(MiuixTheme.colorScheme.surface, dialogShape)
-                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), dialogShape)
-                    .padding(vertical = 8.dp)
-            ) {
-                Column(Modifier.fillMaxWidth()) {
+            GlassDialogCard(contentPadding = PaddingValues(vertical = 10.dp)) {
+                Text(
+                    text = "液态玻璃",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = MiuixTheme.colorScheme.onBackground
+                )
+                GlassLevel.entries.forEach { lv ->
+                    RadioButtonPreference(
+                        title = lv.label,
+                        summary = lv.summary,
+                        selected = glassLevel == lv,
+                        onClick = {
+                            LiquidGlass.setLevel(context, lv)
+                            // 选增强档时保留弹窗，便于接着调下方的玻璃强度；其他档关闭
+                            if (lv != GlassLevel.ENHANCED) showGlassLevelDialog = false
+                        }
+                    )
+                }
+                // 玻璃强度：仅真玻璃（增强档）出现；低版本提示原因并置灰不可选
+                if (glassLevel == GlassLevel.ENHANCED) {
                     Text(
-                        text = "液态玻璃",
+                        text = "玻璃强度",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         color = MiuixTheme.colorScheme.onBackground
                     )
-                    GlassLevel.entries.forEach { lv ->
+                    GlassRefraction.entries.forEach { r ->
                         RadioButtonPreference(
-                            title = lv.label,
-                            summary = lv.summary,
-                            selected = glassLevel == lv,
-                            onClick = {
-                                LiquidGlass.setLevel(context, lv)
-                                // 选增强档时保留弹窗，便于接着调下方的玻璃强度；其他档关闭
-                                if (lv != GlassLevel.ENHANCED) showGlassLevelDialog = false
-                            }
+                            title = "${r.label}（${r.dp}dp）",
+                            summary = if (GlassSupport.canRefract) "边缘折射强度，越大边缘弯曲越明显" else "需要 Android 13 及以上",
+                            selected = LiquidGlass.refraction == r,
+                            onClick = { if (GlassSupport.canRefract) LiquidGlass.setRefraction(context, r) }
                         )
-                    }
-                    // 玻璃强度：仅真玻璃（增强档）出现；低版本提示原因并置灰不可选
-                    if (glassLevel == GlassLevel.ENHANCED) {
-                        Text(
-                            text = "玻璃强度",
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            color = MiuixTheme.colorScheme.onBackground
-                        )
-                        GlassRefraction.entries.forEach { r ->
-                            RadioButtonPreference(
-                                title = "${r.label}（${r.dp}dp）",
-                                summary = if (GlassSupport.canRefract) "边缘折射强度，越大边缘弯曲越明显" else "需要 Android 13 及以上",
-                                selected = LiquidGlass.refraction == r,
-                                onClick = { if (GlassSupport.canRefract) LiquidGlass.setRefraction(context, r) }
-                            )
-                        }
                     }
                 }
             }

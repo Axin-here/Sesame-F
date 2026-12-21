@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -885,16 +886,8 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     val pickerSource = mappingPickerSource
     val pickerPreview = preview
     if (pickerSource != null && pickerPreview != null) {
-        val shape = RoundedCornerShape(16.dp)
         Dialog(onDismissRequest = { mappingPickerSource = null }) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .shadow(20.dp, shape, clip = false)
-                    .background(MiuixTheme.colorScheme.surface, shape)
-                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
-                    .padding(16.dp)
-            ) {
+            GlassDialogCard(contentPadding = PaddingValues(18.dp)) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("选择还原到的本机账号", color = MiuixTheme.colorScheme.onBackground)
                     Spacer(Modifier.height(4.dp))
@@ -930,8 +923,12 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(text = "取消", onClick = { mappingPickerSource = null })
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassPillButton(text = "取消", onClick = { mappingPickerSource = null })
                     }
                 }
             }

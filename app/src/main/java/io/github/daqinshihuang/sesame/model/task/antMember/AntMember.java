@@ -169,7 +169,7 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 自定义时间(可留空)", "").setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(memberSecKillBurstYield = new BooleanModelField("memberSecKillBurstYield", "会员积分 | 暂停其他任务", true).setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(memberSecKillSuccessNotify = new BooleanModelField("memberSecKillSuccessNotify", "会员积分 | 秒杀成功通知", true)
-                .setDescription("由支付宝发出高优先级通知；可在系统通知设置的「芝麻粒-F 秒杀成功」渠道中单独设置铃声和震动")
+                .setDescription("由支付宝发出高优先级通知；可在系统通知的「芝麻粒-F 秒杀成功」渠道中单独设置铃声和震动")
                 .setDependsOn("memberPointExchangeSecKill"));
         modelFields.addField(memberPointExchangeStockRefresh = new StringModelField("memberPointExchangeStockRefresh", "会员积分 | 库存刷新(前秒,后秒,间隔秒)", "30,180,10")
                 .setDescription("只填一个数字表示间隔秒")
