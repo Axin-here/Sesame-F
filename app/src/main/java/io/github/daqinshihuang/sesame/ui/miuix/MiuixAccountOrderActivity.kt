@@ -40,6 +40,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.preference.CheckboxLocation
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -242,11 +243,12 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                     )
                                     .then(dragModifier)
                             ) {
-                                // 与会员积分/额外兑换等通用勾选列表同一套样式：标题＋副标题＋右侧勾选框
+                                // 与会员积分/额外兑换等通用勾选列表同一套样式：勾选框在左，标题＋副标题在右
                                 CheckboxPreference(
                                     title = "${index + 1}. ${account.displayName}",
                                     summary = if (account.isEnabled) "参与自动切号" else "已跳过自动切号",
                                     checked = account.isEnabled,
+                                    checkboxLocation = CheckboxLocation.Start,
                                     onCheckedChange = { checked ->
                                         accounts = accounts.map {
                                             if (it.uid == account.uid) {
