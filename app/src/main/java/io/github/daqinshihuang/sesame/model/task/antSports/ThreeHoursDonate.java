@@ -21,6 +21,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.data.TokenConfig;
+import io.github.daqinshihuang.sesame.util.CredentialCapture;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
 
@@ -32,8 +34,6 @@ public class ThreeHoursDonate {
 
     private static final String APPID = "2019052265312523";
     private static final String BASE = "https://m.3hours.taobao.com";
-    private static final String CSR_TOKEN = "e8d23e67-be3d-4812-92f5-6d7d3b53060b";
-    private static final String CSR_UUID = "385EB086-93A9-45CE-8D9D-2207F4F96BDC";
     private static final String JSON = "application/json;charset=UTF-8";
     private static final String NAME = "3小时公益捐步";
     private static final String TAG = "ThreeHoursDonate";
@@ -46,8 +46,9 @@ public class ThreeHoursDonate {
                 String strEncode = URLEncoder.encode(strMintAuthCode, "UTF-8");
                 HashMap<String, String> map = new HashMap<>();
                 map.put("Content-Type", JSON);
-                map.put("csr-token", CSR_TOKEN);
-                map.put("csr-uuid", CSR_UUID);
+                // 凭证由 CredentialCapture 在打开 3小时公益页面时自动更新，本地持久化，无需手动抓包
+                map.put("csr-token", TokenConfig.INSTANCE.getThreeHoursCsrToken());
+                map.put("csr-uuid", TokenConfig.INSTANCE.getThreeHoursCsrUuid());
                 map.put("csr-account-v2", "true");
                 map.put("csr-front-v", "1");
                 String str = httpGet(BASE + "/donateStep/v2/getTodayRemainStep?authCode=" + strEncode + "&timeZone=Asia/Shanghai", map);
@@ -87,6 +88,7 @@ public class ThreeHoursDonate {
                                         return;
                                     }
                                     Log.record("3小时公益捐步csr-token失效,请重新抓取更新");
+                                    CredentialCapture.markExpired("3hours");
                                     return;
                                 }
                                 Log.record("3小时公益捐步authCode无效/过期");
@@ -107,6 +109,7 @@ public class ThreeHoursDonate {
                         return;
                     }
                     Log.record("3小时公益捐步csr-token失效,请重新抓取更新");
+                    CredentialCapture.markExpired("3hours");
                     return;
                 }
                 Log.record("3小时公益捐步authCode无效/过期");

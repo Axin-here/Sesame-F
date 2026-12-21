@@ -48,6 +48,10 @@ public class TokenConfig {
     
     // ecoLife
     private final Set<Map<String, String> > dishImageList = new HashSet<>();
+
+    // 3小时公益：页面请求头里抓到的凭证，由 CredentialCapture 自动更新，不在设置页暴露输入框
+    private String threeHoursCsrToken = "e8d23e67-be3d-4812-92f5-6d7d3b53060b";
+    private String threeHoursCsrUuid = "385EB086-93A9-45CE-8D9D-2207F4F96BDC";
     
     public static synchronized String getCustomWalkPathId(Set<String> customWalkPathIdListSet) {
         String pathId = INSTANCE.customWalkPathIdQueue.poll();
