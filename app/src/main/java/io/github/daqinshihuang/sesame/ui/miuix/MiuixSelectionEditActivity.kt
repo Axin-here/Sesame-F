@@ -168,7 +168,7 @@ fun SelectionEditContent(
     // 若每次重组都执行，还会让下游 filteredOptions 的 remember(options, ...) 缓存永久失效。
     val initialState = remember(modelCode, field.code) {
         @Suppress("UNCHECKED_CAST")
-        val options: List<IdAndName> = (smf?.expandValue ?: emptyList<Any>()) as List<IdAndName>
+        val baseOptions: List<IdAndName> = (smf?.expandValue ?: emptyList<Any>()) as List<IdAndName>
         val v = liveField.value
         val ids: Set<String> = when {
             liveField.type == "SELECT" -> (v as? Set<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
@@ -199,11 +199,22 @@ fun SelectionEditContent(
             }
             else -> emptyMap()
         }
+        // 权益列表默认只提供限量商品，但手动添加的商品没有开抢整点。
+        // 已从完整权益库勾选的商品必须补回候选，否则返回再进时商品仍在兑换配置里，页面却看不到。
+        val options = if (liveField.code == "memberPointExchangeBenefitList" && ids.isNotEmpty()) {
+            val existingIds = baseOptions.mapTo(mutableSetOf()) { it.id }
+            baseOptions + MemberBenefit.getAllList().filter { it.id in ids && it.id !in existingIds }
+        } else {
+            baseOptions
+        }
         Triple(options, ids, initialCounts)
     }
     // 手动添加的条目（目前仅会员权益库）：追加进候选列表并自动勾选，退出时随勾选一起落盘
     var manualOptions by remember { mutableStateOf(listOf<IdAndName>()) }
-    val options = initialState.first + manualOptions
+    var removedBenefitIds by remember { mutableStateOf(setOf<String>()) }
+    val options = (initialState.first.filter { initial ->
+        manualOptions.none { manual -> manual.id == initial.id }
+    } + manualOptions).filterNot { it.id in removedBenefitIds }
     val selectedIds = initialState.second
     val initialCounts = initialState.third
 
@@ -234,6 +245,9 @@ fun SelectionEditContent(
     }
     var searchQuery by remember { mutableStateOf("") }
     var dirty by remember { mutableStateOf(false) }
+    // 会员商品沿用账号行的左滑交互：同一时间只展开一行，点击删除后再确认
+    var revealedBenefitId by remember { mutableStateOf<String?>(null) }
+    var pendingDelete by remember { mutableStateOf<IdAndName?>(null) }
 
     val filteredOptions = remember(options, searchQuery) {
         if (searchQuery.isBlank()) options
@@ -247,7 +261,7 @@ fun SelectionEditContent(
 
     val lazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
-    fun applyAndSave() {
+    fun applyAndSave(): Boolean {
         // 始终以 ConfigV2.INSTANCE 中的字段为准，避免传入引用与单例不一致导致写入丢失。
         val configField = ConfigV2.INSTANCE.getModelFields(modelCode)?.get(field.code) ?: field
         when (configField.type) {
@@ -276,6 +290,45 @@ fun SelectionEditContent(
             }
         } else {
             ToastUtil.show(activity, "保存失败")
+        }
+        return saved
+    }
+
+    fun deleteMemberBenefit(target: IdAndName) {
+        try {
+            // 名称与兑换详情分别存储，remove 会一起清理；保存失败则重新读盘恢复页面数据源
+            MemberBenefitIdMap.load(userId ?: "")
+            MemberBenefitIdMap.remove(target.id)
+            if (!MemberBenefitIdMap.save(userId)) {
+                MemberBenefitIdMap.load(userId ?: "")
+                ToastUtil.show(activity, "删除失败，请检查存储权限")
+                return
+            }
+            removedBenefitIds = removedBenefitIds + target.id
+            manualOptions = manualOptions.filterNot { it.id == target.id }
+            sel = sel - target.id
+            counts = counts - target.id
+            // 同一个商品可能同时被「权益列表」和「额外兑换」勾选，另一项也要同步取消
+            val otherCode = if (field.code == "memberPointExchangeBenefitList") {
+                "memberPointExchangeExtraList"
+            } else {
+                "memberPointExchangeBenefitList"
+            }
+            val otherField = ConfigV2.INSTANCE.getModelFields(modelCode)?.get(otherCode)
+            val otherSelected = otherField?.value as? Set<*>
+            if (otherField != null && otherSelected != null && otherSelected.any { it?.toString() == target.id }) {
+                val updated = otherSelected.mapNotNull { it?.toString() }
+                    .filterNot { it == target.id }
+                    .toCollection(java.util.LinkedHashSet())
+                otherField.setObjectValue(updated)
+            }
+            dirty = true
+            if (applyAndSave()) {
+                ToastUtil.show(activity, "已删除商品，并取消两个列表中的勾选")
+            }
+        } catch (t: Throwable) {
+            Log.printStackTrace(t)
+            ToastUtil.show(activity, "删除失败")
         }
     }
 
@@ -448,6 +501,7 @@ fun SelectionEditContent(
                                         MemberBenefitIdMap.load(userId ?: "")
                                         MemberBenefitIdMap.add(id, name)
                                         MemberBenefitIdMap.save(userId)
+                                        removedBenefitIds = removedBenefitIds - id
                                         manualOptions = manualOptions + MemberBenefit(id, name)
                                         sel = sel + id
                                         dirty = true
@@ -479,38 +533,52 @@ fun SelectionEditContent(
                     items(count = sortedOptions.size, key = { idx -> sortedOptions[idx].id }) { idx ->
                         val opt = sortedOptions[idx]
                         val isChecked = sel.contains(opt.id)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (single) {
-                                RadioButtonPreference(
-                                    title = opt.name + (blackListMarks[opt.id] ?: ""),
-                                    selected = isChecked,
-                                    onClick = {
-                                        sel = setOf(opt.id)
-                                        dirty = true
-                                    }
-                                )
-                            } else {
-                                CheckboxPreference(
-                                    title = opt.name + (blackListMarks[opt.id] ?: ""),
-                                    checked = isChecked,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            sel = sel + opt.id
-                                            if (!counts.containsKey(opt.id)) {
-                                                counts = counts + (opt.id to (initialCounts[opt.id] ?: defaultCount))
-                                            }
-                                        } else {
-                                            sel = sel - opt.id
+                        val preferenceRow: @Composable () -> Unit = {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (single) {
+                                    RadioButtonPreference(
+                                        title = opt.name + (blackListMarks[opt.id] ?: ""),
+                                        selected = isChecked,
+                                        onClick = {
+                                            sel = setOf(opt.id)
+                                            dirty = true
                                         }
-                                        dirty = true
-                                    }
-                                )
+                                    )
+                                } else {
+                                    CheckboxPreference(
+                                        title = opt.name + (blackListMarks[opt.id] ?: ""),
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            if (checked) {
+                                                sel = sel + opt.id
+                                                if (!counts.containsKey(opt.id)) {
+                                                    counts = counts + (opt.id to (initialCounts[opt.id] ?: defaultCount))
+                                                }
+                                            } else {
+                                                sel = sel - opt.id
+                                            }
+                                            dirty = true
+                                        }
+                                    )
+                                }
                             }
+                        }
+                        if (isMemberBenefitList) {
+                            SwipeRevealRow(
+                                rowKey = opt.id,
+                                revealedKey = revealedBenefitId,
+                                onRevealChange = { revealedBenefitId = it },
+                                onDelete = { pendingDelete = opt }
+                            ) {
+                                preferenceRow()
+                            }
+                        } else {
+                            preferenceRow()
                         }
                         if (withCount && isChecked) {
                             key(opt.id) {
@@ -544,5 +612,18 @@ fun SelectionEditContent(
                 }
             }
         }
+    }
+
+    pendingDelete?.let { target ->
+        ConfirmDialog(
+            title = "删除商品",
+            text = "将从权益库删除「${target.name}」，并取消权益列表和额外兑换中的对应勾选。",
+            onConfirm = {
+                pendingDelete = null
+                revealedBenefitId = null
+                deleteMemberBenefit(target)
+            },
+            onDismiss = { pendingDelete = null }
+        )
     }
 }
