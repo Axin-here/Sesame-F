@@ -700,6 +700,7 @@ public final class AccountSwitchConfig {
                                 object.optString("uid", null),
                                 object.optString("loginId", null),
                                 object.optString("name", null),
+                                object.optInt("displayNumber", 0),
                                 object.optBoolean("enabled", true)));
                     } else if (item != null) {
                         accounts.add(new Account(String.valueOf(item), null, null));
@@ -773,6 +774,9 @@ public final class AccountSwitchConfig {
                 }
                 if (!StringUtil.isEmpty(account.getName())) {
                     object.put("name", account.getName());
+                }
+                if (account.getDisplayNumber() > 0) {
+                    object.put("displayNumber", account.getDisplayNumber());
                 }
                 object.put("enabled", account.isEnabled());
                 array.put(object);
@@ -848,7 +852,7 @@ public final class AccountSwitchConfig {
                         ? null : account.getLoginId().trim();
                 String name = StringUtil.isEmpty(account.getName())
                         ? null : account.getName().trim();
-                unique.put(uid, new Account(uid, loginId, name, account.isEnabled()));
+                unique.put(uid, new Account(uid, loginId, name, account.getDisplayNumber(), account.isEnabled()));
             }
         }
         return new ArrayList<>(unique.values());
@@ -884,6 +888,8 @@ public final class AccountSwitchConfig {
         private String uid;
         private String loginId;
         private String name;
+        /** 仅用于界面展示的编号，0 表示使用列表顺序。 */
+        private int displayNumber;
         /** 是否参与自动切号；旧配置没有这个字段时默认参与，避免升级后账号被静默跳过 */
         private boolean enabled = true;
 
@@ -895,9 +901,14 @@ public final class AccountSwitchConfig {
         }
 
         public Account(String uid, String loginId, String name, boolean enabled) {
+            this(uid, loginId, name, 0, enabled);
+        }
+
+        public Account(String uid, String loginId, String name, int displayNumber, boolean enabled) {
             this.uid = uid;
             this.loginId = loginId;
             this.name = name;
+            this.displayNumber = Math.max(0, displayNumber);
             this.enabled = enabled;
         }
 
@@ -933,6 +944,14 @@ public final class AccountSwitchConfig {
             this.name = name;
         }
 
+        public int getDisplayNumber() {
+            return displayNumber;
+        }
+
+        public void setDisplayNumber(int displayNumber) {
+            this.displayNumber = Math.max(0, displayNumber);
+        }
+
         /** 界面统一显示登录名，其次显示昵称，最后退回 uid */
         public String getDisplayName() {
             if (!StringUtil.isEmpty(loginId)) {
@@ -945,7 +964,7 @@ public final class AccountSwitchConfig {
         }
 
         public Account copy() {
-            return new Account(uid, loginId, name, enabled);
+            return new Account(uid, loginId, name, displayNumber, enabled);
         }
     }
 
