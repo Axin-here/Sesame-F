@@ -20,7 +20,7 @@
 | [樱花粉](sakura-pink.sftheme) | home、logs | 樱花瓣背景与粉色卡片，支持设置绑定组合 |
 | [芝麻树](sesame-tree.sftheme) | home、logs | 蓝天树岛背景与卡片式主页，六个入口替代底栏 |
 
-六个布局包沿用 [schema 2](../主题包格式规范.md)。客户端只识别表中的布局名，布局代码随应用编译。旧客户端使用包里的通用组件树，显示效果会不同。未声明布局名或使用未知值时沿用原版渲染。打开「仅替换首页」后，日志、配置和设置继续走原版页面。两套通用声明式示例只使用 schema 2 的页面树与设置绑定，不依赖布局名路由。
+八个包均沿用 [schema 2](../主题包格式规范.md) 并声明 `engine`：六套布局包为 `compat-home`（配合 `pages.home.sesameLayout`），两套通用声明式示例为 `declarative`。宿主只按内置引擎白名单选择渲染器，不执行主题包代码；六套兼容布局的深色/浅色配色、背景渐变与图标均由各自主题包的 `tokens.colors.light/dark` 控制，不在宿主里写死。旧客户端使用包里的通用组件树，显示效果会不同。未声明布局名或使用未知值时沿用原版渲染。打开「仅替换首页」后，日志、配置和设置继续走原版页面。
 
 六套布局包除原始 `theme.json`、`light.png`、`dark.png`、`preview.png` 外，还带有可选 WebP 插画 `crystal_shield.webp`、`crystal_suitcase.webp`、`crystal_banner.webp`；宿主 APK 不内置这些图片，兼容层从当前激活/预览主题包读取，缺少图片时留空显示。两套通用声明式示例使用各自的背景图和 `preview.webp`，不带上述插画。
 
