@@ -380,9 +380,12 @@ fun StatisticsTable(activity: MiuixMainActivity) {
             Text(
                 text = pages[current].label,
                 style = CrystalTheme.textStyles.headline1,
-                color = CrystalTheme.colorScheme.primary
+                color = CrystalTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
             if (pages.size > 1) {
                 // 明示这一块可以左右滑动，否则用户不知道还有别的账号
                 Text(

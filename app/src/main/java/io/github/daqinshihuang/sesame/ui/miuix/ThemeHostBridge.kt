@@ -53,6 +53,7 @@ import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatPage
 import io.github.daqinshihuang.sesame.ui.theme.IllustratedStatus
 import io.github.daqinshihuang.sesame.model.task.antMember.MemberPointLedger
 import io.github.daqinshihuang.sesame.util.DailyStatsHistory
+import io.github.daqinshihuang.sesame.util.FarmFertilizerStats
 import io.github.daqinshihuang.sesame.util.GitHubApkVerifier
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.PermissionUtil
@@ -101,9 +102,13 @@ fun ThemeDeclarativePageHost(
         mutableStateOf<Map<Int, Map<LocalDate, IllustratedDayValue>>>(emptyMap())
     }
     LaunchedEffect(statisticsPages, statisticsVersion) {
-        val snapshot = statisticsPages
-        histories = withContext(Dispatchers.IO) {
-            buildIllustratedHistories(snapshot)
+        // 宿主后台记账不会改变 Activity 状态；轮询让任务结束后的肥料数据自动出现在首页。
+        while (true) {
+            val snapshot = statisticsPages
+            histories = withContext(Dispatchers.IO) {
+                buildIllustratedHistories(snapshot)
+            }
+            delay(10_000L)
         }
     }
     // 会员积分流水/余额由模块后台同步到共享目录，定时轻量读取让首页自动刷新
@@ -334,9 +339,17 @@ private fun buildIllustratedHistories(
             0
         }
         val existingToday = days[today]
+        val fallbackFertilizer = if (existingToday?.fertilizer == null) {
+            val uids = page.userId?.let { listOf(it) } ?: pages.mapNotNull { it.userId }.distinct()
+            // 3.7.0 之前只有 fertilizer_stats.json，没有按日历史；有旧累计时也要显示，不能一直是“—”。
+            val gains = uids.map { uid -> FarmFertilizerStats.readTodayGain(uid) }
+            gains.sum().takeIf { total -> gains.any { it > 0 } && total > 0 }
+        } else {
+            null
+        }
         days[today] = IllustratedDayValue(
             collected = todayCollected,
-            fertilizer = existingToday?.fertilizer
+            fertilizer = existingToday?.fertilizer ?: fallbackFertilizer
         )
         result[index] = days
     }

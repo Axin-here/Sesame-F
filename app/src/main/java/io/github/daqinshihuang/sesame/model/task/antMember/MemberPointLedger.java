@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 /**
  * 会员积分流水与余额同步（移植自参考版）。
@@ -70,24 +71,37 @@ public final class MemberPointLedger {
     }
 
     public static void requestSync(boolean force) {
+        // 状态探活可能连续到来，先在调用侧挡掉冷却与执行中的请求，避免每次空建一个线程。
+        if (RUNNING.get()) return;
+        String userId = UserIdMap.getCurrentUid();
+        if (!force && isCoolingDown(userId)) return;
         new Thread(() -> sync(force), "Sesame-MemberPoints").start();
+    }
+
+    private static boolean isCoolingDown(String userId) {
+        if (userId == null || userId.isEmpty()) return false;
+        long now = System.currentTimeMillis();
+        Long last = LAST_SYNC.get(userId);
+        return last != null && now >= last && now - last < COOLDOWN_MS
+                && dateKey(now).equals(dateKey(last));
     }
 
     public static void sync(boolean force) {
         if (!RUNNING.compareAndSet(false, true)) return;
         try {
-            String userId = ApplicationHook.getUserId();
+            String userId = UserIdMap.getCurrentUid();
             if (userId == null || userId.isEmpty()) return;
+            if (!force && isCoolingDown(userId)) return;
             long now = System.currentTimeMillis();
-            Long last = LAST_SYNC.get(userId);
-            if (!force && last != null && now >= last && now - last < COOLDOWN_MS
-                    && dateKey(now).equals(dateKey(last))) {
-                return;
-            }
-            LAST_SYNC.put(userId, now);
             JSONObject root = read(userId);
-            syncBalance(userId, root, now);
-            syncLedger(userId, root, now);
+            boolean balanceSynced = syncBalance(userId, root, now);
+            boolean ledgerSynced = syncLedger(userId, root, now);
+            if (balanceSynced && ledgerSynced) {
+                LAST_SYNC.put(userId, now);
+            } else {
+                // 冷启动/RPC 未就绪时不能进入 30 分钟冷却，否则首页会一直显示“—”。
+                LAST_SYNC.remove(userId);
+            }
         } catch (Throwable t) {
             Log.debug(TAG + " sync failed: " + t);
         } finally {
@@ -95,30 +109,31 @@ public final class MemberPointLedger {
         }
     }
 
-    private static void syncBalance(String userId, JSONObject root, long now) {
+    private static boolean syncBalance(String userId, JSONObject root, long now) {
         try {
             String raw = ApplicationHook.requestString(RPC_POINT_INFO,
                     "[{\"needExpirePoint\":false,\"needGrade\":false,\"needPoint\":true,"
                             + "\"sourcePassMap\":{\"innerSource\":\"\",\"source\":\"ch_appcenter__chsub_9patch\",\"unid\":\"\"}}]",
                     1, 0);
-            if (raw == null || raw.trim().isEmpty()) return;
+            if (raw == null || raw.trim().isEmpty()) return false;
             JSONObject resp = new JSONObject(raw);
-            if (!resp.optBoolean("success", true)) return;
+            if (!resp.optBoolean("success", true)) return false;
             JSONObject data = resp.optJSONObject("data");
             Object balance = resp.has("pointBalance") ? resp.opt("pointBalance")
                     : (data == null ? null : data.opt("pointBalance"));
-            if (balance == null || balance == JSONObject.NULL) return;
+            if (balance == null || balance == JSONObject.NULL) return false;
             long value = Long.parseLong(String.valueOf(balance));
-            if (value < 0) return;
+            if (value < 0) return false;
             root.put("pointBalance", value);
             root.put("pointBalanceUpdatedAt", now);
-            write(userId, root);
+            return write(userId, root);
         } catch (Throwable t) {
             Log.debug(TAG + " balance sync failed: " + t);
+            return false;
         }
     }
 
-    private static void syncLedger(String userId, JSONObject root, long now) {
+    private static boolean syncLedger(String userId, JSONObject root, long now) {
         try {
             String today = dateKey(now);
             String start = dateKey(now - 6L * 24L * 60L * 60L * 1000L);
@@ -128,9 +143,10 @@ public final class MemberPointLedger {
                 if (updatedDate.compareTo(start) > 0) start = updatedDate;
             }
             HashMap<String, long[]> totals = new HashMap<>();
-            fetchDirection(userId, 1, "flowinSinceId", "PT_RECORD_IN", start, today, totals);
-            fetchDirection(userId, 2, "flowoutSinceId", "PT_RECORD_OUT", start, today, totals);
-            if (totals.isEmpty()) return;
+            boolean incomeSynced = fetchDirection(userId, 1, "flowinSinceId", "PT_RECORD_IN", start, today, totals);
+            boolean expenseSynced = fetchDirection(userId, 2, "flowoutSinceId", "PT_RECORD_OUT", start, today, totals);
+            if (!incomeSynced || !expenseSynced) return false;
+            if (totals.isEmpty()) return true;
             JSONObject days = root.optJSONObject("days");
             if (days == null) {
                 days = new JSONObject();
@@ -144,15 +160,16 @@ public final class MemberPointLedger {
             }
             root.put("days", days);
             root.put("updatedAt", now);
-            write(userId, root);
+            return write(userId, root);
         } catch (Throwable t) {
             Log.debug(TAG + " ledger sync failed: " + t);
+            return false;
         }
     }
 
-    private static void fetchDirection(String userId, int type, String sinceKey,
-                                       String expectedRecordType, String startDate, String today,
-                                       HashMap<String, long[]> totals) {
+    private static boolean fetchDirection(String userId, int type, String sinceKey,
+                                          String expectedRecordType, String startDate, String today,
+                                          HashMap<String, long[]> totals) {
         try {
             long sinceId = 0L;
             HashSet<Long> seen = new HashSet<>();
@@ -160,7 +177,7 @@ public final class MemberPointLedger {
                 if (page > 1) {
                     try { Thread.sleep(250L); } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        return;
+                        return false;
                     }
                 }
                 JSONObject body = new JSONObject();
@@ -175,11 +192,15 @@ public final class MemberPointLedger {
                 body.put("sourcePassMap", pass);
                 String raw = ApplicationHook.requestString(RPC_POINT_RECORD,
                         new JSONArray().put(body).toString(), 1, 0);
-                if (raw == null || raw.trim().isEmpty()) return;
+                if (raw == null || raw.trim().isEmpty()) return false;
                 JSONObject resp = new JSONObject(raw);
-                if (!resp.optBoolean("success", true)) return;
+                if (!resp.optBoolean("success", true)) return false;
                 JSONArray summaries = resp.optJSONArray("summaries");
-                if (summaries == null) return;
+                if (summaries == null) {
+                    JSONObject data = resp.optJSONObject("data");
+                    summaries = data == null ? null : data.optJSONArray("summaries");
+                }
+                if (summaries == null) return false;
                 long maxId = sinceId;
                 int taken = 0;
                 for (int i = 0; i < summaries.length(); i++) {
@@ -218,8 +239,10 @@ public final class MemberPointLedger {
                 if (taken == 0 || maxId <= sinceId) break;
                 sinceId = maxId;
             }
+            return true;
         } catch (Throwable t) {
             Log.debug(TAG + " fetch direction failed: " + t);
+            return false;
         }
     }
 }

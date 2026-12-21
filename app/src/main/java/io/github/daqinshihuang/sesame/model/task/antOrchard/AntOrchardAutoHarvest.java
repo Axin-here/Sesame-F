@@ -14,9 +14,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
+import io.github.daqinshihuang.sesame.entity.AlipayOrchardSeed;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
@@ -26,7 +30,14 @@ import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
- * 芭芭农场自动收获+自动种植: 果树可兑换时静默拉取种成记录并兜底打开兑换页面, 随后读取种子列表默认种第一个有库存的种子
+ * 芭芭农场自动收获+自动种植: 果树可兑换时静默拉取种成记录并兜底打开兑换页面, 随后读取种子列表按配置种植。
+ * <p>移植自 GR（Dragon813/Sesame-GR）：收获走 mtop.tmall.farm.commonapi.get（plantTree.showFruitList），
+ * 失败兜底拉起兑换页；种植走 com.alipay.antfarm.orchardSeedList / orchardSelectSeed。</p>
+ * <p>种子来源两种（2026-12-21 新增）：
+ * <ul>
+ *     <li>淘宝途径（默认）：自动选种子列表里第一个有库存的种子；</li>
+ *     <li>支付宝种子：按配置勾选的种子优先级种植（如苹果、梨子、柠檬…），未勾选则跳过。</li>
+ * </ul>
  */
 public class AntOrchardAutoHarvest {
     private static final String TAG = "AntOrchardAutoHarvest";
@@ -36,6 +47,11 @@ public class AntOrchardAutoHarvest {
     private static final String FLAG_HARVEST_TOAST = "orchard::harvest::toast";
     /** 种植提示同样每天只弹一次 */
     private static final String FLAG_PLANT_TOAST = "orchard::plant::toast";
+
+    /** 种子来源：淘宝途径（自动第一个有库存） */
+    public static final int SEED_SOURCE_TAOBAO = 0;
+    /** 种子来源：支付宝种子（自选列表） */
+    public static final int SEED_SOURCE_ALIPAY = 1;
 
     // 固定兑换链接(静默拉取失败时兜底打开)
     private static final String FIXED_EXCHANGE_URL = "https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm-harvest?disableNav=YES&spm=farm";
@@ -48,11 +64,22 @@ public class AntOrchardAutoHarvest {
     }
 
     /**
-     * 自动收获: 静默拉取种成记录并展示, 失败兜底打开兑换页面, 随后按开关尝试种植
+     * 自动收获: 静默拉取种成记录并展示, 失败兜底打开兑换页面, 随后按开关尝试种植（默认淘宝途径）
      *
      * @param enableAutoPlant 是否开启自动种植
      */
     public static boolean harvest(boolean enableAutoPlant) {
+        return harvest(enableAutoPlant, SEED_SOURCE_TAOBAO, null);
+    }
+
+    /**
+     * 自动收获: 静默拉取种成记录并展示, 失败兜底打开兑换页面, 随后按开关与种子来源尝试种植
+     *
+     * @param enableAutoPlant 是否开启自动种植
+     * @param seedSource      种子来源（SEED_SOURCE_TAOBAO / SEED_SOURCE_ALIPAY）
+     * @param selectedSeeds   支付宝种子模式下勾选的 seedCode 集合，可空
+     */
+    public static boolean harvest(boolean enableAutoPlant, int seedSource, Set<String> selectedSeeds) {
         try {
             Log.record(LOG_TAG + "开始自动收获");
 
@@ -74,7 +101,7 @@ public class AntOrchardAutoHarvest {
             }
 
             if (enableAutoPlant) {
-                autoPlant();
+                autoPlant(seedSource, selectedSeeds);
                 Log.farm(LOG_TAG + "自动收获+种植完成");
             } else {
                 Log.farm(LOG_TAG + "自动收获完成");
@@ -87,9 +114,19 @@ public class AntOrchardAutoHarvest {
     }
 
     /**
-     * 自动种植: 读取种子列表, 默认选第一个有库存的种子种下
+     * 自动种植（默认淘宝途径）：读取种子列表, 选第一个有库存的种子种下
      */
     public static boolean autoPlant() {
+        return autoPlant(SEED_SOURCE_TAOBAO, null);
+    }
+
+    /**
+     * 自动种植: 按种子来源选择并种下
+     *
+     * @param seedSource    0=淘宝途径自动第一个有库存，1=支付宝自选种子
+     * @param selectedSeeds 支付宝种子模式下勾选的 seedCode 集合
+     */
+    public static boolean autoPlant(int seedSource, Set<String> selectedSeeds) {
         if (Status.hasFlagToday(FLAG_TEAM_PLANT)) {
             return false;
         }
@@ -98,7 +135,7 @@ public class AntOrchardAutoHarvest {
 
             TimeUtil.sleep(getRandomDelay());
 
-            String[] selected = selectFirstSeed();
+            String[] selected = selectSeed(seedSource, selectedSeeds);
             if (selected == null) {
                 Log.record(LOG_TAG + "无可用种子库存，跳过种植");
                 return false;
@@ -106,7 +143,11 @@ public class AntOrchardAutoHarvest {
 
             String seedCode = selected[0];
             String seedName = selected[1];
-            Log.record(LOG_TAG + "默认选第一个种: " + seedName);
+            if (seedSource == SEED_SOURCE_ALIPAY) {
+                Log.record(LOG_TAG + "支付宝种子选用: " + seedName);
+            } else {
+                Log.record(LOG_TAG + "淘宝途径默认选第一个有库存种子: " + seedName);
+            }
 
             TimeUtil.sleep(getRandomDelay());
 
@@ -143,11 +184,11 @@ public class AntOrchardAutoHarvest {
     }
 
     /**
-     * 读取种子列表: 输出可选种子[种子1、种子2...], 默认选第一个有库存的
+     * 读取种子列表并按来源选种子
      *
      * @return {seedCode, seedName}, 无可用种子返回null
      */
-    public static String[] selectFirstSeed() {
+    public static String[] selectSeed(int seedSource, Set<String> selectedSeeds) {
         try {
             String result = AntOrchardRpcCall.orchardSeedList();
             JSONObject jo = new JSONObject(result);
@@ -155,14 +196,74 @@ public class AntOrchardAutoHarvest {
                 return null;
             }
 
-            JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
-            JSONArray seedList = taobaoData.getJSONArray("seedList");
+            JSONObject taobaoData = null;
+            Object tdRaw = jo.opt("taobaoData");
+            if (tdRaw instanceof JSONObject) {
+                taobaoData = (JSONObject) tdRaw;
+            } else if (tdRaw instanceof String && !((String) tdRaw).isEmpty()) {
+                // 实测服务端把 taobaoData 作为 JSON 字符串返回
+                taobaoData = new JSONObject((String) tdRaw);
+            }
+            if (taobaoData == null) {
+                Log.record(LOG_TAG + "种子列表缺少 taobaoData，跳过种植");
+                return null;
+            }
+            JSONArray seedList = taobaoData.optJSONArray("seedList");
+            JSONArray unlimitList = taobaoData.optJSONArray("unlimitSeedList");
+            if (seedList == null && unlimitList == null) {
+                Log.record(LOG_TAG + "种子列表为空，跳过种植");
+                return null;
+            }
 
-            List<String> options = new ArrayList<>();
-            String[] first = null;
-            for (int i = 0; i < seedList.length(); i++) {
-                JSONObject seed = seedList.getJSONObject(i);
-                if (!seed.optBoolean("hasInventory", false)) {
+            Map<String, JSONObject> seedMap = new HashMap<>();
+            collectSeeds(seedMap, seedList);
+            collectSeeds(seedMap, unlimitList);
+
+            if (seedSource == SEED_SOURCE_ALIPAY) {
+                return selectAlipaySeed(seedMap, selectedSeeds);
+            }
+            return selectTaobaoSeed(seedList, unlimitList);
+        } catch (Throwable t) {
+            Log.i(TAG, "selectSeed err:");
+            Log.printStackTrace(TAG, t);
+            return null;
+        }
+    }
+
+    /**
+     * 保留旧入口：淘宝途径自动选第一个有库存的种子
+     */
+    public static String[] selectFirstSeed() {
+        return selectSeed(SEED_SOURCE_TAOBAO, null);
+    }
+
+    private static void collectSeeds(Map<String, JSONObject> seedMap, JSONArray list) {
+        if (list == null || seedMap == null) {
+            return;
+        }
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject seed = list.optJSONObject(i);
+            if (seed == null) {
+                continue;
+            }
+            String code = seed.optString("seedCode", "");
+            if (!code.isEmpty() && !seedMap.containsKey(code)) {
+                seedMap.put(code, seed);
+            }
+        }
+    }
+
+    /** 淘宝途径：先 seedList 再 unlimitSeedList，取第一个有库存的 */
+    private static String[] selectTaobaoSeed(JSONArray seedList, JSONArray unlimitList) {
+        List<String> options = new ArrayList<>();
+        String[] first = null;
+        for (JSONArray list : new JSONArray[]{seedList, unlimitList}) {
+            if (list == null) {
+                continue;
+            }
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject seed = list.optJSONObject(i);
+                if (seed == null || !seed.optBoolean("hasInventory", false)) {
                     continue;
                 }
                 String seedCode = seed.optString("seedCode");
@@ -170,29 +271,72 @@ public class AntOrchardAutoHarvest {
                 if (seedCode == null || seedCode.length() == 0) {
                     continue;
                 }
-                options.add(seedName);
+                if (!options.contains(seedName)) {
+                    options.add(seedName);
+                }
                 if (first == null) {
                     first = new String[]{seedCode, seedName};
                 }
             }
-            if (options.isEmpty()) {
-                Log.record(LOG_TAG + "可选种子为空(均无库存)");
-            } else {
-                StringBuilder sb = new StringBuilder("[");
-                for (int i = 0; i < options.size(); i++) {
-                    if (i > 0) {
-                        sb.append("、");
-                    }
-                    sb.append(options.get(i));
-                }
-                sb.append("]");
-                Log.record(LOG_TAG + "可选种子" + sb );
+            if (first != null) {
+                break;
             }
-            return first;
-        } catch (Throwable t) {
-            Log.err(TAG, "selectFirstSeed err:", t);
+        }
+        if (options.isEmpty()) {
+            Log.record(LOG_TAG + "可选种子为空(均无库存)");
+        } else {
+            Log.record(LOG_TAG + "可选种子" + formatOptions(options));
+        }
+        return first;
+    }
+
+    /** 支付宝种子：按自选优先级找第一个有库存的 */
+    private static String[] selectAlipaySeed(Map<String, JSONObject> seedMap, Set<String> selectedSeeds) {
+        if (selectedSeeds == null || selectedSeeds.isEmpty()) {
+            Log.record(LOG_TAG + "未勾选支付宝种子，跳过种植");
             return null;
         }
+        List<String> available = new ArrayList<>();
+        String[] picked = null;
+        for (AlipayOrchardSeed seed : AlipayOrchardSeed.getList()) {
+            if (!selectedSeeds.contains(seed.getId())) {
+                continue;
+            }
+            JSONObject data = seedMap.get(seed.getId());
+            if (data == null) {
+                continue;
+            }
+            String title = data.optString("seedTitle", "");
+            if (title.isEmpty()) {
+                title = seed.getName();
+            }
+            if (!data.optBoolean("hasInventory", false)) {
+                Log.i(TAG, "支付宝种子[" + title + "]无库存");
+                continue;
+            }
+            available.add(title);
+            if (picked == null) {
+                picked = new String[]{seed.getId(), title};
+            }
+        }
+        if (available.isEmpty()) {
+            Log.record(LOG_TAG + "所选支付宝种子均无库存");
+        } else {
+            Log.record(LOG_TAG + "所勾选的支付宝种子可种" + formatOptions(available));
+        }
+        return picked;
+    }
+
+    private static String formatOptions(List<String> options) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < options.size(); i++) {
+            if (i > 0) {
+                sb.append("、");
+            }
+            sb.append(options.get(i));
+        }
+        sb.append("]");
+        return sb.toString();
     }
 
     /**

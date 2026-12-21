@@ -24,6 +24,7 @@ import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy;
 import io.github.daqinshihuang.sesame.data.task.TaskAward;
 import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy.Outcome;
 import io.github.daqinshihuang.sesame.entity.AlipayAntSportsTaskList;
+import io.github.daqinshihuang.sesame.entity.HealthIslandGift;
 import io.github.daqinshihuang.sesame.entity.WalkPathThemeMapList;
 import io.github.daqinshihuang.sesame.entity.AlipayUser;
 import io.github.daqinshihuang.sesame.entity.WalkPath;
@@ -41,6 +42,7 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.ThrottleRetry;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.AntSportsTaskListMap;
+import io.github.daqinshihuang.sesame.util.idMap.HealthIslandGiftMap;
 import io.github.daqinshihuang.sesame.util.idMap.PathThemeMapListMap;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
@@ -91,6 +93,13 @@ public class AntSports extends ModelTask {
     private BooleanModelField MapListSwitch;
 
     private BooleanModelField awardspecialActivityReceive;
+
+    // 健康岛：红包碎片兑换（原「其他-健康岛红包碎片兑换」并入本模块）
+    private BooleanModelField ISLAND_EXCHANGE;
+    private ChoiceModelField ISLAND_EXCHANGE_SCOPE;
+    private SelectModelField ISLAND_GIFT_LIST;
+    private BooleanModelField ISLAND_AUTO_PICK;
+    private IntegerModelField ISLAND_MAX_PIECES;
 
     //private SelectModelField neverLandOptions;
 
@@ -147,6 +156,23 @@ public class AntSports extends ModelTask {
                 .setDependsOn("neverLand"));
         modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false).setDependsOn("neverLand"));
         modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false).setDependsOn("neverLand"));
+        modelFields.addField(ISLAND_EXCHANGE = new BooleanModelField("ISLAND_EXCHANGE", "健康岛 | 红包碎片兑换", false)
+                .setDependsOn("neverLand")
+                .setDescription("有红包碎片时自动兑换礼品；开启后每轮运行检查一次，成功兑换后当天不再重复"));
+        modelFields.addField(ISLAND_EXCHANGE_SCOPE = new ChoiceModelField("ISLAND_EXCHANGE_SCOPE", "健康岛 | 兑换碎片范围", 0,
+                new String[]{"全部可用碎片", "仅即将到期碎片"})
+                .setDependsOn("ISLAND_EXCHANGE")
+                .setDescription("全部可用碎片：账户里能兑的碎片都用（含未到期）；仅即将到期碎片：只在有快过期碎片时兑换"));
+        modelFields.addField(ISLAND_GIFT_LIST = new SelectModelField("ISLAND_GIFT_LIST", "健康岛 | 兑换礼品列表(自动抓取ID)",
+                new LinkedHashSet<>(), HealthIslandGift::getList)
+                .setDependsOn("ISLAND_EXCHANGE")
+                .setDescription("运行健康岛时自动抓取服务端可兑换礼品的ID和名称并保存到本列表；勾选则只兑换选中的礼品，不选则由自动选择处理"));
+        modelFields.addField(ISLAND_AUTO_PICK = new BooleanModelField("ISLAND_AUTO_PICK", "健康岛 | 兑换自动选择礼品", true)
+                .setDependsOn("ISLAND_EXCHANGE")
+                .setDescription("未勾选礼品时，自动从当前可兑换目录中选择消耗碎片最多且不超过库存与上限的礼品"));
+        modelFields.addField(ISLAND_MAX_PIECES = new IntegerModelField("ISLAND_MAX_PIECES", "健康岛 | 单次兑换最多消耗碎片", 500, 1, 100000)
+                .setDependsOn("ISLAND_EXCHANGE")
+                .setDescription("单次兑换最多消耗多少碎片，防止一次换光；超过该值的礼品本轮跳过"));
         return modelFields;
     }
 
@@ -3072,8 +3098,219 @@ public class AntSports extends ModelTask {
             if (MapListSwitch.getValue()) {
                 queryMapListSwitch();
             }
+            // 健康岛红包碎片兑换（合并自原「其他-健康岛红包碎片兑换」）
+            processIslandExchange();
         } catch (Exception e) {
             Log.err(TAG, "run err:", e);
+        }
+    }
+
+    /**
+     * 健康岛红包碎片兑换：查询库存与可兑换礼品目录，抓取礼品ID并保存，按配置自动兑换。
+     * 每天最多尝试一次兑换；即使兑换开关关闭，也会每天查询一次用于抓取礼品ID填充配置列表。
+     */
+    private void processIslandExchange() {
+        try {
+            boolean exchangeOn = Boolean.TRUE.equals(ISLAND_EXCHANGE.getValue());
+            if (exchangeOn && Status.hasFlagToday("sport::islandExchangeDone")) {
+                return;
+            }
+            if (!exchangeOn && Status.hasFlagToday("sport::islandExchangeCaptured")) {
+                return;
+            }
+            String queryResp = AntSportsRpcCall.queryExchangeModule("RED_PACKAGE_PIECE", "jkddicon");
+            if (queryResp == null || queryResp.isEmpty()) {
+                return;
+            }
+            JSONObject queryJson = new JSONObject(queryResp);
+            if (!MessageUtil.checkSuccess(TAG, queryJson)) {
+                return;
+            }
+            JSONObject data = queryJson.optJSONObject("data");
+            JSONObject medium = data == null ? null : data.optJSONObject("mediumModule");
+            JSONObject prizeModule = data == null ? null : data.optJSONObject("exchangePrizeModule");
+            if (medium == null || prizeModule == null) {
+                Log.other("悦动健康🧧未返回完整兑换信息");
+                return;
+            }
+            JSONArray prizes = prizeModule.optJSONArray("exchangePrizes");
+            if (prizes == null || prizes.length() > 100) {
+                Log.other("悦动健康🧧兑换目录格式不明确");
+                Status.flagToday("sport::islandExchangeCaptured");
+                return;
+            }
+            captureIslandGifts(prizes);
+            long expiring = parseSportsAmount(medium.optString("expiringAmount", ""), 0L);
+            long available = parseSportsAmount(medium.optString("availableAmount", ""), expiring);
+            Status.flagToday("sport::islandExchangeCaptured");
+            Log.other("悦动健康🧧红包碎片 可用=" + available + "#即将到期=" + expiring + "#兑换目录=" + prizes.length());
+
+            Integer scopeValue = ISLAND_EXCHANGE_SCOPE.getValue();
+            int scope = scopeValue == null ? 0 : scopeValue;
+            long pool = scope == 1 ? expiring : Math.max(available, expiring);
+            if (pool <= 0) {
+                Log.other("悦动健康🧧没有可兑换的红包碎片(可用=" + available + "#即将到期=" + expiring + ")");
+                return;
+            }
+            if (!exchangeOn) {
+                Log.other("悦动健康🧧有可兑换碎片(可用=" + available + "#即将到期=" + expiring
+                        + ")，兑换未开启；目录条目=" + prizes.length());
+                return;
+            }
+            Set<String> selected = ISLAND_GIFT_LIST.getValue();
+            if ((selected == null || selected.isEmpty()) && !Boolean.TRUE.equals(ISLAND_AUTO_PICK.getValue())) {
+                Log.other("悦动健康🧧未勾选礼品且自动选择已关闭；可兑换礼品ID已自动抓取，请到配置中勾选");
+                return;
+            }
+            long maxPieces = ISLAND_MAX_PIECES.getValue() == null ? 500L : ISLAND_MAX_PIECES.getValue().longValue();
+            String bestId = "";
+            String bestName = "";
+            long bestAmount = -1;
+            for (int i = 0; i < prizes.length(); i++) {
+                JSONObject prize = prizes.optJSONObject(i);
+                if (prize == null) {
+                    continue;
+                }
+                String prizeId = trimToEmpty(prize.optString("prizeId", ""));
+                if (prizeId.isEmpty()) {
+                    prizeId = trimToEmpty(prize.optString("id", ""));
+                }
+                if (prizeId.isEmpty()) {
+                    continue;
+                }
+                String status = prize.optString("statusCode", "");
+                String amountText = prize.optString("consumeMediumAmount", "");
+                if (status.isEmpty() || "POINT_NOT_ENOUGH".equals(status) || !amountText.matches("[0-9]{1,12}")) {
+                    continue;
+                }
+                long amount = parseSportsAmount(amountText, -1L);
+                if (amount <= 0 || amount > pool || amount > maxPieces) {
+                    continue;
+                }
+                if (selected != null && !selected.isEmpty() && !selected.contains(prizeId)) {
+                    continue;
+                }
+                if (amount > bestAmount) {
+                    bestAmount = amount;
+                    bestId = prizeId;
+                    bestName = islandGiftName(prize, prizeId);
+                }
+            }
+            if (bestId.isEmpty()) {
+                if ((selected == null || selected.isEmpty()) && !Boolean.TRUE.equals(ISLAND_AUTO_PICK.getValue())) {
+                    Log.other("悦动健康🧧未勾选礼品且自动选择已关闭；可兑换礼品ID已自动抓取，请到配置中勾选");
+                } else if (selected == null || selected.isEmpty()) {
+                    Log.other("悦动健康🧧目录中没有满足条件的礼品(可用=" + pool + "#上限=" + maxPieces
+                            + "#目录=" + prizes.length() + ")");
+                } else {
+                    Log.other("悦动健康🧧所选礼品当前不可兑换或碎片不足/超出上限；已选=" + selected);
+                }
+                return;
+            }
+            String campId = prizeModule.optString("campId", "");
+            if (campId.isEmpty() || campId.length() > 128) {
+                return;
+            }
+            Log.other("悦动健康🧧准备兑换礼品[" + bestName + "]#id=" + bestId + "#消耗" + bestAmount
+                    + "碎片(可用=" + pool + ")");
+            String exchangeResp = AntSportsRpcCall.doMediumExchangePrize(bestId, campId, "jkddicon");
+            if (exchangeResp == null || exchangeResp.isEmpty()) {
+                Log.other("悦动健康🧧兑换礼品无响应");
+                return;
+            }
+            JSONObject exchangeJson = new JSONObject(exchangeResp);
+            if (MessageUtil.checkSuccess(TAG, exchangeJson)) {
+                Status.flagToday("sport::islandExchangeDone");
+                Log.other("悦动健康🧧兑换成功[" + bestName + "]#id=" + bestId + "#消耗" + bestAmount
+                        + "碎片，请核对官方奖励记录");
+            } else {
+                Log.other("悦动健康🧧兑换礼品未成功[" + bestName + "]#id=" + bestId);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "processIslandExchange err:", t);
+        }
+    }
+
+    /** 抓取并保存健康岛红包碎片可兑换礼品目录：prizeId -> 展示名（含名称与消耗碎片）。 */
+    private void captureIslandGifts(JSONArray prizes) {
+        try {
+            String uid = UserIdMap.getCurrentUid();
+            HealthIslandGiftMap.load(uid);
+            int added = 0;
+            boolean changed = false;
+            StringBuilder catalog = new StringBuilder();
+            for (int i = 0; i < prizes.length(); i++) {
+                JSONObject prize = prizes.optJSONObject(i);
+                if (prize == null) {
+                    continue;
+                }
+                String prizeId = trimToEmpty(prize.optString("prizeId", ""));
+                if (prizeId.isEmpty()) {
+                    prizeId = trimToEmpty(prize.optString("id", ""));
+                }
+                if (prizeId.isEmpty()) {
+                    continue;
+                }
+                String name = islandGiftName(prize, prizeId);
+                long amount = parseSportsAmount(prize.optString("consumeMediumAmount", ""), -1L);
+                String display = amount > 0 ? name + "(需" + amount + "碎片)" : name;
+                String old = HealthIslandGiftMap.get(prizeId);
+                if (!display.equals(old)) {
+                    HealthIslandGiftMap.add(prizeId, display);
+                    changed = true;
+                    if (old == null) {
+                        added++;
+                    }
+                }
+                if (catalog.length() > 0) {
+                    catalog.append("；");
+                }
+                catalog.append(display).append("#id=").append(prizeId);
+                String status = prize.optString("statusCode", "");
+                if (!status.isEmpty()) {
+                    catalog.append("#").append(status);
+                }
+            }
+            if (changed && HealthIslandGiftMap.save(uid)) {
+                HealthIslandGift.clear();
+                Log.other("悦动健康🧧抓取到可兑换礼品ID " + added + " 个（新增），共缓存"
+                        + HealthIslandGiftMap.getMap().size() + "个");
+            }
+            if (catalog.length() > 0) {
+                Log.other("悦动健康🧧可兑换礼品目录[" + catalog + "]");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "captureIslandGifts err:", t);
+        }
+    }
+
+    private static String islandGiftName(JSONObject prize, String fallback) {
+        String name = prize.optString("prizeName", "").trim();
+        if (name.isEmpty()) {
+            name = prize.optString("name", "").trim();
+        }
+        if (name.isEmpty()) {
+            name = prize.optString("title", "").trim();
+        }
+        return name.isEmpty() ? fallback : name;
+    }
+
+    private static String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static long parseSportsAmount(String text, long fallback) {
+        if (text == null) {
+            return fallback;
+        }
+        String value = text.trim();
+        if (!value.matches("[0-9]{1,12}")) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(value);
+        } catch (Exception e) {
+            return fallback;
         }
     }
 

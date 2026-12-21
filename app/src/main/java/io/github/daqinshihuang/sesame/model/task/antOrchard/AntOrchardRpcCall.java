@@ -479,7 +479,6 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardVisitAward", requestData);
     }
 
-
     /* ============ 合种队伍（普通合种 - 亲情树/家庭树） ============ */
 
     /** 合种队伍接口版本（2026-12-21 真机抓包/实测） */
@@ -522,6 +521,21 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.orchardJoinTeam",
                 "[{\"inviteCode\":\"" + code + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\","
                         + "\"source\":\"" + TEAM_SOURCE + "\",\"version\":\"" + TEAM_VERSION + "\"}]");
+    }
+
+    /* ============ 百县百品助农行动（参考 Sesame-Wao 抓包）============ */
+
+    /** 助农查询/领奖接口固定来源标识，两个接口都要求原样回传 */
+    public static final String AGRI_SOURCE = "ch_appcenter__chsub_commonapp";
+    /** 助农活动接口版本号（2026-11 抓包值） */
+    public static final String AGRI_VERSION = "20261022.01";
+
+    /** 助农好农货连抽（一次 N 连，实测上限 5） */
+    public static String batchDrawAgriGoods(String activityId, String sceneCode, int times) {
+        String requestData = "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"NORMAL\","
+                + "\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\","
+                + "\"times\":" + times + ",\"version\":\"" + AGRI_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.batchDrawantorchard", requestData);
     }
 
 }

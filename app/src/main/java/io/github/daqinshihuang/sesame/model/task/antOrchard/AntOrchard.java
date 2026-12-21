@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.model.task.antOrchard;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.entity.AlipayAntOrchardTaskList;
 import io.github.daqinshihuang.sesame.entity.AlipayOrchardChouChouLeTaskList;
+import io.github.daqinshihuang.sesame.entity.AlipayOrchardSeed;
 import io.github.daqinshihuang.sesame.entity.AlipayPlantScene;
 import io.github.daqinshihuang.sesame.entity.AlipayUser;
 import io.github.daqinshihuang.sesame.data.ModelFields;
@@ -22,6 +23,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.model.task.antGame.GameTask;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
+import io.github.daqinshihuang.sesame.model.task.antGame.LinkTaskAlternative;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
@@ -61,6 +63,7 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField useBatchSpread;
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
+    private ChoiceModelField orchardManureStopThreshold;
     private BooleanModelField orchardAutoChangeSeed;
     private BooleanModelField orchardRabbitGain;
     private BooleanModelField orchardTeamIntimacy;
@@ -74,6 +77,8 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField orchardLimitedTimeChallenge;
     private BooleanModelField orchardSubplotsTask;
     private BooleanModelField orchardAdRightsTask;
+    private BooleanModelField orchardAgriSupport;
+    private BooleanModelField orchardLinkGameTask;
 
     private BooleanModelField drawGameCenterAward;
     private BooleanModelField receiveOrchardGameStay;
@@ -88,6 +93,8 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private BooleanModelField orchardAutoHarvest;
     private BooleanModelField orchardAutoPlant;
+    private ChoiceModelField orchardAutoPlantSeedSource;
+    private SelectModelField orchardAutoPlantSeedList;
     private SelectModelField OrchardChouChouLeTaskList;
     private BooleanModelField supportAgriDraw;
     private static int fertilizerProgress = 0;
@@ -112,6 +119,46 @@ public class AntOrchard extends ModelTask {
 
     /** 本次施肥前服务端已计的施肥次数（canSpreadManure 写入，日志显示当前次数用） */
     private static int spreadUsedTimes = 0;
+
+    /** 本轮是否因「单次进度≤阈值」停止施肥：只停本轮，不落当日停，避免偶发低进度拖死一整天 */
+    private static boolean spreadStalledThisRun = false;
+
+    /** 进度停止阈值选项对应的点数（1点=0.01%），与 orchardManureStopThreshold 的选项顺序一致 */
+    private static final int[] MANURE_STOP_THRESHOLD_POINTS = {1, 2, 3, 4, 5, 10};
+
+    /** 单次施肥进度≤阈值时本轮停止施肥（一键5次按进度÷5折算单次） */
+    private int manureStopThresholdPoints() {
+        try {
+            Integer index = orchardManureStopThreshold.getValue();
+            int i = index == null ? 0 : index;
+            if (i < 0 || i >= MANURE_STOP_THRESHOLD_POINTS.length) {
+                i = 0;
+            }
+            return MANURE_STOP_THRESHOLD_POINTS[i];
+        } catch (Throwable t) {
+            return 1;
+        }
+    }
+
+    /** 自动种果树种子来源：0=淘宝途径（默认），1=支付宝种子 */
+    private int autoPlantSeedSource() {
+        try {
+            Integer value = orchardAutoPlantSeedSource.getValue();
+            return value == null ? 0 : value;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 自动种果树支付宝种子列表（seedCode 集合） */
+    private Set<String> autoPlantSeedCodes() {
+        try {
+            Set<String> value = orchardAutoPlantSeedList.getValue();
+            return value == null ? Collections.emptySet() : value;
+        } catch (Throwable t) {
+            return Collections.emptySet();
+        }
+    }
 
     /** 本轮是否已记过「已达次数上限」：主场景额度用完后每轮还会再查一次，只留一行 */
     private static boolean spreadLimitLoggedThisRun = false;
@@ -188,6 +235,9 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardListTask = new BooleanModelField("orchardListTask", "农场任务", false));
         modelFields.addField(AutoAntOrchardTaskList = new BooleanModelField("AutoAntOrchardTaskList", "农场任务 | 自动黑名单", true).setDependsOn("orchardListTask"));
         modelFields.addField(AntOrchardTaskList = new SelectModelField("AntOrchardTaskList", "农场任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOrchardTaskList::getList).setDependsOn("AutoAntOrchardTaskList"));
+        modelFields.addField(orchardLinkGameTask = new BooleanModelField("orchardLinkGameTask", "农场任务 | 游戏任务增强(GR)", true)
+                .setDependsOn("orchardListTask")
+                .setDescription("待完成的游戏/小程序类肥料任务（链接带 appId，如「甄嬛传：归来完成3个订单」「疯狂水世界闯5关」）改走无界面进游戏 + 厂商行为上报，执行后回查任务列表领奖；真实支付/回收类不模拟"));
         modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
         modelFields.addField(useBatchSpread = new BooleanModelField("useBatchSpread", "农场施肥 | 边界突破", false)
                 .setDependsOn("orchardSpreadManure")
@@ -198,9 +248,13 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, 219)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("填1-200：填多少就施肥多少次；填204：走到199次后用一键5次突破到204；填219：走到199次后用「快速施肥20次」道具突破到219（道具没成自动降级204）"));
+        modelFields.addField(orchardManureStopThreshold = new ChoiceModelField("orchardManureStopThreshold", "农场施肥 | 进度停止阈值", 0,
+                new String[]{"0.01%", "0.02%", "0.03%", "0.04%", "0.05%", "0.10%"})
+                .setDependsOn("orchardSpreadManure")
+                .setDescription("单次施肥进度≤所选阈值时本轮停止施肥（一键5次按进度÷5折算单次，1点=0.01%），只停本轮、不落当日停；换种/切场景后的首次施肥不参与判断"));
         modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "农场施肥 | 自动换种", false)
                 .setDependsOn("orchardSpreadManure")
-                .setDescription("仅队长生效：当前是20-30元档作物、等级≥12且当前等级进度≥30%时自动换成10-20元档价值最高的种子；队员在同一条件下会停止施肥让路，等队长换种"));
+                .setDescription("仅队长生效：当前是20-30元档作物、等级≥12且当前等级进度≥30%时自动换成10-20元档价值最高的种子；队员在同一条件下会停止施肥让路，等队长换种。选择「支付宝种子」时本功能自动失效"));
         modelFields.addField(orchardRabbitGain = new BooleanModelField("orchardRabbitGain", "兔子肥料 | 满50g收取", true)
                 .setDescription("兔子每秒产0.5g、满50g封顶；6点后才收，每天最多收8次"));
         modelFields.addField(orchardTeamIntimacy = new BooleanModelField("orchardTeamIntimacy", "小队亲密度 | 领取肥料礼包", true)
@@ -229,6 +283,8 @@ public class AntOrchard extends ModelTask {
                 .setDescription("查询并处理许愿活动与居民营地接管支线（账号未开放时当天自动跳过）"));
         modelFields.addField(orchardAdRightsTask = new BooleanModelField("orchardAdRightsTask", "农场广告权益任务", true)
                 .setDescription("自动领取芭芭农场三类肥料：扩展推荐位广告（约5次×1000g）、施肥礼包广告（最多50次×1000g，达到602上限自动停）、任务列表里奖励为肥料的已完成任务；每日上限服务端会标记并在当天跳过"));
+        modelFields.addField(orchardAgriSupport = new BooleanModelField("orchardAgriSupport", "助农行动(百县百品)", true)
+                .setDescription("参考Wao：百县百品助农行动，查询助农值并领取可领的成就档位肥料，把剩余抽奖次数用于好农货连抽，抽完再补领刚解锁的档位"));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -243,8 +299,19 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐(好农货抽抽乐)", false)
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动"));
-        modelFields.addField(orchardAutoHarvest = new BooleanModelField("orchardAutoHarvest", "自动收果树 | 开启", false));
-        modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种果树 | 开启", false).setDependsOn("orchardAutoHarvest"));
+        modelFields.addField(orchardAutoHarvest = new BooleanModelField("orchardAutoHarvest", "自动收果树 | 开启", false)
+                .setDescription("果树种成可兑换时自动打开兑换列表完成收获，静默失败会跳转前台兑换页兜底"));
+        modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种果树 | 开启", false)
+                .setDependsOn("orchardAutoHarvest")
+                .setDescription("收获后按种子来源自动种植；关闭时下方种子来源与种子列表自动折叠"));
+        modelFields.addField(orchardAutoPlantSeedSource = new ChoiceModelField("orchardAutoPlantSeedSource", "自动种果树 | 种子来源", 0,
+                new String[]{"淘宝途径(自动第一个有库存)", "支付宝种子(从列表选择)"})
+                .setDependsOn("orchardAutoPlant")
+                .setDescription("淘宝途径：自动选种子列表里第一个有库存的种子，自动换种可用；支付宝种子：按下方勾选的种子优先级种，自动换种失效"));
+        modelFields.addField(orchardAutoPlantSeedList = new SelectModelField("orchardAutoPlantSeedList", "自动种果树 | 支付宝种子列表",
+                new LinkedHashSet<>(Collections.singletonList("glpg")), AlipayOrchardSeed::getList)
+                .setDependsOn("orchardAutoPlantSeedSource")
+                .setDescription("仅在种子来源选择「支付宝种子」时生效：按列表顺序找第一个勾选且有库存的种子种下"));
         return modelFields;
     }
 
@@ -339,8 +406,15 @@ public class AntOrchard extends ModelTask {
                 orchardChouChouLe();
             }
 
-            // 助农刮刮乐（好农货抽抽乐）
-            if (supportAgriDraw.getValue()) {
+            if (Boolean.TRUE.equals(orchardAgriSupport.getValue())) {
+                // 百县百品助农行动：领成就肥料 + 好农货连抽
+                try {
+                    AgriSupport.execute();
+                } catch (Throwable t) {
+                    Log.err(TAG, "助农行动 err:", t);
+                }
+            } else if (supportAgriDraw.getValue()) {
+                // 兼容旧配置：新旧两条实现不能同时跑，否则同一批奖励与抽奖机会会执行两次。
                 orchardSupportAgriDraw();
             }
 
@@ -353,7 +427,8 @@ public class AntOrchard extends ModelTask {
             }
             // 自动收果树/种果树
             if (Boolean.TRUE.equals(orchardAutoHarvest.getValue())) {
-                AntOrchardAutoHarvest.harvest(Boolean.TRUE.equals(orchardAutoPlant.getValue()));
+                AntOrchardAutoHarvest.harvest(Boolean.TRUE.equals(orchardAutoPlant.getValue()),
+                        autoPlantSeedSource(), autoPlantSeedCodes());
             }
             // 限时挑战：子任务含施肥，放在主施肥之后用剩下的次数
             if (Boolean.TRUE.equals(orchardLimitedTimeChallenge.getValue())) {
@@ -926,10 +1001,13 @@ public class AntOrchard extends ModelTask {
     /**
      * 检查农场是否已开启
      */
-    /** 自动换种开关 */
+    /** 自动换种开关（选择支付宝种子时失效，仅淘宝途径种子生效） */
     private boolean changeSeedEnabled() {
         try {
-            return Boolean.TRUE.equals(orchardAutoChangeSeed.getValue());
+            if (!Boolean.TRUE.equals(orchardAutoChangeSeed.getValue())) {
+                return false;
+            }
+            return autoPlantSeedSource() != AntOrchardAutoHarvest.SEED_SOURCE_ALIPAY;
         } catch (Throwable t) {
             return false;
         }
@@ -1823,6 +1901,7 @@ public class AntOrchard extends ModelTask {
             spreadLimitLoggedThisRun = false;
             spreadShortageLoggedThisRun = false;
             spreadNoMainInfoLoggedThisRun = false;
+            spreadStalledThisRun = false;
             spreadHappyPoint = -1;
             spreadWateringCost = -1;
             breakthrough219TriedThisRun = false;
@@ -1830,6 +1909,9 @@ public class AntOrchard extends ModelTask {
             final int MAX_SPREAD_ROUND = (MAIN_SPREAD_DAILY_LIMIT / BATCH_SPREAD_SIZE + 10) * 8;
             int round = 0;
             for (; round < MAX_SPREAD_ROUND; round++) {
+                if (spreadStalledThisRun) {
+                    break;
+                }
                 boolean hasSpread = false;
                 boolean anySceneQualified = false;
                 // 遍历可用场景进行施肥
@@ -2015,17 +2097,21 @@ public class AntOrchard extends ModelTask {
                 spreadUsedTimes = fallbackSpreadCount;
             }
 
-            // 检查施肥进度：服务端受理了请求但进度完全没动（delta == 0）才是风控信号，
-            // 继续施只会白耗肥料，故当日停。
-            // 单次施肥正常加 1 点、一键5次正常加 5 点，这些都是正常推进，不能当风控拦截。
+            // 单次进度≤配置阈值即本轮停止施肥（一键5次按进度÷5折算单次）。
+            // 只停本轮、不落当日停，避免偶发一次低进度把当天剩余轮次全部拖死。
             if (taobaoData.has("currentStage")) {
                 JSONObject stage = taobaoData.getJSONObject("currentStage");
                 int newProgress = stage.optInt("totalValue", fertilizerProgress);
                 int delta = newProgress - fertilizerProgress;
+                int spreadTimes = batch ? BATCH_SPREAD_SIZE : 1;
+                int thresholdPoints = manureStopThresholdPoints();
+                double perStep = delta / (double) spreadTimes;
                 // delta 为负＝跨场景或基线过期，不作判据；未返回 totalValue 也不能当作零增量。
-                if (stage.has("totalValue") && delta == 0) {
-                    Log.record("施肥" + (batch ? "一键5次" : "单次") + "进度未变化，今日停止施肥！#场景[" + sceneName + "]#施肥前进度[" + fertilizerProgress + "]#施肥后进度[" + newProgress + "]#已施肥次数[" + spreadUsedTimes + "/" + targetSpreadTimes() + "]");
-                    Status.flagToday("spreadManureLimit:" + sceneName, userId);
+                if (stage.has("totalValue") && !seedChangedBeforeSpread && delta >= 0 && perStep <= thresholdPoints) {
+                    spreadStalledThisRun = true;
+                    Log.record(String.format(Locale.CHINA,
+                            "农场施肥⏭️本次进度+%d点%s#单次%.2f点≤阈值%d点#本轮停止施肥",
+                            delta, batch ? "(一键5次)" : "", perStep, thresholdPoints));
                 }
                 fertilizerProgress = newProgress;
                 TodayLedger.snapshot("施肥后进度", scene.nickname() + "总进度" + newProgress
@@ -2539,6 +2625,27 @@ public class AntOrchard extends ModelTask {
             String actionType = task.getString("actionType");
             String sceneCode = task.optString("sceneCode");
             String taskId = task.optString("taskId");
+            JSONObject displayConfig = task.getJSONObject("taskDisplayConfig");
+            String targetUrl = displayConfig.optString("targetUrl", "");
+            String taskDesc = displayConfig.optString("desc", "");
+
+            // 游戏/小程序类任务增强（参考庄园/森林同款）：链接指向 nongchangleyuan 游戏频道的 TODO 任务
+            // 原先走 finishTask/doFarmTask 会失败并被拉黑，这里先走无界面进游戏 + 厂商行为上报；
+            // 与庄园一致，上报后不直接返回，仍走普通静默申报兜底并回查任务列表，成不成以列表状态为准。
+            if (Boolean.TRUE.equals(orchardLinkGameTask.getValue())
+                    && !targetUrl.isEmpty()
+                    && (targetUrl.contains("nongchangleyuan") || taskId.contains("ORCHARD_NCLY"))) {
+                if (LinkTaskAlternative.handleGameTask(new LinkTaskAlternative.GameTask(
+                        "AntOrchardTaskList", title, taskDesc, targetUrl, task.optString("taskStatus", "TODO"))
+                        .bizKey(taskId)
+                        .rights(task.optInt("rightsTimes", 0), task.optInt("rightsTimesLimit", 0))
+                        .taskSceneCode(sceneCode)
+                        .scene(sceneCode, "ORCHARD")
+                        .taskMode(task.optString("taskMode", ""))
+                        .taskPlayType(task.optString("taskPlayType", task.optString("taskProdPlayType", ""))))) {
+                    Log.farm("肥料任务🎮转交游戏模拟[" + title + "]#继续静默申报兜底");
+                }
+            }
 
             // 处理广告任务（VISIT、XLIGHT类型）
             if ("VISIT".equals(actionType) || "XLIGHT".equals(actionType)) {

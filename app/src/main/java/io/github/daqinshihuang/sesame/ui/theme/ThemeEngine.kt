@@ -1358,8 +1358,8 @@ private fun AccountDropdown(
         BasicText(
             text = label,
             style = themeStyle(typography.body, palette.textPrimary, FontWeight.Medium),
-            modifier = Modifier.weight(1f, fill = false),
-            maxLines = 1,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.width(4.dp))
@@ -1617,7 +1617,7 @@ private fun AccountPickerDialog(
                                 if (index == selectedIndex) palette.selectedGreen else palette.textPrimary,
                                 if (index == selectedIndex) FontWeight.SemiBold else FontWeight.Normal
                             ),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

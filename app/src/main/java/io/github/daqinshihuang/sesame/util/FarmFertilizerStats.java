@@ -136,6 +136,27 @@ public final class FarmFertilizerStats {
         return StringUtil.isEmpty(label) ? "当前账号" : label;
     }
 
+    /**
+     * 直接读取当天累计，供模块界面的主题主页做跨进程回退。
+     * <p>按日历史是 3.7.0 新增文件，升级前或历史尚未补记时，这里仍能取到原有累计；
+     * 每次读盘，不复用本进程缓存，避免宿主后写的数据在界面侧一直不可见。
+     */
+    public static int readTodayGain(String userId) {
+        try {
+            JSONObject root = new JSONObject(FileUtil.readFromFile(statsFile()));
+            if (!today().equals(root.optString("day", ""))) {
+                return 0;
+            }
+            JSONObject gains = root.optJSONObject("gains");
+            String label = UserIdMap.getMaskName(userId);
+            JSONArray pair = gains == null || StringUtil.isEmpty(label) ? null : gains.optJSONArray(label);
+            return pair == null ? 0 : Math.max(0, pair.optInt(0));
+        } catch (Throwable t) {
+            Log.debug(TAG + " readTodayGain failed: " + t);
+            return 0;
+        }
+    }
+
     /** 记一笔肥料收益（克）；非正数忽略 */
     public static synchronized void add(int grams) {
         if (grams <= 0) {

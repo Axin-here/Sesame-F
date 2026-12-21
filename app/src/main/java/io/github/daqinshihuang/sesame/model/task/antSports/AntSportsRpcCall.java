@@ -458,4 +458,16 @@ public class AntSportsRpcCall {
         String arg = "[{\"branchId\":\"" + branchId + "\",\"channel\":\"jkdsportcard\",\"mapId\":\"" + mapId + "\",\"rewardId\":\"" + rewardId + "\",\"source\":\"jkdsportcard\"}]";
         return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.mapChooseReward", arg);
     }
+
+    /** 悦动健康岛：查询红包碎片兑换模块（库存/目录） */
+    public static String queryExchangeModule(String assetType, String source) {
+        String arg = "[{\"assetType\":\"" + assetType + "\",\"source\":\"" + source + "\"}]";
+        return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.queryExchangeModule", arg);
+    }
+
+    /** 悦动健康岛：兑换红包碎片礼品 */
+    public static String doMediumExchangePrize(String prizeId, String campId, String source) {
+        String arg = "[{\"assetType\":\"RED_PACKAGE_PIECE\",\"prizeId\":\"" + prizeId + "\",\"campId\":\"" + campId + "\",\"source\":\"" + source + "\"}]";
+        return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.doMediumExchangePrize", arg);
+    }
 }

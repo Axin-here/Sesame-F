@@ -25,7 +25,6 @@ import io.github.daqinshihuang.sesame.model.task.dailyCash.DailyCash;
 import io.github.daqinshihuang.sesame.model.task.dayDaySave.DayDaySave;
 import io.github.daqinshihuang.sesame.model.task.goldenbeans.goldenbeans;
 import io.github.daqinshihuang.sesame.model.task.greenFinance.GreenFinance;
-import io.github.daqinshihuang.sesame.model.task.healthIslandRewards.HealthIslandRewards;
 import io.github.daqinshihuang.sesame.model.task.localTheme.LocalTheme;
 import io.github.daqinshihuang.sesame.model.task.luckCard.LuckCardStatus;
 import io.github.daqinshihuang.sesame.model.task.manual.ManualTaskModel;
@@ -75,7 +74,6 @@ public class ModelOrder {
         clazzList.add(LocalTheme.class);
         clazzList.add(LuckCardStatus.class);
         clazzList.add(PromoprodRewards.class);
-        clazzList.add(HealthIslandRewards.class);
         // AntBookRead / OmegakoiTown 为 GR 上游遗留的未完工模块，无配置开关且状态键冲突，
         // 保持休眠不注册（见 docs/融合说明与冲突解决.md §2.6）。源码保留可编译，需要时再启用。
         clazzList.add(AnswerAI.class);

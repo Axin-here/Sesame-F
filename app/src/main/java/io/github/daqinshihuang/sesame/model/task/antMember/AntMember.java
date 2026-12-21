@@ -344,6 +344,13 @@ public class AntMember extends BaseAntMember {
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
+        } finally {
+            // 每个账号在自己的会员轮次结束后落盘，首页的“全部账号合计”才有各号积分，而非只记当前登录号。
+            try {
+                MemberPointLedger.sync(false);
+            } catch (Throwable t) {
+                Log.debug(TAG + " member point sync failed: " + t);
+            }
         }
     }
     

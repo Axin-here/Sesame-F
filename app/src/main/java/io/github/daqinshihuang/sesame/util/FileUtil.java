@@ -243,10 +243,15 @@ public class FileUtil {
     /**
      * 注入进程侧调用：抢占 host.lock 并持有到进程结束，供模块 App 判断宿主是否在运行。
      * <p>只在宿主主进程调用（写账号数据的也只有主进程）。
+     *
+     * @return false 表示同一进程的另一份模块类加载器已经持锁，调用方应跳过重复初始化
      */
-    public static synchronized void acquireHostLock() {
-        if (hostLock != null || hostLockHeldByProcess) {
-            return;
+    public static synchronized boolean acquireHostLock() {
+        if (hostLock != null) {
+            return true;
+        }
+        if (hostLockHeldByProcess) {
+            return false;
         }
         // 模块 App 恰好在这一瞬间做探测时会短暂占锁，重试几次即可
         for (int i = 0; i < 3 && hostLock == null; i++) {
@@ -262,10 +267,10 @@ public class FileUtil {
                 if (lock != null) {
                     hostLockRaf = raf;
                     hostLock = lock;
-                    return;
+                    return true;
                 }
             } catch (OverlappingFileLockException e) {
-                // 本进程已持有（模块被重复注入或新旧类加载器并存）：按已持锁处理，不重试、不打堆栈
+                // 同一 JVM 的另一份模块已经完整初始化；继续会重复挂 Hook、重复开 HTTP 服务并触发重启风暴。
                 hostLockHeldByProcess = true;
                 if (raf != null) {
                     try {
@@ -273,7 +278,7 @@ public class FileUtil {
                     } catch (Throwable ignored) {
                     }
                 }
-                return;
+                return false;
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }
@@ -287,9 +292,11 @@ public class FileUtil {
                 Thread.sleep(30);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
-                return;
+                return true;
             }
         }
+        // 锁被其他进程占用或暂时无法判断时不阻断加载，避免正常的新宿主进程失去功能。
+        return true;
     }
     
     /**
@@ -879,6 +886,11 @@ public class FileUtil {
     
     public static File getGameCenterMallItemMap(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "gameCenterMallItem.json");
+    }
+
+    /** 健康岛红包碎片兑换：自动抓取到的可兑换礼品 ID/名称（按账号保存） */
+    public static File getHealthIslandGiftMap(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "healthIslandGift.json");
     }
     
     public static File getFarmOrnamentsIdMapFile(String userId) {

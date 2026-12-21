@@ -438,11 +438,11 @@ class MiuixMainActivity : MiuixBaseActivity() {
                 .mapIndexed { index, account -> account.uid to index }
                 .toMap()
             val perAccount = FileUtil.listAccountStatisticsUids().map { uid ->
-                StatisticsPage(uid, UserIdMap.getAccountLabel(uid) ?: uid, Statistics.readFrom(uid))
+                StatisticsPage(uid, statisticsAccountLabel(uid), Statistics.readFrom(uid))
             }.sortedWith(
                 compareBy<StatisticsPage>(
                     { accountOrder[it.userId] ?: Int.MAX_VALUE },
-                    { it.label.removePrefix("账号").toIntOrNull() ?: Int.MAX_VALUE },
+                    { it.userId?.let(UserIdMap::getAccountIndex) ?: Int.MAX_VALUE },
                     { it.userId.orEmpty() }
                 )
             )
@@ -452,6 +452,14 @@ class MiuixMainActivity : MiuixBaseActivity() {
         } catch (e: Exception) {
             Log.printStackTrace(e)
         }
+    }
+
+    /** 首页账号名：完整昵称优先，附固定账号序号，避免多个脱敏账号看起来完全一样。 */
+    private fun statisticsAccountLabel(uid: String): String {
+        val serial = "账号" + UserIdMap.getAccountIndex(uid)
+        val name = UserIdMap.get(uid)?.showName?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: UserIdMap.getMaskName(uid)?.trim().orEmpty()
+        return if (name.isEmpty() || name == serial) serial else "$name · $serial"
     }
 
     fun updateSubTitle(runType: RunType) {
