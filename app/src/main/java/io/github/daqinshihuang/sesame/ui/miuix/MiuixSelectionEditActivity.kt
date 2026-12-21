@@ -287,9 +287,21 @@ fun SelectionEditContent(
 
     val lazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
-    /** 全选当前可见项（会员权益两页的可见列表就是整个权益库，数量可能上百）。 */
+    /**
+     * 全选当前可见项。
+     *
+     * <p>权益两页的可见列表就是整个权益库，但只有带开抢整点的限量商品才属于秒杀范围：
+     * 全量勾选会让任务把普通商品也逐个尝试兑换（真花积分/余额），因此这两页只勾限量商品。
+     */
     fun selectAllVisible() {
-        val added = filteredOptions.map { it.id }.filter { it !in sel }
+        val candidates = if (isMemberBenefitList) {
+            filteredOptions.filter {
+                MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(it.id)) > 0
+            }
+        } else {
+            filteredOptions
+        }
+        val added = candidates.map { it.id }.filter { it !in sel }
         sel = sel + added
         var nextCounts = counts
         added.forEach { id ->
@@ -297,6 +309,10 @@ fun SelectionEditContent(
         }
         counts = nextCounts
         dirty = true
+        if (isMemberBenefitList) {
+            // 说明「为什么没全勾上」，否则用户会以为全选失效
+            ToastUtil.show(activity, "已勾选 ${added.size} 个限量商品（仅含开抢整点）")
+        }
     }
 
     fun applyAndSave(): Boolean {
@@ -419,8 +435,6 @@ fun SelectionEditContent(
     var searchExpanded by remember { mutableStateOf(false) }
     // 会员权益两个列表用弹窗搜索（与 Xu 版一致），其它列表仍用顶栏内联搜索
     var searchDialogVisible by remember { mutableStateOf(false) }
-    // 权益库「全选」前的确认（商品多时勾选全部等于让任务尝试兑换整个库）
-    var pendingSelectAll by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             if (searchExpanded) {
@@ -448,15 +462,7 @@ fun SelectionEditContent(
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
-                        top.yukonga.miuix.kmp.basic.IconButton(onClick = {
-                            // 权益两页的全选等于把整个权益库都勾上，任务随后会逐个尝试兑换，
-                            // 数量多时先确认一次，避免误触把积分全花出去
-                            if (isMemberBenefitList && filteredOptions.size > 20) {
-                                pendingSelectAll = true
-                            } else {
-                                selectAllVisible()
-                            }
-                        }) {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { selectAllVisible() }) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 imageVector = Icons.Filled.SelectAll,
                                 contentDescription = "全选",
@@ -694,18 +700,6 @@ fun SelectionEditContent(
                 deleteMemberBenefit(target)
             },
             onDismiss = { pendingDelete = null }
-        )
-    }
-
-    if (pendingSelectAll) {
-        ConfirmDialog(
-            title = "全选商品",
-            text = "将勾选当前列表全部 ${filteredOptions.size} 个商品，会员任务随后会依次尝试兑换，可能消耗大量积分或余额。确定继续？",
-            onConfirm = {
-                pendingSelectAll = false
-                selectAllVisible()
-            },
-            onDismiss = { pendingSelectAll = false }
         )
     }
 

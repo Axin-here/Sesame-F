@@ -132,7 +132,7 @@ internal val hasUpdateState = mutableStateOf(false)
 private val sliderModeState = mutableStateOf(AppConfig.INSTANCE.sliderMode ?: true)
 
 /** null 表示仍在下载校验文件或计算本机 APK 哈希 */
-private val githubBuildState = mutableStateOf<GitHubApkVerifier.State?>(null)
+internal val githubBuildState = mutableStateOf<GitHubApkVerifier.State?>(null)
 
 class MiuixMainActivity : MiuixBaseActivity() {
 

@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.homeTheme
 
 import android.content.Intent
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.BuildConfig
+import io.github.daqinshihuang.sesame.ui.miuix.githubBuildState
 import io.github.daqinshihuang.sesame.ui.miuix.hasUpdateState
 import io.github.daqinshihuang.sesame.ui.miuix.liquidGlassCardBrush
 import io.github.daqinshihuang.sesame.ui.miuix.MiuixAccountSwitchActivity
@@ -52,6 +54,7 @@ import io.github.daqinshihuang.sesame.util.Statistics
 import io.github.daqinshihuang.sesame.util.Statistics.DataType
 import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
+import io.github.daqinshihuang.sesame.util.GitHubApkVerifier
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -96,7 +99,81 @@ fun HomeThemeHome(
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        // 经典首页的「运行环境」卡是排查框架/注入问题的唯一入口，套主题后不能丢，这里给一张同口径精简卡
+        ThemeEnvironmentCard(spec, colors, activity)
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** 运行环境精简卡：SDK / 设备 / 架构 / 框架 / 构建校验，一行一项，配色跟随主题 */
+@Composable
+private fun ThemeEnvironmentCard(
+    spec: HomeThemeSpec,
+    colors: HomeThemeColors,
+    activity: MiuixMainActivity
+) {
+    ThemeCard(spec, colors) {
+        Text(
+            text = "运行环境",
+            style = MiuixTheme.textStyles.headline1,
+            color = colors.textPrimary,
+            modifier = Modifier.padding(bottom = 6.dp)
+        )
+        EnvRow("SDK API", Build.VERSION.SDK_INT.toString(), colors)
+        EnvRow("设备", MiuixMainActivity.getDeviceDisplayName(), colors)
+        EnvRow("系统架构", Build.SUPPORTED_ABIS?.firstOrNull() ?: "未知", colors)
+        val injection = activity.frameworkInjection
+        val framework = if (injection.isNullOrBlank() || activity.frameworkName.contains(injection)) {
+            activity.frameworkName
+        } else {
+            "${activity.frameworkName} $injection"
+        }
+        EnvRow(
+            when (activity.frameworkRoot) {
+                true -> "root"
+                false -> "免root"
+                null -> "框架"
+            },
+            framework,
+            colors
+        )
+        val buildState = githubBuildState.value
+        EnvRow(
+            "GitHub 构建校验",
+            when (buildState) {
+                GitHubApkVerifier.State.MATCH -> "通过"
+                GitHubApkVerifier.State.MISMATCH -> "不通过"
+                GitHubApkVerifier.State.UNKNOWN -> "未知"
+                null -> "检测中"
+            },
+            colors,
+            if (buildState == GitHubApkVerifier.State.MISMATCH) Color(0xFFD32F2F) else null
+        )
+    }
+}
+
+@Composable
+private fun EnvRow(label: String, value: String, colors: HomeThemeColors, valueColor: Color? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.body2,
+            color = colors.textSecondary,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            style = MiuixTheme.textStyles.body2,
+            color = valueColor ?: colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
