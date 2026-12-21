@@ -68,15 +68,11 @@ fun UpdateDialogHost(activity: ComponentActivity) {
     }
 
     Dialog(onDismissRequest = { AppUpdateManager.dismissDialog() }) {
-        val shape = RoundedCornerShape(24.dp)
         val scheme = MiuixTheme.colorScheme
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(scheme.surfaceContainer)
-                .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), shape)
-                .padding(20.dp)
+        // 与全局弹窗统一：玻璃底 + 亮描边 + 顶部柔光
+        GlassDialogCard(
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp)
         ) {
             Column(Modifier.fillMaxWidth()) {
                 val info = state.info

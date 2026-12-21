@@ -416,27 +416,26 @@ private fun AIChatBubble(message: AIChatMessage) {
 @Composable
 private fun AccountPickerDialog(activity: MiuixAIChatActivity) {
     Dialog(onDismissRequest = { activity.showAccountDialog = false }) {
-        val shape = RoundedCornerShape(20.dp)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(MiuixTheme.colorScheme.surface, shape)
-                .padding(20.dp)
-                .verticalScroll(rememberScrollState())
+        // 与全局弹窗统一：玻璃底 + 亮描边；账号多时内部滚动
+        GlassDialogCard(
+            shape = RoundedCornerShape(22.dp),
+            contentPadding = PaddingValues(20.dp)
         ) {
-            Text(
-                text = "选择操作账号",
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(12.dp))
-            activity.accounts.forEach { account ->
-                ArrowPreference(
-                    title = (if (account.userId == activity.userId) "当前 · " else "") + account.title,
-                    summary = account.summary,
-                    onClick = { activity.selectAccount(account) }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "选择操作账号",
+                    color = MiuixTheme.colorScheme.onBackground,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
                 )
+                Spacer(Modifier.height(12.dp))
+                activity.accounts.forEach { account ->
+                    ArrowPreference(
+                        title = (if (account.userId == activity.userId) "当前 · " else "") + account.title,
+                        summary = account.summary,
+                        onClick = { activity.selectAccount(account) }
+                    )
+                }
             }
         }
     }

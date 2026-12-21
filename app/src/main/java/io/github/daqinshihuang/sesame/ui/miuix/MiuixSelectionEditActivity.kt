@@ -931,86 +931,96 @@ private fun MemberBenefitSearchDialog(
 ) {
     var query by remember { mutableStateOf("") }
     Dialog(onDismissRequest = onDismiss) {
-        val shape = RoundedCornerShape(20.dp)
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .shadow(20.dp, shape, clip = false)
-                .background(MiuixTheme.colorScheme.surface, shape)
-                .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
-                .padding(16.dp)
-        ) {
-            Column {
-                Text(
-                    text = title,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onBackground
-                )
-                Spacer(Modifier.height(12.dp))
-                TextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = "商品名称",
-                    colors = liquidTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(12.dp))
-                val keyword = query.trim()
-                val candidates = remember(keyword, options) {
-                    if (keyword.isEmpty()) {
-                        emptyList()
-                    } else {
-                        options.filter {
-                            (MemberBenefitIdMap.getRealName(it.id) ?: it.name)
-                                .contains(keyword, ignoreCase = true)
-                        }.take(80)
-                    }
+        val listShape = RoundedCornerShape(16.dp)
+        // 与全局弹窗同款玻璃底色 + 描边；按钮也换成玻璃胶囊，不再有灰色块
+        GlassDialogCard(contentPadding = PaddingValues(18.dp)) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.height(12.dp))
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                label = "商品名称",
+                colors = liquidTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            val keyword = query.trim()
+            val candidates = remember(keyword, options) {
+                if (keyword.isEmpty()) {
+                    emptyList()
+                } else {
+                    options.filter {
+                        (MemberBenefitIdMap.getRealName(it.id) ?: it.name)
+                            .contains(keyword, ignoreCase = true)
+                    }.take(80)
                 }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(240.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MiuixTheme.colorScheme.surfaceContainer)
-                ) {
-                    if (candidates.isEmpty()) {
-                        // 与截图一致：无匹配时直接显示「无匹配权益：关键字」
-                        Text(
-                            text = if (keyword.isEmpty()) "输入商品名称以搜索权益库" else "无匹配权益：$keyword",
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    } else {
-                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
-                            items(count = candidates.size, key = { candidates[it].id }) { idx ->
-                                val opt = candidates[idx]
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(240.dp)
+                    .clip(listShape)
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.035f))
+                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f), listShape)
+            ) {
+                if (candidates.isEmpty()) {
+                    // 与截图一致：无匹配时直接显示「无匹配权益：关键字」
+                    Text(
+                        text = if (keyword.isEmpty()) "输入商品名称以搜索权益库" else "无匹配权益：$keyword",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                } else {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+                        items(count = candidates.size, key = { candidates[it].id }) { idx ->
+                            val opt = candidates[idx]
+                            val name = MemberBenefitIdMap.getRealName(opt.id) ?: opt.name
+                            // 候选里补一行价格，避免同名或近名商品只能靠点开才分得清
+                            val price = benefitPriceText(opt.id)
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        // 点候选：把名称回填输入框，再点确定即选中
+                                        query = name
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 9.dp)
+                            ) {
                                 Text(
-                                    text = MemberBenefitIdMap.getRealName(opt.id) ?: opt.name,
+                                    text = name,
                                     fontSize = 14.sp,
                                     color = MiuixTheme.colorScheme.onBackground,
                                     maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            // 点候选：把名称回填输入框，再点确定即选中
-                                            query = MemberBenefitIdMap.getRealName(opt.id) ?: opt.name
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (price.isNotEmpty()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = price,
+                                        fontSize = 12.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(text = "取消", onClick = onDismiss)
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(text = "确定", onClick = { onConfirm(query) })
-                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassPillButton(text = "取消", onClick = onDismiss)
+                GlassPillButton(text = "确定", onClick = { onConfirm(query) }, emphasized = true)
             }
         }
     }

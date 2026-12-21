@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -160,48 +161,40 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
 
             if (inputMode != null) {
                 Dialog(onDismissRequest = { inputMode = null }) {
-                    val dialogShape = RoundedCornerShape(16.dp)
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .shadow(20.dp, dialogShape, clip = false)
-                            .background(MiuixTheme.colorScheme.surface, dialogShape)
-                            // 与确认框一致：加深边缘，避免白底弹窗边界发虚
-                            .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), dialogShape)
-                            .padding(16.dp)
-                    ) {
-                        Column {
-                            Text(
-                                if (inputMode == "list") "设置自定义走路路径(list)" else "设置自定义走路路径(queue)",
-                                color = MiuixTheme.colorScheme.onBackground
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            TextField(
-                                value = inputText,
-                                onValueChange = { inputText = it },
-                                label = "路径ID",
-                                colors = liquidTextFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                if (inputMode == "queue") {
-                                    TextButton(text = "清空队列", onClick = {
-                                        activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "clearCustomWalkPathIdQueue", null)
-                                        inputMode = null
-                                    })
-                                    Spacer(Modifier.width(8.dp))
-                                }
-                                TextButton(text = "添加", onClick = {
-                                    val text = inputText.trim()
-                                    if (inputMode == "list") {
-                                        activity.sendItemsBroadcast("setCustomWalkPathIdList", "addCustomWalkPathId", text)
-                                    } else {
-                                        activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "addCustomWalkPathIdQueue", text)
-                                    }
+                    GlassDialogCard(contentPadding = PaddingValues(18.dp)) {
+                        Text(
+                            if (inputMode == "list") "设置自定义走路路径(list)" else "设置自定义走路路径(queue)",
+                            color = MiuixTheme.colorScheme.onBackground
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        TextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            label = "路径ID",
+                            colors = liquidTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (inputMode == "queue") {
+                                GlassPillButton(text = "清空队列", onClick = {
+                                    activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "clearCustomWalkPathIdQueue", null)
                                     inputMode = null
                                 })
                             }
+                            GlassPillButton(text = "添加", emphasized = true, onClick = {
+                                val text = inputText.trim()
+                                if (inputMode == "list") {
+                                    activity.sendItemsBroadcast("setCustomWalkPathIdList", "addCustomWalkPathId", text)
+                                } else {
+                                    activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "addCustomWalkPathIdQueue", text)
+                                }
+                                inputMode = null
+                            })
                         }
                     }
                 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -167,15 +168,10 @@ fun AboutScreen(activity: MiuixAboutActivity) {
             }
             if (showChannelDialog) {
                 Dialog(onDismissRequest = { showChannelDialog = false }) {
-                    val shape = RoundedCornerShape(24.dp)
                     val scheme = MiuixTheme.colorScheme
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .background(scheme.surfaceContainer)
-                            .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), shape)
-                            .padding(vertical = 10.dp)
+                    GlassDialogCard(
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(vertical = 10.dp)
                     ) {
                         Text(
                             text = "更新渠道",
