@@ -40,7 +40,8 @@ public class MemberBenefit extends IdAndName {
         for (Map.Entry<String, String> entry : MemberBenefitIdMap.getMap().entrySet()) {
             String benefitId = entry.getKey();
             String grabHour = MemberBenefitIdMap.getGrabHour(benefitId);
-            if (grabOnly && !MemberGrabRules.isGrabItem(grabHour)) {
+            // 服务端已不返回整点，未知整点也要收录，否则整个权益列表会是空的
+            if (grabOnly && !MemberGrabRules.listInGrabList(grabHour)) {
                 continue;
             }
             String rawName = entry.getValue();

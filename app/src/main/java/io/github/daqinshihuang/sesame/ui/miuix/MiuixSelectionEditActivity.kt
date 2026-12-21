@@ -502,6 +502,10 @@ fun SelectionEditContent(
                                         typedId
                                     } else {
                                         options.firstOrNull { it.name == name }?.id
+                                            // 展示名带「（150积分 · 10点）」后缀，用户通常只填商品名
+                                            ?: options.firstOrNull {
+                                                it.name.substringBefore("（").trim() == name
+                                            }?.id
                                             ?: MemberBenefitIdMap.getBenefitId(name)
                                             ?: MemberBenefitIdMap.searchBenefitByKeyword(name)
                                             ?: options.firstOrNull {

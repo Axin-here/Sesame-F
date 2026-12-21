@@ -27,6 +27,17 @@ public class MemberGrabRulesTest {
     }
 
     @Test
+    public void unknownHourStillListedInBenefitList() {
+        // 服务端不再返回 grabHour：未知要按可能限量收录，否则权益列表整库为空
+        assertTrue(MemberGrabRules.listInGrabList("-1"));
+        assertTrue(MemberGrabRules.listInGrabList(""));
+        assertTrue(MemberGrabRules.listInGrabList(null));
+        assertTrue(MemberGrabRules.listInGrabList("10"));
+        // 明确不限整点的普通商品仍排除，避免全是随时可兑的商品
+        assertFalse(MemberGrabRules.listInGrabList("0"));
+    }
+
+    @Test
     public void purePointPriceHasNoCash() {
         assertEquals("150积分", MemberGrabRules.priceText("150", "0"));
         assertEquals("150积分", MemberGrabRules.priceText("150", "0.00"));

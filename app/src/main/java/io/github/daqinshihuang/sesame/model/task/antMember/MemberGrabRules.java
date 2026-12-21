@@ -30,6 +30,21 @@ public final class MemberGrabRules {
         return grabHour(grabHour) > 0;
     }
 
+    /**
+     * 是否收录进「权益列表」。
+     *
+     * <p>服务端的 benefitSearchV2 已经不再返回 grabHour（响应里连 hour 相关字段都没有），
+     * 若继续用 {@link #isGrabItem} 过滤，整库都会因为「整点未知」被判成普通商品，列表直接空掉。
+     * 因此这里把「未知」当作可能限量收录，只有明确写了不限整点（0）才排除；
+     * 真正的整点匹配仍由 {@link #isGrabItem} 负责，两者不要混用。
+     */
+    public static boolean listInGrabList(String grabHour) {
+        if (grabHour == null || grabHour.trim().isEmpty() || "-1".equals(grabHour.trim())) {
+            return true;
+        }
+        return grabHour(grabHour) > 0;
+    }
+
     /** 价格文案：纯积分或「积分+X元」；都解析不出时返回空串。 */
     public static String priceText(String point, String yuan) {
         int points = parsePoint(point);
