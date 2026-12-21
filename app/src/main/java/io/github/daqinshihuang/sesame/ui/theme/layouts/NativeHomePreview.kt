@@ -20,6 +20,7 @@ import io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass as HostGlass
 import io.github.daqinshihuang.sesame.ui.miuix.LogType
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
 import io.github.daqinshihuang.sesame.ui.theme.previewSampleIllustratedPage
+import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -58,7 +59,21 @@ internal fun NativeHomePreview(
             LogType.OTHER to LocalTime.of(7, 55)
         )
     }
-    val colors = remember(style) { CrystalColors(style == HomeStyle.SEA, style.accent, style = style) }
+    val darkPalette = remember(theme, dark) {
+        if (dark) resolveThemePalette(theme.tokens, true) else null
+    }
+    val colors = remember(style, dark, darkPalette) {
+        CrystalColors(
+            dark = dark || style == HomeStyle.SEA,
+            primary = if (dark && darkPalette != null) darkPalette.selectedGreen else style.accent,
+            style = style,
+            darkPalette = darkPalette
+        )
+    }
+    val bgPath = remember(theme, dark) {
+        if (dark) theme.backgroundDarkFile()?.absolutePath else null
+    }
+    val wash = if (dark) Aqua.wash(true) else style.wash
     val glass = remember(theme) { previewPackGlass(theme) }
     val backdrop = rememberLayerBackdrop()
     val useBackdrop = !compact && glass.level != GlassLevel.OFF && LiquidGlass.supported && HostGlass.backdropSampling
@@ -69,20 +84,21 @@ internal fun NativeHomePreview(
         LocalThemeAssetPackage provides theme,
         LocalPackGlass provides glass
     ) {
-        Box(modifier.fillMaxSize().background(style.bottom)) {
+        Box(modifier.fillMaxSize().background(colors.surface)) {
             if (useBackdrop) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .layerBackdrop(backdrop)
-                        .drawBehind { drawRect(style.wash) }
-                )
+                ) {
+                    CompatThemeBackground(bgPath, wash, colors.surface, Modifier.fillMaxSize())
+                }
             }
             CompositionLocalProvider(
                 LocalLiquidGlassBackdrop provides if (useBackdrop) backdrop else null
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().drawBehind { drawRect(style.wash) })
+                    CompatThemeBackground(bgPath, wash, colors.surface, Modifier.fillMaxSize())
                     Column(
                         Modifier
                             .fillMaxSize()

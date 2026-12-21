@@ -45,13 +45,9 @@ public final class AnimalSportsRpc {
 
     public static JSONObject call(String api, JSONObject data) {
         try {
-            String token = SesameDogAuth.peekToken();
-            JSONObject headers = new JSONObject();
-            headers.put("alty_ext", "version=2");
-            headers.put("Referer", REFERER);
-            if (token != null && !token.isEmpty()) {
-                headers.put("alty_sso_token", token);
-            }
+            JSONObject headers = buildHeaders();
+            // 动物运动会只使用支付宝宿主 MTOP 登录态。额外携带芝麻粒保存的 alty_sso_token
+            // 会让 getUserAmount 返回 EXPIRED_TOKEN，积分读取失败后自动下注也被一并跳过。
             // F 侧无 MtopUtil/LeiYouJiRpc：复用 MtopCaller(宿主 MtopService.syncRequestFastJson) 直调，
             // wua/asac 由宿主 mtopsdk 按 needWua=false 自行处理，与上游 MtopUtil 同源。
             String resp = MtopCaller.call(ApplicationHook.getClassLoader(), api, VERSION,
@@ -65,6 +61,13 @@ public final class AnimalSportsRpc {
             Log.err(TAG, api + " 调用异常:", t);
             return null;
         }
+    }
+
+    static JSONObject buildHeaders() throws org.json.JSONException {
+        JSONObject headers = new JSONObject();
+        headers.put("alty_ext", "version=2");
+        headers.put("Referer", REFERER);
+        return headers;
     }
 
     /** ret 里含 SUCCESS 即视为调用成功 */

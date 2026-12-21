@@ -15,8 +15,6 @@ import android.os.Looper
 import android.os.SystemClock
 import io.github.daqinshihuang.sesame.BuildConfig
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
-import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
-import io.github.daqinshihuang.sesame.dingtalk.DdStatistics
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
@@ -368,6 +366,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
         HostBridge.ensurePaired(this)
         probeRunType()
         checkPermissionAndRefresh()
+        // 进程常驻时只走 onResume：这里按 30 分钟节流补一次更新检查，否则新版一直不提示
+        AppUpdateManager.maybeCheckOnResume(this) {
+            hasUpdateState.value = true
+        }
     }
 
     /** 回到前台重新确认；已确认激活时保持原状态，避免宿主尚未回包造成闪变。 */
@@ -494,6 +496,25 @@ class MiuixMainActivity : MiuixBaseActivity() {
             startActivity(intent)
         } catch (e: Exception) {
             ToastUtil.show(this, "无法打开链接")
+        }
+    }
+
+    /** 模块与宿主的通知权限分别由系统管理；直达失败时退回对应应用详情页。 */
+    fun openNotificationSettings(targetPackage: String) {
+        try {
+            // 直达 Intent 不附 data，避免部分 ROM 因 data 与过滤器不匹配而找不到页面
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, targetPackage)
+            })
+            return
+        } catch (_: Throwable) {
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$targetPackage")
+            })
+        } catch (_: Throwable) {
+            ToastUtil.show(this, "未找到通知设置，请在系统应用设置中手动打开")
         }
     }
 
@@ -1011,22 +1032,10 @@ fun StatisticsTable(activity: MiuixMainActivity) {
 /** 单个账号（或合计）的统计表：行=项目、列=今日/本月/今年 */
 @Composable
 private fun StatisticsGrid(statistics: Statistics) {
-    // 钉钉贴贴统计是全局单文件（不分账号），三列直接取日/月/年的贴收、贴送
-    val dd = remember { runCatching { DdStatistics.load() }.getOrDefault(DdStatistics.INSTANCE) }
-    val ddOf: (TimeType, Boolean) -> Int = { timeType, received ->
-        val period = when (timeType) {
-            TimeType.DAY -> dd.day
-            TimeType.MONTH -> dd.month
-            TimeType.YEAR -> dd.year
-        }
-        if (received) period.received else period.sent
-    }
     val rows: List<Pair<String, (TimeType) -> Int>> = listOf(
         "收" to { t -> statistics.dataOf(t, DataType.COLLECTED) },
         "帮" to { t -> statistics.dataOf(t, DataType.HELPED) },
         "浇" to { t -> statistics.dataOf(t, DataType.WATERED) },
-        "贴收" to { t -> ddOf(t, true) },
-        "贴送" to { t -> ddOf(t, false) },
         "被水" to { t -> statistics.dataOf(t, DataType.WATEREDCOUNT) },
         "浇水" to { t -> statistics.dataOf(t, DataType.WATERINGCOUNT) }
     )
@@ -1119,17 +1128,6 @@ fun LogRecordSettings(
             AppConfig.save()
             onReloadConfig()
             if (!it) FileUtil.clearLog("info")
-        }
-        var tieTie by remember { mutableStateOf(AppConfig.INSTANCE.enableViewTieTieLog ?: true) }
-        LogSwitchRow(
-            "贴浇记录", tieTie,
-            onClick = { onOpenLog(LogType.TIETIE) },
-            summary = "钉钉贴贴/浇水流水，仅控制展示"
-        ) {
-            tieTie = it
-            AppConfig.INSTANCE.enableViewTieTieLog = it
-            AppConfig.save()
-            onReloadConfig()
         }
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
@@ -1531,28 +1529,6 @@ fun ConfigTab(activity: MiuixMainActivity) {
             }
         }
     }
-    // 钉钉（贴贴）：与支付宝同结构；没有钉钉账号配置时只显示「默认」
-    val ddUsers = remember { runCatching { DdConfigV2.listUserIds() }.getOrDefault(emptyList<String>()) }
-    SmallTitle(text = "钉钉")
-    CardColumn {
-        ArrowPreference(
-            title = "默认",
-            summary = if (ddUsers.isEmpty()) "尚未读取到钉钉账号，仅默认配置可用" else null,
-            onClick = { context.startActivity(Intent(context, MiuixDdSettingsActivity::class.java)) }
-        )
-        ddUsers.forEach { uid ->
-            ArrowPreference(
-                title = uid,
-                onClick = {
-                    context.startActivity(
-                        Intent(context, MiuixDdSettingsActivity::class.java).apply {
-                            putExtra(MiuixDdSettingsActivity.EXTRA_USER_ID, uid)
-                        }
-                    )
-                }
-            )
-        }
-    }
     Spacer(Modifier.height(16.dp))
 
     pendingDelete?.let { target ->
@@ -1699,12 +1675,20 @@ fun SettingsTab(activity: MiuixMainActivity) {
             onClick = { context.startActivity(Intent(context, MiuixFriendStatsActivity::class.java)) }
         )
         ArrowPreference(
+            title = "今日概览",
+            onClick = { context.startActivity(Intent(context, MiuixTodayActivity::class.java)) }
+        )
+        ArrowPreference(
             title = "扩展功能",
             onClick = { context.startActivity(Intent(context, MiuixExtensionsActivity::class.java)) }
         )
         ArrowPreference(
             title = "日志开关",
             onClick = { context.startActivity(Intent(context, MiuixLogSettingsActivity::class.java)) }
+        )
+        ArrowPreference(
+            title = "云端备份",
+            onClick = { context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java)) }
         )
     }
     Spacer(Modifier.height(16.dp))
@@ -1714,6 +1698,16 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "系统")
     CardColumn {
+        ArrowPreference(
+            title = "系统通知设置",
+            summary = "管理芝麻粒-F 自身的通知权限",
+            onClick = { activity.openNotificationSettings(activity.packageName) }
+        )
+        ArrowPreference(
+            title = "支付宝常驻通知",
+            summary = "管理支付宝通知；常驻与秒杀成功的铃声、震动均在这里设置",
+            onClick = { activity.openNotificationSettings("com.eg.android.AlipayGphone") }
+        )
         // 文件权限：常驻显示当前授权状态，未授权时点击直接跳到系统授权页
         val hasFilePerm = try {
             PermissionUtil.checkFilePermissions(context)
@@ -1736,6 +1730,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 }
             }
         )
+        // 全量备份/恢复已并入「云端备份」页的「本地整包」组，这里不再重复提供入口
         var iconHidden by remember { mutableStateOf(activity.isIconHidden()) }
         BooleanSwitch("隐藏图标", iconHidden) {
             activity.toggleHideIcon()
@@ -1907,11 +1902,18 @@ fun SliderModePreference(
 }
 
 @Composable
-fun BooleanSwitch(title: String, checked: Boolean, summary: String? = null, onCheckedChange: (Boolean) -> Unit) {
+fun BooleanSwitch(
+    title: String,
+    checked: Boolean,
+    summary: String? = null,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
     SwitchPreference(
         title = title,
         summary = summary,
         checked = checked,
+        enabled = enabled,
         onCheckedChange = onCheckedChange
     )
 }

@@ -95,7 +95,6 @@ import io.github.daqinshihuang.sesame.util.HostLogSync
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.data.AppConfig
-import io.github.daqinshihuang.sesame.dingtalk.DdConfig
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -114,8 +113,6 @@ enum class LogType(val displayName: String) {
     GOLDENBEANS("金豆记录"),
     OTHER("其他记录"),
     INFO("信息记录"),
-    TIETIE("贴浇记录"),
-    DD_RUNTIME("钉钉记录"),
     DEBUG("抓包记录"),
     ERROR("异常日志"),
     RUNTIME("运行日志"),
@@ -137,8 +134,6 @@ enum class LogType(val displayName: String) {
             FARM -> "farm"
             OTHER -> "other"
             INFO -> "info"
-            TIETIE -> "ddrecord"
-            DD_RUNTIME -> "ddruntime"
             DEBUG -> "debug"
             ERROR -> "error"
             RUNTIME -> "runtime"
@@ -154,11 +149,7 @@ enum class LogType(val displayName: String) {
 
     /** 当前保留窗口内的所有分段，按时间升序；每次访问都重新列目录，跨天/切段后自动跟上 */
     val files: List<File>
-        get() = when (this) {
-            TIETIE -> ddLogFiles("record")
-            DD_RUNTIME -> ddLogFiles("runtime")
-            else -> mergedLogFiles(prefix)
-        }
+        get() = mergedLogFiles(prefix)
 
     companion object {
         /** 一级页跳转时携带的 extra key,值为 LogType.name */
@@ -174,7 +165,7 @@ enum class LogType(val displayName: String) {
     }
 }
 
-/** 日志页顶部分类：上游细分模块 + 我们已有的信息、钉钉等分类。 */
+/** 日志页顶部分类：上游细分模块 + 我们已有的信息等分类。 */
 enum class LogTab(val label: String, val types: List<LogType>) {
     TOTAL("总记录", listOf(LogType.TOTAL)),
     FOREST("森林", listOf(LogType.FOREST)),
@@ -183,7 +174,6 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     OTHER("其他", listOf(LogType.OTHER)),
     FRIEND("好友", listOf(LogType.MODULE_FRIEND)),
     INFO("信息", listOf(LogType.INFO)),
-    TIETIE("贴浇", listOf(LogType.TIETIE)),
     DEBUG("抓包", listOf(LogType.DEBUG)),
     ERROR("异常", listOf(LogType.ERROR)),
     RUNTIME("运行", listOf(LogType.RUNTIME));
@@ -197,7 +187,6 @@ enum class LogTab(val label: String, val types: List<LogType>) {
             FARM -> AppConfig.INSTANCE.enableFarmLog ?: true
             OTHER -> AppConfig.INSTANCE.enableOtherLog ?: true
             INFO -> AppConfig.INSTANCE.enableInfoLog ?: true
-            TIETIE -> AppConfig.INSTANCE.enableViewTieTieLog ?: true
             DEBUG -> (AppConfig.INSTANCE.enableDebugLog ?: false) ||
                     (AppConfig.INSTANCE.gameAutoCapture ?: true)
             ERROR -> AppConfig.INSTANCE.enableViewErrorLog ?: true
@@ -231,15 +220,6 @@ enum class LogTab(val label: String, val types: List<LogType>) {
     }
 }
 
-/** 钉钉侧日志：贴贴读取 record.*.log，其他运行过程只读取 runtime.*.log。 */
-private fun ddLogFiles(prefix: String): List<File> {
-    val dir = runCatching { DdConfig.getLogDirectory() }.getOrNull() ?: return emptyList()
-    val files = dir.listFiles { f ->
-        f.isFile && f.name.startsWith("$prefix.") && f.name.endsWith(".log")
-    } ?: return emptyList()
-    return files.sortedBy { it.name }
-}
-
 /**
  * 共享目录正本 + 宿主私有目录镜像。
  * <p>Android 17 上宿主把日志写进自己的私有目录，模块 App 经 [HostLogSync] 增量拉回本地镜像；
@@ -250,14 +230,28 @@ private fun mergedLogFiles(prefix: String): List<File> {
     val shared = FileUtil.getLogFiles(prefix)
     val mirror = HostLogSync.files(prefix)
     if (mirror.isEmpty()) return shared
-    val mirrorNames = mirror.mapTo(mutableSetOf()) { it.name }
-    return (shared.filterNot { it.name in mirrorNames } + mirror).sortedBy { it.name }
+    // 同名不能一律以镜像为准：镜像可能是上一版开关或一次失败同步留下的 0 字节空壳，
+    // 而共享目录里的正本反而是全的——那样整页日志会显示成「空」。
+    // 规则：有内容的优先；都有内容时取较新的那份。
+    val byName = LinkedHashMap<String, File>()
+    shared.forEach { byName[it.name] = it }
+    for (file in mirror) {
+        val local = byName[file.name]
+        byName[file.name] = when {
+            local == null -> file
+            local.length() == 0L && file.length() > 0L -> file
+            file.length() == 0L && local.length() > 0L -> local
+            file.lastModified() > local.lastModified() -> file
+            else -> local
+        }
+    }
+    return byName.values.sortedBy { it.name }
 }
 
 /**
  * 准备分享用的缓存副本。
- * 日志分散在两个媒体目录（支付宝 sesame-F/log 与钉钉 sesame/log），FileProvider
- * 只声明了前者，直接分享钉钉分类会抛 IllegalArgumentException；统一复制到
+ * 日志分散在共享目录与宿主私有目录镜像两处，FileProvider
+ * 只声明了前者，直接分享镜像文件会抛 IllegalArgumentException；统一复制到
  * cache/shared_logs（provider_paths.xml 已声明 cache-path）后再分享。
  */
 private fun copyLogForShare(context: Context, source: File): File? = runCatching {

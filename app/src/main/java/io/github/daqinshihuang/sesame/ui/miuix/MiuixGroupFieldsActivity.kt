@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.SecKillWake
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -90,6 +91,13 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         userId = intent.getStringExtra(EXTRA_USER_ID)
         groupCode = intent.getStringExtra(EXTRA_GROUP_CODE)
         initialQuery = intent.getStringExtra(EXTRA_SEARCH_QUERY)
+        // 直接从通知/进程重建进入本页时配置还没加载，字段集合是空的，
+        // 页面就只剩背景（表现为点开黑屏）。这里先按账号把配置读进内存。
+        runCatching {
+            Model.initAllModel()
+            ConfigPreload.prepare(userId)
+            ConfigV2.load(userId)
+        }.onFailure { Log.printStackTrace(it) }
         setAppContent {
             groupCode?.let { code ->
                 val group = ModelGroup.entries.find { it.name == code }
@@ -148,6 +156,8 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         }
         if (ConfigV2.save(userId, true)) {
             restartPending = false
+            // 整点秒杀的唤醒闹钟跟着配置走：页面移除后由配置保存这一处负责重排
+            SecKillWake.rescheduleFromConfig(this)
             ToastUtil.show(this, "保存成功！")
             sendRestartIfNeeded()
         } else {
@@ -164,6 +174,7 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         try {
             if (ConfigV2.save(userId, true)) {
                 restartPending = true
+                SecKillWake.rescheduleFromConfig(this)
             } else {
                 Log.error("MiuixGroupFields", "静默保存失败，改动尚未落盘")
             }
@@ -234,9 +245,10 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
             if (showHeader) {
                 list.add(GroupFieldsRow.Header(key = "header:${mc.getCode()}", title = mc.name ?: ""))
             }
-            // 过滤：依赖父字段但父未激活的子字段
+            // 过滤：依赖父字段但父未激活的子字段。isVisible 由各字段自己实现，
+            // 个别字段判定抛异常时按「可见」处理——宁可多显示一行，也不能整页空白。
             val visibleFields = fields.filter { f ->
-                f.isVisible(mc)
+                runCatching { f.isVisible(mc) }.getOrDefault(true)
             }
             visibleFields.forEachIndexed { index, field ->
                 list.add(
@@ -349,6 +361,13 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
+                if (rows.isEmpty()) {
+                    // 配置没读到（多为进程重建后直接进本页）时整页只有背景，看起来就是黑屏；
+                    // 明确给一句提示，比空页面好排查
+                    item {
+                        SmallTitle(text = "配置尚未加载，请返回后重新进入本页")
+                    }
+                }
                 if (searchQuery.isNotBlank() && sections.isEmpty()) {
                     item {
                         SmallTitle(text = "无匹配字段")

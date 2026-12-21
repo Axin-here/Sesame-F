@@ -516,18 +516,6 @@ public final class AccountSwitchConfig {
             void applyTo(Snapshot target, Snapshot source) {
                 target.setUnlockAccountLimitEnabled(source.isUnlockAccountLimitEnabled());
             }
-        },
-        KEEP_ALIVE_RIMET {
-            @Override
-            void applyTo(Snapshot target, Snapshot source) {
-                target.setKeepAliveRimetEnabled(source.isKeepAliveRimetEnabled());
-            }
-        },
-        KEEP_ALIVE_INTERVAL {
-            @Override
-            void applyTo(Snapshot target, Snapshot source) {
-                target.setKeepAliveIntervalMinutes(source.getKeepAliveIntervalMinutes());
-            }
         };
 
         abstract void applyTo(Snapshot target, Snapshot source);
@@ -551,25 +539,6 @@ public final class AccountSwitchConfig {
         }
     }
 
-    /** 是否保活钉钉（钉钉未运行时尝试拉起，默认开启） */
-    public static boolean isKeepAliveRimetEnabled() {
-        try {
-            return read().isKeepAliveRimetEnabled();
-        } catch (Throwable t) {
-            return true;
-        }
-    }
-
-    /** 保活检测间隔（分钟），默认 15 */
-    public static int getKeepAliveIntervalMinutes() {
-        try {
-            int minutes = read().getKeepAliveIntervalMinutes();
-            return minutes > 0 ? minutes : 15;
-        } catch (Throwable t) {
-            return 15;
-        }
-    }
-
     /**
      * 是否需要保护本地账号登录记录。
      * 解除账号数量限制或自动切号任一开启时都必须保护，
@@ -585,15 +554,6 @@ public final class AccountSwitchConfig {
 
     public static synchronized boolean setUnlockAccountLimitEnabled(boolean enabled) {
         return mutateAndWrite(Field.UNLOCK_ACCOUNT_LIMIT, s -> s.setUnlockAccountLimitEnabled(enabled));
-    }
-
-    public static synchronized boolean setKeepAliveRimetEnabled(boolean enabled) {
-        return mutateAndWrite(Field.KEEP_ALIVE_RIMET, s -> s.setKeepAliveRimetEnabled(enabled));
-    }
-
-    public static synchronized boolean setKeepAliveIntervalMinutes(int minutes) {
-        int clamped = Math.max(1, Math.min(minutes, 24 * 60));
-        return mutateAndWrite(Field.KEEP_ALIVE_INTERVAL, s -> s.setKeepAliveIntervalMinutes(clamped));
     }
 
     /**
@@ -685,8 +645,6 @@ public final class AccountSwitchConfig {
                     normalizeLockWindow(json.optString("accountSwitchLockWindow", "")));
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
-            snapshot.setKeepAliveRimetEnabled(json.optBoolean("keepAliveRimetEnabled", true));
-            snapshot.setKeepAliveIntervalMinutes(json.optInt("keepAliveIntervalMinutes", 15));
             snapshot.setAccountSwitchRoundFinishedAt(json.optLong("accountSwitchRoundFinishedAt", 0L));
             snapshot.setAccountSwitchRoundResumeAt(json.optLong("accountSwitchRoundResumeAt", 0L));
             snapshot.setAccountSwitchRoundSavedAt(json.optLong("accountSwitchRoundSavedAt", 0L));
@@ -741,7 +699,9 @@ public final class AccountSwitchConfig {
                         accounts.add(new Account(
                                 object.optString("uid", null),
                                 object.optString("loginId", null),
-                                object.optString("name", null)));
+                                object.optString("name", null),
+                                object.optInt("displayNumber", 0),
+                                object.optBoolean("enabled", true)));
                     } else if (item != null) {
                         accounts.add(new Account(String.valueOf(item), null, null));
                     }
@@ -783,8 +743,6 @@ public final class AccountSwitchConfig {
             json.put("accountSwitchLockWindow", snapshot.getAccountSwitchLockWindow());
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
-            json.put("keepAliveRimetEnabled", snapshot.isKeepAliveRimetEnabled());
-            json.put("keepAliveIntervalMinutes", snapshot.getKeepAliveIntervalMinutes());
             json.put("accountSwitchRoundFinishedAt", snapshot.getAccountSwitchRoundFinishedAt());
             json.put("accountSwitchRoundResumeAt", snapshot.getAccountSwitchRoundResumeAt());
             json.put("accountSwitchRoundSavedAt", snapshot.getAccountSwitchRoundSavedAt());
@@ -817,6 +775,10 @@ public final class AccountSwitchConfig {
                 if (!StringUtil.isEmpty(account.getName())) {
                     object.put("name", account.getName());
                 }
+                if (account.getDisplayNumber() > 0) {
+                    object.put("displayNumber", account.getDisplayNumber());
+                }
+                object.put("enabled", account.isEnabled());
                 array.put(object);
             }
             json.put("accountSwitchAccounts", array);
@@ -890,7 +852,7 @@ public final class AccountSwitchConfig {
                         ? null : account.getLoginId().trim();
                 String name = StringUtil.isEmpty(account.getName())
                         ? null : account.getName().trim();
-                unique.put(uid, new Account(uid, loginId, name));
+                unique.put(uid, new Account(uid, loginId, name, account.getDisplayNumber(), account.isEnabled()));
             }
         }
         return new ArrayList<>(unique.values());
@@ -926,14 +888,36 @@ public final class AccountSwitchConfig {
         private String uid;
         private String loginId;
         private String name;
+        /** 仅用于界面展示的编号，0 表示使用列表顺序。 */
+        private int displayNumber;
+        /** 是否参与自动切号；旧配置没有这个字段时默认参与，避免升级后账号被静默跳过 */
+        private boolean enabled = true;
 
         public Account() {
         }
 
         public Account(String uid, String loginId, String name) {
+            this(uid, loginId, name, true);
+        }
+
+        public Account(String uid, String loginId, String name, boolean enabled) {
+            this(uid, loginId, name, 0, enabled);
+        }
+
+        public Account(String uid, String loginId, String name, int displayNumber, boolean enabled) {
             this.uid = uid;
             this.loginId = loginId;
             this.name = name;
+            this.displayNumber = Math.max(0, displayNumber);
+            this.enabled = enabled;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
 
         public String getUid() {
@@ -960,6 +944,14 @@ public final class AccountSwitchConfig {
             this.name = name;
         }
 
+        public int getDisplayNumber() {
+            return displayNumber;
+        }
+
+        public void setDisplayNumber(int displayNumber) {
+            this.displayNumber = Math.max(0, displayNumber);
+        }
+
         /** 界面统一显示登录名，其次显示昵称，最后退回 uid */
         public String getDisplayName() {
             if (!StringUtil.isEmpty(loginId)) {
@@ -972,7 +964,7 @@ public final class AccountSwitchConfig {
         }
 
         public Account copy() {
-            return new Account(uid, loginId, name);
+            return new Account(uid, loginId, name, displayNumber, enabled);
         }
     }
 
@@ -1041,10 +1033,6 @@ public final class AccountSwitchConfig {
         private boolean autoSlideCaptchaEnabled = true;
         /** 解除登录账号数量限制，默认开启 */
         private boolean unlockAccountLimitEnabled = true;
-        /** 保活钉钉（未运行时尝试拉起），默认开启 */
-        private boolean keepAliveRimetEnabled = true;
-        /** 保活检测间隔（分钟），默认 15 */
-        private int keepAliveIntervalMinutes = 15;
         /** 本轮所有账号跑完的时刻（毫秒时间戳），0 表示本轮还没走完 */
         private long accountSwitchRoundFinishedAt;
         /** 轮次等待的到期时刻（毫秒时间戳），>0 表示正在等轮次间隔 */
@@ -1072,22 +1060,6 @@ public final class AccountSwitchConfig {
 
         public void setUnlockAccountLimitEnabled(boolean unlockAccountLimitEnabled) {
             this.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
-        }
-
-        public boolean isKeepAliveRimetEnabled() {
-            return keepAliveRimetEnabled;
-        }
-
-        public void setKeepAliveRimetEnabled(boolean keepAliveRimetEnabled) {
-            this.keepAliveRimetEnabled = keepAliveRimetEnabled;
-        }
-
-        public int getKeepAliveIntervalMinutes() {
-            return keepAliveIntervalMinutes;
-        }
-
-        public void setKeepAliveIntervalMinutes(int keepAliveIntervalMinutes) {
-            this.keepAliveIntervalMinutes = keepAliveIntervalMinutes;
         }
 
         public boolean isAccountSwitchEnabled() {
@@ -1217,8 +1189,6 @@ public final class AccountSwitchConfig {
             copy.accountSwitchAccounts = list;
             copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
             copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
-            copy.keepAliveRimetEnabled = keepAliveRimetEnabled;
-            copy.keepAliveIntervalMinutes = keepAliveIntervalMinutes;
             copy.accountSwitchRoundFinishedAt = accountSwitchRoundFinishedAt;
             copy.accountSwitchRoundResumeAt = accountSwitchRoundResumeAt;
             copy.accountSwitchRoundSavedAt = accountSwitchRoundSavedAt;

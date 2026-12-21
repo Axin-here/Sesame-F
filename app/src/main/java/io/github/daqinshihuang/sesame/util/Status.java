@@ -36,6 +36,11 @@ public class Status {
     /** 本次加载是否解析失败：内存只剩默认值时不得落盘，否则当天标记被整份清空 */
     private static volatile boolean loadFailed = false;
 
+    /** 加载失败后的重试间隔：避免每次保存都重读一次坏文件 */
+    private static final long LOAD_FAILED_RETRY_MS = 10 * 60_000L;
+    /** 下一次允许重试加载的时间（0 表示立即可试） */
+    private static volatile long loadFailedRetryAt;
+
     /**
      * 内存里这份状态属于哪个 uid（静态字段不进 Jackson、不落盘）。
      * <p>启动早期 uid 可能尚未就绪，此时 load() 读到的不是本账号的文件；若据此落盘，
@@ -110,6 +115,18 @@ public class Status {
     public static synchronized void incrGameTaskSubmitToday(String key) {
         INSTANCE.gameTaskSubmitLogList.put(key, getGameTaskSubmitCountToday(key) + 1);
         save();
+    }
+
+    /** 今日游戏/链接任务的执行总次数：各任务累加，供「今日概览」展示，不暴露内部键 */
+    public static synchronized int getGameTaskSubmitTotalToday() {
+        ensureLoadedForCurrentUid();
+        int total = 0;
+        for (Integer count : INSTANCE.gameTaskSubmitLogList.values()) {
+            if (count != null) {
+                total += count;
+            }
+        }
+        return total;
     }
 
     public static synchronized long getFriendShieldUntil(String userId) {
@@ -889,9 +906,24 @@ public class Status {
         // 拿新 uid 去写旧状态就是「把 A 账号的标记写进 B 账号的文件」。
         String currentUid = ensureLoadedForCurrentUid();
         if (loadFailed) {
-            // 内存只是默认值：写盘会把当天标记清空
-            Log.debug(TAG + ", 状态文件加载失败，跳过保存");
-            return;
+            // 内存只是默认值：写盘会把当天标记清空，所以仍然不写。
+            // 但不能一失败就整天不落盘（标记只留在内存，进程一被杀就全部重复执行）：
+            // 按间隔重试加载，读得回来就恢复持久化。代价是失败窗口内新产生的内存标记
+            // 会被磁盘内容覆盖，至多重复执行一次，好过当天之后所有标记都不再保存。
+            long now = System.currentTimeMillis();
+            if (now < loadFailedRetryAt) {
+                Log.debug(TAG + ", 状态文件加载失败，跳过保存");
+                return;
+            }
+            loadFailedRetryAt = now + LOAD_FAILED_RETRY_MS;
+            load();
+            if (loadFailed) {
+                Log.debug(TAG + ", 状态文件仍不可读，继续跳过保存");
+                return;
+            }
+            Log.system(TAG, "状态文件恢复可读，继续保存 status.json");
+            // load() 按当前 uid 重读过文件，落盘目标也随之对齐
+            currentUid = loadedUid;
         }
         if (updateDay(nowCalendar)) {
             Log.system(TAG, "重置 status.json");

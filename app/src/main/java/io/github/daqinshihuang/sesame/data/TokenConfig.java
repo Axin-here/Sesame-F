@@ -48,6 +48,15 @@ public class TokenConfig {
     
     // ecoLife
     private final Set<Map<String, String> > dishImageList = new HashSet<>();
+
+    // 3小时公益：页面请求头里抓到的凭证，由 CredentialCapture 自动更新，不在设置页暴露输入框
+    private String threeHoursCsrToken = "e8d23e67-be3d-4812-92f5-6d7d3b53060b";
+    private String threeHoursCsrUuid = "385EB086-93A9-45CE-8D9D-2207F4F96BDC";
+
+    // 自动切号：当前驻留账号与驻留起点。宿主重启后内存清零，靠这两个值恢复计时，
+    // 否则每次启动都被当成「换了账号」重新计时，切号间隔永远凑不满
+    private String switchResidentUid = "";
+    private long switchResidentSince = 0L;
     
     public static synchronized String getCustomWalkPathId(Set<String> customWalkPathIdListSet) {
         String pathId = INSTANCE.customWalkPathIdQueue.poll();

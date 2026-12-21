@@ -55,6 +55,16 @@ public final class ForestCollectThrottle {
     private static final int[] BATCH_LIMIT = {6, 3, 2, 1};
     /** 下标即档位：额外重试次数上限 */
     private static final int[] RETRY_LIMIT = {Integer.MAX_VALUE, 1, 0, 0};
+    /**
+     * 下标即档位：「系统忙 / 1004」这类**请求级软拒绝**后，森林模块最多停多久。
+     * <p>0 表示不停（只放慢节奏、继续收剩下的）；L2 起才让模块歇一会儿，L3 由
+     * {@link #heavyPauseUntil} 统一给 12 分钟。
+     * <p>为什么不直接用「异常等待时间」：那是用户按分钟配的，默认 60 分钟。
+     * 实机日志里一次 collectEnergy 1004 就把整段收能量停到一小时后
+     * （23:59 命中 → 停到次日 00:59），早上 7 点那一波好友能量全程没有人收。
+     * 1004 只是"这批先别点了"，不是账号被限制，不该按小时计。
+     */
+    private static final long[] SOFT_REJECT_PAUSE_MS = {0L, 0L, 3 * 60_000L, HEAVY_PAUSE_MS};
 
     private static final Map<String, State> STATES = new ConcurrentHashMap<>();
 
@@ -75,6 +85,45 @@ public final class ForestCollectThrottle {
         }
     }
 
+    /**
+     * 手动把档位降到指定等级，即设置页的「结束风控」。
+     * <p>只允许往下降（L3 可降到 0/1/2，L2 可降到 0/1），不能借此升到更高档位；
+     * 降到 0 时直接清掉该账号的降档记录，等效于恢复满速。
+     *
+     * @return 生效后的档位；目标不低于当前档位时不做改动，返回当前档位
+     */
+    public static int setLevel(String uid, int target) {
+        ensureLoaded();
+        int clamped = Math.max(LEVEL_NONE, Math.min(LEVEL_MODERATE, target));
+        String key = key(uid);
+        State state = STATES.get(key);
+        if (state == null) {
+            return LEVEL_NONE;
+        }
+        int result;
+        synchronized (state) {
+            long now = System.currentTimeMillis();
+            int current = decayLocked(state, now);
+            if (clamped >= current) {
+                return current;
+            }
+            state.level = clamped;
+            state.hits = clamped;
+            state.expireAt = 0L;
+            // 衰减计时从手动调整这一刻重新算起，避免刚降完又被旧命中时间再降一级
+            state.lastHitAt = now;
+            state.updatedAt = now;
+            result = clamped;
+            if (clamped == LEVEL_NONE) {
+                STATES.remove(key);
+            }
+            persist();
+        }
+        Log.record("森林收取🌲手动结束风控：档位调整为 L" + result
+                + (result == LEVEL_NONE ? "（已恢复满速）" : ""));
+        return result;
+    }
+
     /** 收取间隔倍数，1.0 表示不降档 */
     public static double intervalFactor(String uid) {
         return INTERVAL_FACTOR[level(uid)];
@@ -93,6 +142,20 @@ public final class ForestCollectThrottle {
     /** L2 起本轮不再访问剩余好友 */
     public static boolean shouldSkipRemainingFriends(String uid) {
         return level(uid) >= LEVEL_MODERATE;
+    }
+
+    /**
+     * 「系统忙 / 1004」软拒绝后本次应让森林模块停多久。
+     * <p>只在 L2 及以上才停，且以 {@link #SOFT_REJECT_PAUSE_MS} 为上限、再受用户的
+     * 「异常等待时间」约束（用户填 0 = 不接受任何等待）。L1 返回 0：只放慢节奏、继续收。
+     *
+     * @param configuredMs 用户配置的「异常等待时间」，&lt;=0 表示不要等待
+     */
+    public static long softRejectPauseMs(String uid, long configuredMs) {
+        if (configuredMs <= 0) {
+            return 0L;
+        }
+        return Math.min(configuredMs, SOFT_REJECT_PAUSE_MS[level(uid)]);
     }
 
     /** L3 的冷却截止时刻；未进入 L3 返回 0 */

@@ -20,6 +20,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.util.TodayLedger;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
@@ -607,19 +608,33 @@ public class GoldenBean {
                 return;
             }
 
+            TodayLedger.estimate("旧版肥料换豆请求" + exchangeable + "；以回包实际字段为准");
             String resp = GoldenBeanRpcCall.manureExchange(exchangeable);
             JSONObject jo = new JSONObject(resp);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                TodayLedger.failure("旧版肥料换豆：" + jo.optString("memo",
+                        jo.optString("resultDesc", jo.optString("resultCode", "未返回原因"))));
                 return;
             }
             int manureCost = jo.optInt("manureCost", exchangeable);
             int beanReward = exchangeInfo.optInt("beanReward", 1);
             // 按实际到账记账(beanDelta优先,缺失回退估算);日累计记实际消耗肥料
             long gotBeans = jo.optLong("beanDelta", (long) manureCost * beanReward);
+            if (jo.has("beanDelta")) {
+                TodayLedger.actual("旧版兑换获得金豆", gotBeans, "豆", "肥料兑换实际到账" + gotBeans + "豆");
+            } else {
+                TodayLedger.estimate("回包缺少beanDelta，" + gotBeans + "豆为估算值，不计入实际到账");
+            }
+            if (jo.has("manureCost") && manureCost > 0) {
+                TodayLedger.actual("旧版兑换消耗肥料", manureCost, "g", null);
+            }
             if (manureCost > 0) {
                 Status.goldenBeanExchangeToday("FARM", manureCost);
             }
             int newRemainQuota = jo.optInt("remainQuota", -1);
+            if (newRemainQuota >= 0) {
+                TodayLedger.snapshot("旧版换豆剩余额度", newRemainQuota + "");
+            }
             Log.farm("金豆夺宝💰肥料换金豆#消耗[" + manureCost + "肥料]获得[" + gotBeans + "金豆]"
                     + (newRemainQuota >= 0 ? "#今日剩余额度[" + newRemainQuota + "]" : ""));
         } catch (Throwable t) {

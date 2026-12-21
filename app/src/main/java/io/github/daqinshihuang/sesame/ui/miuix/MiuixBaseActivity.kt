@@ -220,13 +220,7 @@ open class MiuixBaseActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
     }
 
-    private fun isDarkTheme(): Boolean {
-        return if (preferUiFollowSystem()) {
-            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        } else {
-            preferUiDarkMode()
-        }
-    }
+    private fun isDarkTheme(): Boolean = isAppInDarkMode(this)
 
     // 独立界面进程可能无法写入宿主共享目录里的 appConfig.json，深色开关另存一份 UI 进程私有偏好确保生效
     private fun preferUiFollowSystem(): Boolean {
@@ -264,6 +258,24 @@ open class MiuixBaseActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark
         }
+    }
+}
+
+/** 与 MiuixBaseActivity 同源的应用深浅色判定，供主题兼容布局复用 */
+fun isAppInDarkMode(context: Context): Boolean {
+    val app = context.applicationContext
+    val sp = app.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
+    val followSystem = if (sp.contains("follow_system")) {
+        sp.getBoolean("follow_system", true)
+    } else {
+        AppConfig.INSTANCE.followSystem != false
+    }
+    return if (followSystem) {
+        (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    } else if (sp.contains("dark_mode")) {
+        sp.getBoolean("dark_mode", false)
+    } else {
+        AppConfig.INSTANCE.darkMode == true
     }
 }
 

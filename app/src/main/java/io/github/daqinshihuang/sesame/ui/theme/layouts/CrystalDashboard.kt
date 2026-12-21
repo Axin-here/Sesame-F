@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +63,7 @@ internal fun CrystalIdentity(title: String, subtitle: String, action: String, up
 
 @Composable
 internal fun CrystalOverview(state: String, detail: String, onCheck: () -> Unit, accountCount: Int, metrics: List<Pair<String, String>>) {
+    val scheme = CrystalTheme.colorScheme
     val motion = remember { Animatable(0f) }
     LaunchedEffect(state) { motion.snapTo(0f); motion.animateTo(1f, tween(850)) }
     val shape = RoundedCornerShape(22.dp)
@@ -95,13 +97,16 @@ internal fun CrystalOverview(state: String, detail: String, onCheck: () -> Unit,
             })
         }
         Spacer(Modifier.height(5.dp))
-        Row(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .92f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 6.dp, vertical = 10.dp)) {
+        val dark = scheme.surface.luminance() < .35f
+        Row(Modifier.fillMaxWidth().background(
+            if (dark) scheme.surfaceContainer else Color.White.copy(alpha = .92f),
+            RoundedCornerShape(14.dp)
+        ).padding(horizontal = 6.dp, vertical = 10.dp)) {
             metrics.forEach { (label, value) ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(value, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = CrystalPalette.link)
+                    Text(value, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (dark) scheme.primary else CrystalPalette.link)
                     Spacer(Modifier.height(2.dp))
-                    Text(label, fontSize = 11.sp, color = CrystalPalette.secondary)
+                    Text(label, fontSize = 11.sp, color = if (dark) scheme.onSurfaceVariantSummary else CrystalPalette.secondary)
                 }
             }
         }
@@ -127,10 +132,10 @@ private val services = listOf(
 private val homeServices = listOf(
     Entry("账号管理", Icons.Outlined.People, tab = 2),
     Entry("账号排序", Icons.Outlined.Sort, MiuixAccountOrderActivity::class.java),
-    Entry("钉钉群", Icons.Outlined.Groups, MiuixDdGroupsActivity::class.java),
+    Entry("云备份", Icons.Outlined.Cloud, MiuixCloudBackupActivity::class.java),
     Entry("AI 助手", Icons.Outlined.AutoAwesome, MiuixAIChatActivity::class.java),
     Entry("默认配置", Icons.Outlined.Tune, MiuixSettingsActivity::class.java),
-    Entry("钉钉配置", Icons.Outlined.Send, MiuixDdSettingsActivity::class.java),
+    Entry("今日概览", Icons.Outlined.Today, MiuixTodayActivity::class.java),
     Entry("运行日志", Icons.Outlined.Description, tab = 1),
     Entry("应用设置", Icons.Outlined.Settings, tab = 3)
 )

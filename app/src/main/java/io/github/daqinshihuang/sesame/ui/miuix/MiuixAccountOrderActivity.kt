@@ -1,9 +1,12 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
+import android.text.InputType
+import android.widget.EditText
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,13 +45,15 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.preference.CheckboxLocation
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 宿主包名：「添加」拉起支付宝去登录新账号 */
 private const val HOST_PACKAGE = "com.eg.android.AlipayGphone"
 
-/** 列表行固定高度：拖动排序按这个高度换算目标位置，行高不一致会算错 */
-private val ROW_HEIGHT = 64.dp
+/** 列表行固定高度：拖动排序按这个高度换算目标位置，行高不一致会算错（标题+副标题两行） */
+private val ROW_HEIGHT = 76.dp
 
 /**
  * 账号切换顺序编辑页：长按拖动排序、左滑删除，保存后写回公共配置文件 config/config_common.json。
@@ -174,7 +181,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                 )
                 Spacer(Modifier.height(12.dp))
             } else {
-                SmallTitle(text = "切号顺序（第 1 个先执行，循环执行）")
+                SmallTitle(text = "切号顺序（第 1 个先执行，循环执行；取消勾选则不参与）")
                 CardColumn {
                     accounts.forEachIndexed { index, account ->
                         // 必须按 uid 分组：拖动交换后同一行会换到别的下标，
@@ -242,18 +249,51 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                     .then(dragModifier)
                             ) {
                                 Row(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    modifier = Modifier.fillMaxSize(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "${index + 1}. ${account.displayName}",
-                                        style = MiuixTheme.textStyles.headline1,
-                                        color = MiuixTheme.colorScheme.onBackground,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                    // 与会员积分/额外兑换等通用勾选列表同一套样式：勾选框在左，标题＋副标题在右
+                                    CheckboxPreference(
+                                        title = "${account.displayNumber.takeIf { it > 0 } ?: (index + 1)}. ${account.displayName}",
+                                        summary = if (account.isEnabled) "参与自动切号" else "已跳过自动切号",
+                                        checked = account.isEnabled,
+                                        checkboxLocation = CheckboxLocation.Start,
+                                        onCheckedChange = { checked ->
+                                            accounts = accounts.map {
+                                                if (it.uid == account.uid) {
+                                                    it.copy().apply { isEnabled = checked }
+                                                } else {
+                                                    it
+                                                }
+                                            }
+                                            ToastUtil.show(
+                                                context,
+                                                if (checked) "已勾选参与切号，点「保存」生效"
+                                                else "已跳过该账号，点「保存」生效"
+                                            )
+                                        },
                                         modifier = Modifier.weight(1f)
+                                    )
+                                    // 改编号走独立小按钮：长按已用于拖动排序，不能再用长按抢同一个手势
+                                    Text(
+                                        text = "编号",
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                showDisplayNumberEditor(context, account) { number ->
+                                                    accounts = accounts.map {
+                                                        if (it.uid == account.uid) {
+                                                            it.copy().apply { displayNumber = number }
+                                                        } else {
+                                                            it
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
                                     )
                                 }
                             }
@@ -273,6 +313,33 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
  * 这里只负责把用户送过去；回到本页时由 {@link MiuixAccountOrderActivity#onResume} 触发一次自动刷新。
  * 只能用 launcher intent：直接启动支付宝内部页面会被宿主当成外部深链拦掉。
  */
+private fun showDisplayNumberEditor(
+    context: android.content.Context,
+    account: AccountSwitchConfig.Account,
+    onSaved: (Int) -> Unit
+) {
+    val input = EditText(context).apply {
+        inputType = InputType.TYPE_CLASS_NUMBER
+        setText(if (account.displayNumber > 0) account.displayNumber.toString() else "")
+        selectAll()
+    }
+    android.app.AlertDialog.Builder(context)
+        .setTitle("修改显示编号")
+        .setMessage("只影响界面显示，不会改变支付宝 UID 或切号逻辑")
+        .setView(input)
+        .setNegativeButton("取消", null)
+        .setPositiveButton("保存") { _, _ ->
+            val number = input.text.toString().trim().toIntOrNull()
+            if (number == null || number < 1) {
+                ToastUtil.show(context, "请输入大于 0 的整数")
+            } else {
+                onSaved(number)
+                ToastUtil.show(context, "显示编号已更新，点「保存」生效")
+            }
+        }
+        .show()
+}
+
 private fun openHostToAddAccount(activity: MiuixAccountOrderActivity, context: android.content.Context) {
     try {
         val intent = context.packageManager.getLaunchIntentForPackage(HOST_PACKAGE)

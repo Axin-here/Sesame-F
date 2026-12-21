@@ -170,6 +170,14 @@ public final class HostBridge {
     private static final int CONFIG_PUSH_MAX_CHARS = 700_000;
 
     /**
+     * 整包推送的串行锁。
+     * <p>onPause 推送、保存后推送、导入后推送可能同时进入；每轮分片之间要 sleep 1.3 秒，
+     * 一旦两轮交错，宿主按 total 收片就会撞上 1 秒频控丢片、把两轮的分片拼成半份配置，
+     * 表现是「配置推了但没生效」。这里让它们排队。
+     */
+    private static final Object CONFIG_PUSH_LOCK = new Object();
+
+    /**
      * 把共享目录里的配置文件整包推给宿主。
      * <p>Android 17 上宿主进程可能完全读写不了 {@code Android/media/<宿主>/sesame-F}
      * （议题 #7），本 App 有「所有文件访问」可以正常读，这里代读后经广播交给宿主，
@@ -187,29 +195,173 @@ public final class HostBridge {
         final Context app = context.getApplicationContext();
         // 收集与发送都放后台：打开账号配置页会让主界面 onPause 触发这里，
         // 主线程逐个读几十个 json（Android/media 上可能很慢）会卡住界面甚至 ANR。
-        new Thread(() -> {
-            try {
-                org.json.JSONObject files = new org.json.JSONObject();
-                int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
-                if (total == 0) {
-                    return;
-                }
-                String payload = files.toString();
-                if (payload.length() > CONFIG_PUSH_MAX_CHARS) {
-                    // 配置太多时宁可不推：宿主继续用自己目录里的旧配置，也不让广播超限
-                    android.util.Log.w(TAG, "push config skipped, payload too large: " + payload.length());
-                    return;
-                }
-                org.json.JSONObject root = new org.json.JSONObject();
-                root.put("files", files);
-                send(app, "pushConfig", null, null, root.toString(), false);
-            } catch (Throwable t) {
-                android.util.Log.w(TAG, "push config failed", t);
-            }
-        }, "Sesame-PushConfig").start();
+        new Thread(() -> pushConfigNow(app), "Sesame-PushConfig").start();
     }
 
-    /** 收集配置 json：跳过 log/bak 与超大文件，最多三层目录 */
+    /**
+     * 立即推送一次配置，不做节流。
+     * <p>供「配置导入」这类必须先让宿主拿到文件、再让宿主重载的流程使用：
+     * 导入只写了 App 侧目录，而两个进程的主目录可能不同（Android 17 宿主会降级到私有目录），
+     * 只发 restart 的话宿主重读的还是它自己那份旧文件，会按「新账号」建默认配置。
+     *
+     * @return 是否真的发出了推送（false：未配对、没有可推文件或载荷超限）
+     */
+    public static boolean pushConfigNow(Context context) {
+        return pushConfigNow(context, null, false);
+    }
+
+    /**
+     * 推送配置并可要求宿主在写入完成后重载执行。配对尚未完成时等待本次配对结果，
+     * 不再把“已发起配对”误当成本次导入失败的原因。
+     */
+    public static boolean pushConfigNow(Context context, String userId, boolean exec) {
+        if (context == null) {
+            return false;
+        }
+        final Context app = context.getApplicationContext();
+        String token = awaitPair(app);
+        if (token == null) {
+            return false;
+        }
+        // 分片推送必须独占：并发进来的另一轮会把分片交错发出去，宿主收不齐就会丢配置
+        synchronized (CONFIG_PUSH_LOCK) {
+            return pushConfigLocked(app, userId, exec, token);
+        }
+    }
+
+    /** 真正执行一次整包/分片推送；调用方必须持有 {@link #CONFIG_PUSH_LOCK}。 */
+    private static boolean pushConfigLocked(Context app, String userId, boolean exec, String token) {
+        try {
+            org.json.JSONObject files = new org.json.JSONObject();
+            int total = collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
+            if (total == 0) {
+                return false;
+            }
+            String payload = files.toString();
+            if (payload.length() <= CONFIG_PUSH_MAX_CHARS) {
+                org.json.JSONObject root = new org.json.JSONObject();
+                root.put("files", files);
+                lastConfigPushAt = System.currentTimeMillis();
+                return controlBroadcast(app, "pushConfig", userId, null, root.toString(), exec, token);
+            }
+            /*
+             * 超过单条广播上限时不再整包丢弃：按文件切成多片发，最后一片带 exec。
+             * 以前这里直接 return false，大配置（全局配置一次性下发尤其容易超）永远送不到宿主，
+             * 宿主就只能反复按默认配置启动，看起来就是「反复重启 / 改了没生效」。
+             */
+            java.util.List<org.json.JSONObject> batches = splitConfigBatches(files);
+            int parts = batches.size();
+            android.util.Log.i(TAG, "push config split into " + parts + " parts: " + payload.length());
+            boolean ok = true;
+            for (int i = 0; i < parts; i++) {
+                org.json.JSONObject root = new org.json.JSONObject();
+                root.put("files", batches.get(i));
+                root.put("part", i + 1);
+                root.put("total", parts);
+                ok &= controlBroadcast(app, "pushConfig", userId, null, root.toString(),
+                        exec && i == parts - 1, token);
+                if (i < parts - 1) {
+                    // 宿主对 pushConfig 有 1 秒频控，片与片之间必须留间隔，否则后面的片会被直接丢掉
+                    try {
+                        Thread.sleep(1300L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+            }
+            return ok;
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "push config failed", t);
+            return false;
+        }
+    }
+
+    /** 把整包配置按总字符数切成若干片，每片都远小于单条广播上限。 */
+    private static java.util.List<org.json.JSONObject> splitConfigBatches(org.json.JSONObject files) {
+        int limit = CONFIG_PUSH_MAX_CHARS / 2;
+        java.util.List<org.json.JSONObject> batches = new java.util.ArrayList<>();
+        org.json.JSONObject current = new org.json.JSONObject();
+        int size = 0;
+        java.util.Iterator<String> keys = files.keys();
+        while (keys.hasNext()) {
+            String rel = keys.next();
+            String content = files.optString(rel, "");
+            int cost = rel.length() + content.length() + 8;
+            if (size > 0 && size + cost > limit) {
+                batches.add(current);
+                current = new org.json.JSONObject();
+                size = 0;
+            }
+            try {
+                current.put(rel, content);
+            } catch (org.json.JSONException e) {
+                continue;
+            }
+            size += cost;
+        }
+        if (size > 0) {
+            batches.add(current);
+        }
+        if (batches.isEmpty()) {
+            batches.add(files);
+        }
+        return batches;
+    }
+
+    /** 在导入后台线程内等待本次配对完成，拿到令牌后继续同一轮推送。 */
+    private static String awaitPair(Context app) {
+        String token = getToken(app);
+        if (token != null) {
+            return token;
+        }
+        requestPair(app);
+        long deadline = System.currentTimeMillis() + PAIR_TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            token = getToken(app);
+            if (token != null) {
+                return token;
+            }
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 只推用户配置与需要跨进程保留的手动数据。
+     * 统计、运行状态、接口缓存和任务快照由宿主自行维护，不能拿界面侧旧副本覆盖。
+     */
+    private static boolean isConfigPushPath(String path) {
+        if ("appConfig.json".equals(path) || "config_v2.json".equals(path)
+                || "global_config_v2.json".equals(path) || "token_config.json".equals(path)
+                || "accountIndex.json".equals(path) || "friendWatch.json".equals(path)
+                || "config/config_common.json".equals(path)) {
+            return true;
+        }
+        // 旧版账号配置迁移前也允许送达宿主
+        if (path.startsWith("config/config_v2-") && path.endsWith(".json")
+                && path.indexOf('/', 7) < 0) {
+            return true;
+        }
+        if (!path.startsWith("config/")) {
+            return false;
+        }
+        String accountPath = path.substring(7);
+        int slash = accountPath.indexOf('/');
+        if (slash <= 0 || slash != accountPath.lastIndexOf('/')) {
+            return false;
+        }
+        String name = accountPath.substring(slash + 1);
+        return "config_v2.json".equals(name) || "memberBenefit.json".equals(name)
+                || "memberBenefitDetail.json".equals(name) || "friendWatch.json".equals(name);
+    }
+
+    /** 收集允许推送的 JSON，最多覆盖 config/账号/ 这一层 */
     private static int collectConfig(java.io.File dir, String prefix, org.json.JSONObject out, int depth) {
         if (dir == null || depth > 2) {
             return 0;
@@ -226,21 +378,25 @@ public final class HostBridge {
                     continue;
                 }
                 count += collectConfig(f, prefix + name + "/", out, depth + 1);
-            } else if (name.endsWith(".json")) {
-                long len = f.length();
-                if (len <= 0 || len > 256 * 1024) {
-                    continue;
-                }
-                String content = io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(f);
-                if (content == null || content.isEmpty()) {
-                    continue;
-                }
-                try {
-                    out.put(prefix + name, content);
-                } catch (org.json.JSONException e) {
-                    continue;
-                }
+                continue;
+            }
+            String relativePath = prefix + name;
+            if (!name.endsWith(".json") || !isConfigPushPath(relativePath)) {
+                continue;
+            }
+            long len = f.length();
+            if (len <= 0 || len > 256 * 1024) {
+                continue;
+            }
+            String content = io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(f);
+            if (content == null || content.isEmpty()) {
+                continue;
+            }
+            try {
+                out.put(relativePath, content);
                 count++;
+            } catch (org.json.JSONException ignored) {
+                // 单个键写入失败不应影响其他配置文件
             }
         }
         return count;

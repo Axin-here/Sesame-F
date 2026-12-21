@@ -100,15 +100,7 @@ import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.data.AppConfig
-import io.github.daqinshihuang.sesame.dingtalk.DdConfig
 import java.io.File
-private fun ddLogFiles(prefix: String): List<File> {
-    val dir = runCatching { DdConfig.getLogDirectory() }.getOrNull() ?: return emptyList()
-    val files = dir.listFiles { f ->
-        f.isFile && f.name.startsWith("$prefix.") && f.name.endsWith(".log")
-    } ?: return emptyList()
-    return files.sortedBy { it.name }
-}
 
 /**
  * 准备分享用的缓存副本。

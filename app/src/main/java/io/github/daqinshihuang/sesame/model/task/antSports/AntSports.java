@@ -112,7 +112,9 @@ public class AntSports extends ModelTask {
         // 确保 nickNames 和 values 已初始化
         WalkPathThemeMapList.getList();
         modelFields.addField(PathThemeMapList = new ChoiceModelField("PathThemeMapList", "行走路线 | 路线主题", 0, WalkPathThemeMapList.nickNames).setDependsOn("walk"));
-        modelFields.addField(walkMinimumCompleteCount = new BooleanModelField("walkMinimumCompleteCount", "全主题路线(选最少完成数) | 开启", false).setDependsOn("walk"));
+        modelFields.addField(walkMinimumCompleteCount = new BooleanModelField("walkMinimumCompleteCount", "全主题路线 | 开启", false)
+                .setDescription("按最少完成次数选主题，开启后忽略单选主题")
+                .setDependsOn("walk"));
         modelFields.addField(walkPaceMs = new IntegerModelField("walkPaceMs", "行走路线 | 每步间隔(毫秒)", 50, 50, 2000)
                 .setDependsOn("walk")
                 .setDescription("每上报 1 步等待的毫秒数：默认 50ms≈20 步/秒（22000 步约 18 分钟），调大更保守；不限速的步频会被风控 1009 拦截，1009 后连只读查询都不可用"));
@@ -136,11 +138,13 @@ public class AntSports extends ModelTask {
         modelFields.addField(neverLand = new BooleanModelField("neverLand", "健康岛 | 开启", false));
         modelFields.addField(threeHourDonate = new BooleanModelField("threeHourDonate", "3小时公益捐步", false));
         modelFields.addField(QUERY_SIGN = new BooleanModelField("QUERY_SIGN", "健康岛 | 每日签到", false).setDependsOn("neverLand"));
-        modelFields.addField(QUERY_TASK_CENTER = new BooleanModelField("QUERY_TASK_CENTER", "健康岛 | 做任务 加能量", false).setDependsOn("neverLand"));
+        modelFields.addField(QUERY_TASK_CENTER = new BooleanModelField("QUERY_TASK_CENTER", "健康岛 | 做任务加能量", false).setDependsOn("neverLand"));
         modelFields.addField(QUERY_BUBBLE_TASK = new BooleanModelField("QUERY_BUBBLE_TASK", "健康岛 | 领取能量球奖励", false).setDependsOn("neverLand"));
         modelFields.addField(WALK_GRID = new BooleanModelField("WALK_GRID", "健康岛 | 能量泵", false).setDependsOn("neverLand"));
-        modelFields.addField(WALK_GRID_MAX = new IntegerModelField("WALK_GRID_MAX", "健康岛 | 单次执行能量泵最大次数(不限:0)", 5).setDependsOn("neverLand"));
-        modelFields.addField(WALK_GRID_LIMIT = new IntegerModelField("WALK_GRID_LIMIT", "健康岛 | 使用能量泵剩余能量值(低于该值停止使用)", 10000).setDependsOn("neverLand"));
+        modelFields.addField(WALK_GRID_MAX = new IntegerModelField("WALK_GRID_MAX", "健康岛 | 能量泵单次上限(0不限)", 5).setDependsOn("neverLand"));
+        modelFields.addField(WALK_GRID_LIMIT = new IntegerModelField("WALK_GRID_LIMIT", "健康岛 | 能量泵剩余能量下限", 10000)
+                .setDescription("剩余能量低于该值就停止使用能量泵")
+                .setDependsOn("neverLand"));
         modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false).setDependsOn("neverLand"));
         modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false).setDependsOn("neverLand"));
         return modelFields;
@@ -2474,6 +2478,11 @@ public class AntSports extends ModelTask {
      * @return 是否完成成功
      */
     public static boolean completeTask(JSONObject task) {
+        String attemptFlag = "NeverLand::TASK_FAILED::"
+                + task.optString("taskId", task.optString("title", "unknown"));
+        if (Status.hasFlagToday(attemptFlag)) {
+            return false;
+        }
         try {
             task.put("scene", "MED_TASK_HALL");
             String arg = "[" + task.toString() + "]";
@@ -2484,10 +2493,22 @@ public class AntSports extends ModelTask {
                 TimeUtil.sleep(1000);
                 return true;
             }
+            if (isTerminalTaskCenterError(jsonResult)) {
+                Status.flagToday(attemptFlag);
+                Log.other("悦动健康⏭️任务[" + task.optString("title", "未知任务")
+                        + "]服务端不可重试，今日跳过");
+            }
         } catch (Exception e) {
             Log.err(TAG, "taskSend err:", e);
         }
         return false;
+    }
+
+    static boolean isTerminalTaskCenterError(JSONObject response) {
+        boolean explicitNonRetryable = (response.has("retryable") && !response.optBoolean("retryable"))
+                || (response.has("retriable") && !response.optBoolean("retriable"));
+        return explicitNonRetryable && !MessageUtil.isRetryable(response)
+                && !MessageUtil.isServerBusy(response);
     }
 
     /**

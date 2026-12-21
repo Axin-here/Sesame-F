@@ -42,6 +42,15 @@ public class Statistics {
         return roundCollected;
     }
 
+    /** 今日已收取能量（今日概览展示用；读不到返回 0） */
+    public static int getDayCollected() {
+        try {
+            return getData(TimeType.DAY, DataType.COLLECTED);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     /**
      * 新一轮开始时清零本轮收取计数。
      * <p>synchronized：与 addData 的 {@code roundCollected += i} 互斥，
@@ -329,7 +338,7 @@ public class Statistics {
             Log.debug(TAG + ", 统计文件加载失败，跳过保存");
             return;
         }
-        // 跨天重置前先把昨天那份按日归档，供首页主题的趋势图/区间汇总使用；
+        // 跨天重置前先把昨天那份按日归档，供主题首页的趋势图/区间汇总使用；
         // 归档失败不影响统计正常落盘。
         try {
             int nowYear = nowCalendar.get(Calendar.YEAR);

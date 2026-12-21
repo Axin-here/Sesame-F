@@ -14,7 +14,7 @@ import java.util.TreeMap;
 /**
  * 按账号、按自然日归档的主页统计历史（纯增量文件，按账号存放在各自数据目录下）。
  * <p>主包原有 {@code Statistics} 只保存今日/本月/今年三个聚合值，跨天直接归零，没有按日序列；
- * 首页主题的 7 天/30 天趋势图与区间汇总需要按日数据，因此这里在 {@link Statistics#save}
+ * 主题首页的 7 天/30 天趋势图与区间汇总需要按日数据，因此这里在 {@link Statistics#save}
  * 跨天重置之前把昨天那份记下来，肥料则跟随 {@link FarmFertilizerStats} 的当日累计更新。
  * <p>文件格式：{@code {"days":{"2026-12-17":{"collected":552,"fertilizer":315}}}}。
  * 字段缺省表示当天还没有该口径数据（界面显示为空缺而不是 0）。

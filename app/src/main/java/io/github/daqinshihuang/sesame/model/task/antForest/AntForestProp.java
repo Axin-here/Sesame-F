@@ -102,7 +102,7 @@ final class AntForestProp {
                     if (cardLimit > 0) {
                         int used = Status.getIntFlagToday("continuousUseCard::count::" + propGroupType);
                         if (used >= cardLimit) {
-                            Log.forest("连续兑换使用道具卡片🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
+                            Log.forest("连续兑换道具卡🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
                             return;
                         }
                     }
@@ -145,7 +145,7 @@ final class AntForestProp {
                         if (cardLimit > 0) {
                             int used = Status.getIntFlagToday("continuousUseCard::count::" + propGroupType);
                             if (used >= cardLimit) {
-                                Log.forest("连续兑换使用道具卡片🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
+                                Log.forest("连续兑换道具卡🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
                                 return;
                             }
                         }

@@ -3,16 +3,12 @@ package io.github.daqinshihuang.sesame.model.base;
 import org.json.JSONObject;
 
 import java.net.URLDecoder;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.LinkedHashMap;
-import java.util.Locale;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
+import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 
@@ -29,14 +25,12 @@ public final class GameTaskCompleter {
     private static final String DEFAULT_SCENE = "ANTFOREST";
     private static final String TAOBAO_REFERER = "https://market.m.taobao.com";
     private static final String TB_TTID = "10001@alipay_android_10.5.0";
-    private static final Map<String, Integer> COUNT = new LinkedHashMap<>();
-    private static String countDay = "";
 
     private GameTaskCompleter() {
     }
 
     /** 黑名单分支调用；返回 true 表示本任务已接管（无论执行成功与否）。 */
-    public static boolean handle(String listTitle, String title, String desc, String url) {
+    public static boolean handle(String listTitle, String title, String desc, String url, String bizKey) {
         String name = title + (StringUtil.isEmpty(desc) ? "" : "[" + desc + "]");
         if (StringUtil.isEmpty(url) && knownAppId(title).isEmpty()) {
             return false;
@@ -44,6 +38,12 @@ public final class GameTaskCompleter {
         try {
             if (BaseModel.isMiniGameTaskDisallowed(title, desc, listTitle)) {
                 Log.i("游戏任务⏭️跳过[" + name + "]#已加入不执行黑名单");
+                return true;
+            }
+            // 与 TaskAlternative 同一套过滤：充值、到店付款、捐赠等交易履约/真实行为类任务，
+            // 游戏中心模拟根本不可能完成，只会白打 4 个接口并加剧服务端限流
+            if (TaskAlternative.isTransactionTask(bizKey) || TaskAlternative.isRealBehaviorTask(title, desc)) {
+                Log.i("游戏任务⏭️跳过[" + name + "]#交易/履约或真实行为类，不模拟");
                 return true;
             }
             boolean third = isThirdParty(url);
@@ -55,12 +55,14 @@ public final class GameTaskCompleter {
             if (!third && !game) {
                 return false;
             }
-            if (!hasQuota(listTitle, name)) {
+            // 配额与 TaskAlternative 共用同一份（按账号持久化到 status.json）：
+            // 原先这里另有一套内存计数，重启即清零，同一任务一天会被两条路径各模拟一次
+            if (!TaskAlternative.hasExecuteQuota(listTitle, title, desc)) {
                 return true;
             }
             boolean done = third ? completeThirdParty(name, url) : completeGame(name, appId, url);
             if (done) {
-                recordQuota(listTitle, name);
+                TaskAlternative.recordExecuteQuota(listTitle, title, desc);
             }
             return true;
         } catch (Throwable t) {
@@ -130,11 +132,16 @@ public final class GameTaskCompleter {
             }
             String durationResp = request("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserPlayDurationAction",
                     "[{\"gameAppId\":\"" + appId + "\",\"playTime\":60,\"source\":\"" + chInfo + "\",\"statisticTag\":\"\"}]");
+            // 只有游戏中心确实接住了才算「已执行」：空响应或明确失败时不占当日配额，
+            // 否则每日 1 次的额度会被一次失败用掉，当天再没有重试机会，
+            // 日志还会让人误以为已经做过
+            boolean accepted = isSuccess(component) || isSuccess(eventResp);
             Log.farm("游戏任务▶️[" + name + "]#进入游戏中心 appId=" + appId
                     + " component=" + brief(component) + " event=" + brief(eventResp)
                     + " duration=" + brief(durationResp)
-                    + " 厂商=" + (vendorSupported ? "已上报(" + vendorOk + ")" : "无适配"));
-            return true;
+                    + " 厂商=" + (vendorSupported ? "已上报(" + vendorOk + ")" : "无适配")
+                    + (accepted ? "" : " 结果=未被接受，本次不占当日次数"));
+            return accepted;
         } catch (Throwable t) {
             Log.i(TAG, "completeGame err: " + t.getMessage());
             return false;
@@ -172,29 +179,16 @@ public final class GameTaskCompleter {
         }
     }
 
-    private static boolean hasQuota(String listTitle, String name) {
-        int max = BaseModel.getMaxGameTaskSubmitPerDay().getValue();
-        if (max <= 0) {
-            Log.i("游戏任务⏭️[" + name + "]#每日执行次数为0，仅收集不执行");
+    /** 游戏中心回包是否明确成功：空响应、非 JSON、success 缺失或为 false 都视为未成功 */
+    private static boolean isSuccess(String resp) {
+        if (resp == null || resp.isEmpty()) {
             return false;
         }
-        String key = listTitle + "|" + name;
-        return count(key) < max;
-    }
-
-    private static void recordQuota(String listTitle, String name) {
-        String key = listTitle + "|" + name;
-        COUNT.put(key, count(key) + 1);
-    }
-
-    private static int count(String key) {
-        String today = new SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(new Date());
-        if (!today.equals(countDay)) {
-            COUNT.clear();
-            countDay = today;
+        try {
+            return new JSONObject(resp).optBoolean("success", false);
+        } catch (Exception e) {
+            return false;
         }
-        Integer n = COUNT.get(key);
-        return n == null ? 0 : n;
     }
 
     private static String request(String api, String data) {

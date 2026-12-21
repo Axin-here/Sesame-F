@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
+import io.github.daqinshihuang.sesame.data.TokenConfig;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
@@ -453,12 +454,48 @@ public final class AccountSwitchController {
             // 那时若直接重置驻留计时，会把「刚切入新账号」的计时清零，切号间隔永远不满。
             String actual = AlipayAccountSwitchBridge.currentUid();
             if (!StringUtil.isEmpty(actual) && !actual.equals(residentUid)) {
-                residentUid = actual;
-                residentSince = now;
-                Log.record("自动切号🔄️ 检测到登录账号变化为 " + label(actual) + "，重新开始计时");
+                if (StringUtil.isEmpty(residentUid)) {
+                    // 宿主刚启动后的首次识别不是换号，只是内存里的驻留起点丢了
+                    restoreResident(actual, now);
+                } else {
+                    residentUid = actual;
+                    residentSince = now;
+                    saveResident();
+                    Log.record("自动切号🔄️ 检测到登录账号变化为 " + label(actual) + "，重新开始计时");
+                }
             }
         }
         Log.record("自动切号🔄️ 账号开始运行: " + label(uid));
+    }
+
+    /**
+     * 宿主重启后的首次账号识别：从本地记录恢复驻留起点。
+     * <p>账号没变只是进程重起，若重新计时，切号间隔（如 49 分钟）在频繁重启的设备上永远凑不满，
+     * 表现为「设置了切号时间却完全不切」。
+     */
+    private static void restoreResident(String actual, long now) {
+        String savedUid = TokenConfig.INSTANCE.getSwitchResidentUid();
+        long savedSince = TokenConfig.INSTANCE.getSwitchResidentSince();
+        residentUid = actual;
+        if (actual.equals(savedUid) && savedSince > 0 && savedSince <= now) {
+            residentSince = savedSince;
+            Log.record("自动切号🔄️ 账号仍为 " + label(actual) + "，驻留计时沿用重启前记录（已驻留"
+                    + ((now - savedSince) / 60000) + " 分钟）");
+        } else {
+            residentSince = now;
+            Log.record("自动切号🔄️ 账号开始驻留: " + label(actual));
+        }
+        saveResident();
+    }
+
+    /** 驻留账号与起点落盘，供宿主重启后恢复 */
+    private static void saveResident() {
+        try {
+            TokenConfig.INSTANCE.setSwitchResidentUid(residentUid == null ? "" : residentUid);
+            TokenConfig.INSTANCE.setSwitchResidentSince(residentSince);
+            TokenConfig.save();
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -470,6 +507,7 @@ public final class AccountSwitchController {
         long now = System.currentTimeMillis();
         residentUid = uid;
         residentSince = now;
+        saveResident();
         runStartTime = now;
         tasksStartedAt = 0;
         idleSince = 0;
@@ -685,7 +723,7 @@ public final class AccountSwitchController {
                     hostMap.put(account.uid, account);
                 }
             }
-            for (AccountSwitchConfig.Account account : fresh.getAccountSwitchAccounts()) {
+            for (AccountSwitchConfig.Account account : switchable(fresh.getAccountSwitchAccounts())) {
                 if (account != null && !StringUtil.isEmpty(account.getUid())
                         && !StringUtil.isEmpty(resolveLoginId(account, hostMap))) {
                     startAccount = account;
@@ -739,7 +777,7 @@ public final class AccountSwitchController {
                     hostMap.put(account.uid, account);
                 }
             }
-            return firstAvailableUid(config.getAccountSwitchAccounts(), hostMap);
+            return firstAvailableUid(switchable(config.getAccountSwitchAccounts()), hostMap);
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#解析下一轮起点账号失败", t);
             return null;
@@ -769,7 +807,8 @@ public final class AccountSwitchController {
                 continue;
             }
             String uid = a.getUid();
-            if (uid == null) {
+            if (uid == null || !a.isEnabled()) {
+                // 未勾选「参与自动切号」的账号直接跳过，不算「下一个」
                 continue;
             }
             if (!after) {
@@ -796,6 +835,19 @@ public final class AccountSwitchController {
     public static void onTasksStarted() {
         tasksStartedAt = System.currentTimeMillis();
         idleSince = 0;
+    }
+
+    /**
+     * 本轮因启动风暴保护跳过了自动执行。
+     * <p>被跳过的是「跑任务」，不该连切号一起停：tasksStartedAt 长期为 0 时，
+     * tick 会在任务判定处直接返回，表现为「驻留早超过切号间隔却完全不切号」。
+     * 这里把本轮记为已下发，后续按「没有待跑任务」继续走切号判定。
+     */
+    public static void onRoundSkippedByBootStorm() {
+        if (tasksStartedAt <= 0) {
+            tasksStartedAt = System.currentTimeMillis();
+            idleSince = 0;
+        }
     }
 
     /**
@@ -1035,7 +1087,7 @@ public final class AccountSwitchController {
                 return;
             }
             // 账号列表不足（例如先在设置界面建了配置文件）时定期从支付宝补全，新登录的账号会追加到末尾
-            if (config.getAccountSwitchAccounts().size() < 2) {
+            if (switchable(config.getAccountSwitchAccounts()).size() < 2) {
                 if (processStartAt > 0 && now - processStartAt < STARTUP_SYNC_DELAY_MILLIS) {
                     return;
                 }
@@ -1171,7 +1223,7 @@ public final class AccountSwitchController {
             for (AlipayAccountSwitchBridge.HostAccount account : hostAccounts) {
                 hostMap.put(account.uid, account);
             }
-            List<AccountSwitchConfig.Account> ordered = config.getAccountSwitchAccounts();
+            List<AccountSwitchConfig.Account> ordered = switchable(config.getAccountSwitchAccounts());
             if (ordered.size() < 2) {
                 nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
                 return;
@@ -1733,7 +1785,7 @@ public final class AccountSwitchController {
                     if (StringUtil.isEmpty(pendingSwitchUid)) {
                         // 重试目标：账号列表里的第一个账号（登录记录在重试时再校验）
                         for (AccountSwitchConfig.Account account :
-                                AccountSwitchConfig.getAccountSwitchAccounts()) {
+                                switchable(AccountSwitchConfig.getAccountSwitchAccounts())) {
                             if (account != null && !StringUtil.isEmpty(account.getUid())) {
                                 pendingSwitchUid = account.getUid();
                                 break;
@@ -1933,6 +1985,12 @@ public final class AccountSwitchController {
             }
 
             if (isCrossAborted(seq)) {
+                return;
+            }
+            // 同账号执行不会经过上面的 initialize，必须在这里统一检查。
+            // 模块关闭或重载尚未创建 RPC 桥时直接起跑，会让整组任务连续空指针。
+            if (!currentHost.isReadyForSwitch()) {
+                Log.record("自动切号🔄️ 模块未启用或 RPC 尚未就绪，跨账号执行取消");
                 return;
             }
             int count = startCrossGroups(groupCodes);
@@ -2226,7 +2284,7 @@ public final class AccountSwitchController {
                     hostMap.put(account.uid, account);
                 }
             }
-            List<AccountSwitchConfig.Account> ordered = config.getAccountSwitchAccounts();
+            List<AccountSwitchConfig.Account> ordered = switchable(config.getAccountSwitchAccounts());
             /*
              * 严格按配置顺序轮转：新一轮从配置列表**第一个可用账号**开始，
              * 依次走完所有账号，收尾时再切回常态保持账号。
@@ -2423,7 +2481,7 @@ public final class AccountSwitchController {
             return null;
         }
         for (AccountSwitchConfig.Account candidate : effective) {
-            if (candidate == null || StringUtil.isEmpty(candidate.getUid())) {
+            if (candidate == null || StringUtil.isEmpty(candidate.getUid()) || !candidate.isEnabled()) {
                 continue;
             }
             if (!StringUtil.isEmpty(resolveLoginId(candidate, hostMap))) {
@@ -2456,6 +2514,24 @@ public final class AccountSwitchController {
         return left != null && right != null
                 && !StringUtil.isEmpty(left.getUid())
                 && left.getUid().equals(right.getUid());
+    }
+
+    /**
+     * 参与自动切号的账号。
+     * <p>顺序页里取消勾选的账号视同不在切号列表中：轮询、轮次收尾、定时切号都跳过它；
+     * 配置里仍保留它（顺序与登录名不变），重新勾选即恢复，不必重新登录同步。
+     */
+    private static List<AccountSwitchConfig.Account> switchable(
+            List<AccountSwitchConfig.Account> accounts) {
+        List<AccountSwitchConfig.Account> result = new ArrayList<>();
+        if (accounts != null) {
+            for (AccountSwitchConfig.Account account : accounts) {
+                if (account != null && account.isEnabled()) {
+                    result.add(account);
+                }
+            }
+        }
+        return result;
     }
 
     /** 日志统一用登录名(loginId)显示账号，查不到再退回 uid */

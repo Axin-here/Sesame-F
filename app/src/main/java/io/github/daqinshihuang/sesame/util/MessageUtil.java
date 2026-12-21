@@ -136,6 +136,27 @@ public class MessageUtil {
                 case "B_USER_SHOP_OPENING":      // 摆摊：已在营业中
                 case "10000801":                 // 财资凭证点数不足
                 case "MAP_BRANCH_STATUS_WRONG":  // 地图分支已变化，下一轮重试
+                case "AE13116030004263":         // 蚂蚁保障：当前账号没有生效中的合约条款
+                case "2600000021":               // 森林寻宝：账号资产不足，兑换不了
+                case "USER_PATROL_CURRENT_NODE_DIFFERENT":   // 保护地：节点已被推进，本轮状态过期
+                case "RAIN_ENERGY_GRANTED_CHANCE_NOT_ENOUGH": // 能量雨：今日机会已用完
+                case "RAIN_ENERGY_DAILY_CHANCE_NOT_ENOUGH":  // 能量雨：今日机会已用完，可邀请好友助力
+                case "RAIN_ENERGY_GRANT_CHANCE_NOT_ENOUGH":  // 能量雨：没有可赠送的机会
+                case "RAIN_ENERGY_GRANT_EXCEED":             // 能量雨：今天已赠送过好友
+                case "TEAM_NOT_ACTIVATED":                   // 农场小队未激活/未加入，文案是"服务器开小差"但实为常态
+                case "CLUB_MEMBER_TRADE_PROTECT":            // 亲密家庭：对方今日已互动，"给Ta一段独处的时间吧"
+                case "NO_TOUCH_CHANCE":                      // 亲密家庭：今日互动次数已满
+                case "CAMP_TRIGGER_ERROR":                   // 活动任务：该任务不可触发，跳过并交由黑名单判定
+                case "400000004":                            // 任务未完成不能领奖
+                case "600000027":                            // 人传人接受分享已达当日上限
+                case "600000028":                            // 人传人完成分享已达当日上限
+                case "600000031":                            // 人传人被邀请过于频繁
+                case "331":                                  // 农场：饲料槽已满
+                case "311":                                  // 农场：小鸡还在吃，"还没吃完呢"
+                case "3D16":                                 // 农场：加速卡今日已达上限
+                case "DRAW_MACHINE01":                       // 抽奖次数不足
+                case "NPC_ANIMAL05":                         // 农场：NPC小鸡雇佣冷却中，下一轮再雇
+                case "BUSINESS_CONCURRENCE_INTERCEPT":       // 同一操作并发拦截，下一轮重试即可
                     return true;
                 default:
             }
@@ -143,6 +164,11 @@ public class MessageUtil {
         for (String field : FAIL_TEXT_FIELDS) {
             String text = jo.optString(field, "");
             if (text.contains("次数超过限制") || text.contains("已全部满额")) {
+                return true;
+            }
+            // 上面这些业务码的文案兜底：字段名各接口不统一，缺码时按文案同样归为常态
+            if (text.contains("有效的合约条款不存在") || text.contains("用户资产不足")
+                    || text.contains("暂无可用机会")) {
                 return true;
             }
             // 关系/幂等类常态返回：非好友、已打卡、小鸡已起床、未绑定淘宝等，均非程序故障
@@ -159,6 +185,13 @@ public class MessageUtil {
             // 都是「这轮做不了」而不是程序故障，反复按失败记录只会把日志刷红
             if (text.contains("次数超过上限") || text.contains("没有可砸蛋机会")
                     || text.contains("加饭卡生效中") || text.contains("无状态转换处理")) {
+                return true;
+            }
+            // 缺码接口的文案兜底：食槽满、任务未完成不能领奖、今日互动已满、抽奖次数不足等
+            if (text.contains("饲料槽已满") || text.contains("还没吃完")
+                    || text.contains("任务未完成") || text.contains("今日已满")
+                    || text.contains("给Ta一段独处的时间吧") || text.contains("抽奖次数不足")
+                    || text.contains("每天只能赠送一个好友")) {
                 return true;
             }
         }
@@ -293,7 +326,14 @@ public class MessageUtil {
                 return;
             }
             if (isUnsupportedRpc(jo)) {
-                Log.error(tag + ", " + briefJson(jo.toString()));
+                /*
+                 * 400000040 已被 ServerGuard 按接口冷却，后续都是本地回放同一份应答；
+                 * 每次回放都写一条 ERROR 会把异常日志刷成几十 KB（用户看到的就是「一直在报错」）。
+                 * 这里按 tag 每天只记一条，真实接口是否恢复由冷却到期后的首次请求决定。
+                 */
+                if (shouldLogOncePerDay("unsupported::" + tag)) {
+                    Log.error(tag + ", " + briefJson(jo.toString()));
+                }
                 return;
             }
             if (isServerBusy(jo)) {

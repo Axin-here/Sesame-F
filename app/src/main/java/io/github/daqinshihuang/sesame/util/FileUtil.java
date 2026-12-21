@@ -180,6 +180,12 @@ public class FileUtil {
     private static final String HOST_LOCK_FILE_NAME = "host.lock";
     private static RandomAccessFile hostLockRaf;
     private static FileLock hostLock;
+    /**
+     * 锁已被本进程（另一份模块类加载器）持有。
+     * <p>同一 JVM 内重复 tryLock 必然抛 OverlappingFileLockException，
+     * 重试和打印堆栈都没有意义，记下后直接当作已持锁。
+     */
+    private static volatile boolean hostLockHeldByProcess;
     
     public static File getHostLockFile() {
         return new File(MAIN_DIRECTORY_FILE, HOST_LOCK_FILE_NAME);
@@ -239,7 +245,7 @@ public class FileUtil {
      * <p>只在宿主主进程调用（写账号数据的也只有主进程）。
      */
     public static synchronized void acquireHostLock() {
-        if (hostLock != null) {
+        if (hostLock != null || hostLockHeldByProcess) {
             return;
         }
         // 模块 App 恰好在这一瞬间做探测时会短暂占锁，重试几次即可
@@ -258,6 +264,16 @@ public class FileUtil {
                     hostLock = lock;
                     return;
                 }
+            } catch (OverlappingFileLockException e) {
+                // 本进程已持有（模块被重复注入或新旧类加载器并存）：按已持锁处理，不重试、不打堆栈
+                hostLockHeldByProcess = true;
+                if (raf != null) {
+                    try {
+                        raf.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                return;
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }
@@ -542,29 +558,6 @@ public class FileUtil {
         return logDirectoryPrivate;
     }
     
-    /** 模块（支付宝侧）日志目录：供钉钉侧读取 energy.log 做能量对账 */
-    public static File getAlipayLogDirectory() {
-        return LOG_DIRECTORY_FILE;
-    }
-
-    /** 读取输入流全部字节；失败返回 null（钉钉配置导入用） */
-    public static byte[] readAllBytes(InputStream inputStream) {
-        if (inputStream == null) {
-            return null;
-        }
-        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = inputStream.read(buf)) > 0) {
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-            return null;
-        }
-    }
-
     private static File getConfigDirectoryFile() {
         File configDir = new File(MAIN_DIRECTORY_FILE, "config");
         if (configDir.exists()) {
@@ -1372,6 +1365,50 @@ public class FileUtil {
         return result.toString();
     }
     
+    /** 写入原始字节（备份/还原 zip 内文件用），写入策略与 write2File 一致：先写临时文件再原子替换 */
+    public static boolean write2FileBytes(byte[] data, File f) {
+        if (data == null || f == null) {
+            return false;
+        }
+        if (f.exists() && !f.canWrite()) {
+            return false;
+        }
+        if (f.isDirectory()) {
+            f.delete();
+        }
+        File parent = f.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+        }
+        File tmpFile = new File(parent, f.getName() + ".tmp"
+                + android.os.Process.myPid() + "-" + Thread.currentThread().getId() + "-" + System.nanoTime());
+        boolean written = false;
+        boolean success = false;
+        try (FileOutputStream out = new FileOutputStream(tmpFile)) {
+            out.write(data);
+            out.flush();
+            written = true;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+        if (written) {
+            success = tmpFile.renameTo(f);
+            if (!success) {
+                try {
+                    java.nio.file.Files.move(tmpFile.toPath(), f.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    success = true;
+                } catch (Throwable t) {
+                    Log.printStackTrace(TAG, t);
+                }
+            }
+        }
+        if (!success && tmpFile.exists()) {
+            tmpFile.delete();
+        }
+        return success;
+    }
+
     public static boolean write2File(String s, File f) {
         // 只对"已存在"的文件做可写性检查：File.canWrite() 对不存在的路径恒为 false
         // （access() 返回 ENOENT），无条件检查会让所有新文件都写不出来并误报没有写入权限。

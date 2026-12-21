@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.mutableStateOf
 import io.github.daqinshihuang.sesame.BuildConfig
 import io.github.daqinshihuang.sesame.util.Log
@@ -32,6 +33,13 @@ data class UpdateState(
     val ignoredVersion: String? = null
 )
 
+/** 最近一次检查的结果，用于在关于页区分「没新版」与「没查成」 */
+data class UpdateCheckRecord(
+    val atMillis: Long,
+    val message: String,
+    val failed: Boolean
+)
+
 /**
  * 应用内更新状态机。
  *
@@ -42,6 +50,9 @@ object AppUpdateManager {
 
     val state = mutableStateOf(UpdateState())
     val dialogVisible = mutableStateOf(false)
+
+    /** 最近一次检查（含自动检查）的结果与时间，关于页据此显示「上次检查」 */
+    val lastCheck = mutableStateOf<UpdateCheckRecord?>(null)
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -56,6 +67,13 @@ object AppUpdateManager {
 
     @Volatile
     private var downloadHandle: UpdateDownloadHandle? = null
+
+    /** 上一次自动检查的时刻（elapsedRealtime），用于回前台时按间隔节流 */
+    @Volatile
+    private var lastAutoCheckAt = 0L
+
+    /** 回到前台补检查的最小间隔：低于这个值不重复请求 GitHub */
+    private const val AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000
 
     fun isAutoCheckEnabled(context: Context): Boolean =
         UpdatePreferences(context).autoCheckEnabled
@@ -87,6 +105,32 @@ object AppUpdateManager {
         val app = context.applicationContext
         val prefs = UpdatePreferences(app)
         if (!prefs.autoCheckEnabled) return
+        lastAutoCheckAt = SystemClock.elapsedRealtime()
+        startCheck(app, manual = false, onUpdateFound = onUpdateFound)
+    }
+
+    /**
+     * 回到前台时补一次静默检查（主线程）。
+     *
+     * 进程被系统缓存后再进入只走 onResume，不会重建 Activity；只在 onCreate 检查的话，这类设备永远看不到新版提示。
+     * 这里按 [AUTO_CHECK_INTERVAL_MS] 节流，并跳过已经弹出横幅或正在下载的状态，避免打扰。
+     */
+    fun maybeCheckOnResume(context: Context, onUpdateFound: () -> Unit) {
+        val app = context.applicationContext
+        if (!UpdatePreferences(app).autoCheckEnabled) return
+        if (checkInFlight) return
+        when (state.value.phase) {
+            UpdatePhase.AVAILABLE,
+            UpdatePhase.DOWNLOADING,
+            UpdatePhase.VERIFYING,
+            UpdatePhase.READY,
+            UpdatePhase.INSTALL_LAUNCHED,
+            UpdatePhase.ERROR_DOWNLOAD -> return
+            else -> Unit
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (lastAutoCheckAt != 0L && now - lastAutoCheckAt < AUTO_CHECK_INTERVAL_MS) return
+        lastAutoCheckAt = now
         startCheck(app, manual = false, onUpdateFound = onUpdateFound)
     }
 
@@ -295,6 +339,12 @@ object AppUpdateManager {
             mainHandler.post {
                 checkInFlight = false
                 manualRequested = false
+                val now = System.currentTimeMillis()
+                lastCheck.value = when (result) {
+                    is UpdateCheckResult.Found -> UpdateCheckRecord(now, "发现 v${result.info.version}", false)
+                    UpdateCheckResult.UpToDate -> UpdateCheckRecord(now, "已是最新版本", false)
+                    is UpdateCheckResult.Failed -> UpdateCheckRecord(now, result.message, true)
+                }
                 when (result) {
                     is UpdateCheckResult.Found -> {
                         val ignored = result.info.version == ignoredVersion

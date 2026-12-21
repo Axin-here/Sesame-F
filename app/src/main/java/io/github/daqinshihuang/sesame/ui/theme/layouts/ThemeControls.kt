@@ -67,10 +67,13 @@ internal val themeBrush:Brush @Composable get()=LocalHomeStyle.current.gradient
     val flat=style==HomeStyle.SEA || style==HomeStyle.DATE
     val sun=style==HomeStyle.SUN
     val shape=RoundedCornerShape(style.corner)
-    val ink=if(flat || sun) c.onBackground else Color.White
+    val ink=if(flat) c.onBackground else if(sun && !c.dark) c.onBackground else Color.White
     val fill=when {
         flat -> Modifier
-        sun -> Modifier.background(Brush.horizontalGradient(listOf(Color(0xFFFFDF88),Color(0xFFFFB958))),shape)
+        sun -> Modifier.background(Brush.horizontalGradient(
+            if(c.dark) listOf(Color(0xFF6B3A12),Color(0xFF4A2608))
+            else listOf(Color(0xFFFFDF88),Color(0xFFFFB958))
+        ),shape)
         else -> Modifier.background(themeBrush,shape)
     }
     Column(Modifier.fillMaxWidth().padding(bottom=12.dp).then(fill).padding(horizontal=if(flat) 1.dp else 16.dp,vertical=12.dp)) {

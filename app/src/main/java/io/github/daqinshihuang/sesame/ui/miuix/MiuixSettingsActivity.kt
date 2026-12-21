@@ -53,6 +53,7 @@ import io.github.daqinshihuang.sesame.data.ModelGroup
 import io.github.daqinshihuang.sesame.data.modelFieldExt.ChoiceModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.EmptyModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField
+import io.github.daqinshihuang.sesame.data.modelFieldExt.RiskThrottleModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectAndCountOneModelField
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField
@@ -193,15 +194,25 @@ private fun configExportFileName(context: Context, userId: String?): String {
 fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     val context = LocalContext.current
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    // 导出前由弹窗决定是否带上任务黑名单；默认带上，保持与以前一致的行为
+    var exportWithBlackList by remember { mutableStateOf(true) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         if (uri != null) {
             val file = ConfigPreload.getConfigFile(userId)
             try {
-                context.contentResolver.openOutputStream(uri)?.use { os ->
-                    file.inputStream().use { it.copyTo(os) }
+                var text = file.readText()
+                if (!exportWithBlackList) {
+                    text = ConfigV2.withoutTaskBlackList(text)
                 }
-                ToastUtil.show(context, "导出成功！")
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(text.toByteArray(Charsets.UTF_8))
+                }
+                ToastUtil.show(
+                    context,
+                    if (exportWithBlackList) "导出成功（含任务黑名单）" else "导出成功（不含任务黑名单）"
+                )
             } catch (e: Exception) {
                 ToastUtil.show(context, "导出失败！")
             }
@@ -220,12 +231,23 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 FileUtil.backupConfigV2BeforeWrite(userId ?: "")
                 FileUtil.backupConfigV2WithRolling(if (StringUtil.isEmpty(userId)) "默认" else userId!!)
                 if (!FileUtil.write2File(text, file)) throw IllegalStateException("write config failed")
-                if (!StringUtil.isEmpty(userId)) {
-                    HostBridge.send(context, "restart", userId, null, false)
-                }
                 Model.initAllModel()
                 ConfigPreload.prepare(userId)
-                ToastUtil.show(context, "导入成功！")
+                // 两个进程的可用主目录可能不同，先把整包推给宿主；宿主写入完成后会按本次
+                // 导入请求重载并执行，不再要求用户回首页重进，也不会抢在落盘前读取旧配置。
+                val appContext = context.applicationContext
+                val targetUserId = userId
+                Thread({
+                    val execute = !StringUtil.isEmpty(targetUserId)
+                    val pushed = HostBridge.pushConfigNow(appContext, targetUserId, execute)
+                    activity.runOnUiThread {
+                        ToastUtil.show(
+                            context,
+                            if (pushed) "导入成功，正在支付宝中生效"
+                            else "配置已保存，但支付宝未响应；请确认支付宝正在运行后重新导入"
+                        )
+                    }
+                }, "Sesame-ImportSync").start()
             } catch (e: Exception) {
                 ToastUtil.show(context, "导入失败！")
             }
@@ -260,7 +282,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     title = if (ConfigV2.isGlobalPage(userId)) "全局配置" else "配置设置",
                     onBack = { activity.saveAndFinish() },
                     onImport = { importLauncher.launch("*/*") },
-                    onExport = { exportLauncher.launch(configExportFileName(context, userId)) },
+                    onExport = { showExportDialog = true },
                     onClear = { showDeleteDialog = true },
                     actions = {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
@@ -342,6 +364,26 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+            }
+
+            if (showExportDialog) {
+                ConfirmDialog(
+                    title = "导出配置",
+                    text = "任务黑名单记录的是「哪些任务不做」。导入到别的账号后会沿用同一份跳过名单，可能一导入就跳过大量任务；只想迁移开关与参数时选「不含黑名单」。",
+                    confirmText = "含黑名单",
+                    onConfirm = {
+                        showExportDialog = false
+                        exportWithBlackList = true
+                        exportLauncher.launch(configExportFileName(context, userId))
+                    },
+                    secondaryText = "不含黑名单",
+                    onSecondary = {
+                        showExportDialog = false
+                        exportWithBlackList = false
+                        exportLauncher.launch(configExportFileName(context, userId))
+                    },
+                    onDismiss = { showExportDialog = false }
+                )
             }
 
             if (showDeleteDialog) {
@@ -451,6 +493,55 @@ private fun FieldItemBody(
         onFieldChanged?.invoke()
     }
     when {
+        // 秒杀静默：状态由静默记录驱动，开关不接受手动切换
+        field.type == "BOOLEAN" && field.code == "memberSecKillSilence" -> {
+            val context = LocalContext.current
+            // 以静默记录为准：记录过期（7 天已过）时开关自动回到关闭
+            var silent by remember(field.code, refreshKey) {
+                mutableStateOf(io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.isSilenced())
+            }
+            var taps by remember(field.code) { mutableStateOf(0) }
+            var lastTapAt by remember(field.code) { mutableStateOf(0L) }
+            var showCode by remember(field.code) { mutableStateOf(false) }
+            SwitchPreference(
+                title = field.name ?: "",
+                summary = if (silent)
+                    "已静默：" + io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.remainDays() + " 天内暂停积分秒杀"
+                else "未静默：秒杀成功后自动开启",
+                checked = silent,
+                onCheckedChange = {
+                    // 开关本身不接受手动切换，点击只累计次数；间隔超过 5 秒重新计数
+                    val now = System.currentTimeMillis()
+                    taps = if (now - lastTapAt > 5_000L) 1 else taps + 1
+                    lastTapAt = now
+                    if (taps >= 10) {
+                        taps = 0
+                        showCode = true
+                    }
+                }
+            )
+            if (showCode) {
+                InputCodeDialog(
+                    title = "解除秒杀静默",
+                    hint = "授权码",
+                    onDismiss = { showCode = false },
+                    onConfirm = { code ->
+                        if (io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
+                                .unlockWithCode(code)
+                        ) {
+                            silent = false
+                            field.setObjectValue(false)
+                            onFieldChanged?.invoke()
+                            ToastUtil.show(context, "已解除秒杀静默")
+                        } else {
+                            ToastUtil.show(context, "授权码不正确")
+                        }
+                        showCode = false
+                    }
+                )
+            }
+        }
+
         field.type == "BOOLEAN" -> {
             // 以字段编码为 key：行被复用/重排时不要沿用上一个字段的勾选状态
             var checked by remember(field.code) { mutableStateOf(field.value as? Boolean ?: false) }
@@ -554,6 +645,68 @@ private fun FieldItemBody(
         field.type == "EMPTY" -> {
             val emf = field as? EmptyModelField
             ArrowPreference(title = field.name ?: "", onClick = { emf?.clickRunner?.run() })
+        }
+
+        field.type == "RISK_THROTTLE" -> {
+            val rtf = field as? RiskThrottleModelField
+            val context = LocalContext.current
+            // 当前档位实时读取：调整后立刻刷新标题里的「当前 Lx」
+            var level by remember(field.code) { mutableStateOf(rtf?.currentLevel ?: 0) }
+            if (expandedFieldKey != fieldKey) {
+                expanded = false
+                expandedFieldKey = null
+            }
+            ArrowPreference(
+                title = "${field.name}（当前 L$level）",
+                summary = if (level > 0) {
+                    (0 until level).joinToString("、") { "L$it" } + " 可调整"
+                } else "当前满速，无需结束风控",
+                onClick = {
+                    expanded = !expanded
+                    expandedFieldKey = fieldKey
+                }
+            )
+            if (expanded) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    if (level <= 0) {
+                        Text(
+                            text = "当前未被降速，无需操作。",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    } else {
+                        // 只允许往下降：当前 L3 列出 0/1/2，当前 L2 列出 0/1，点选即生效
+                        (0 until level).forEach { target ->
+                            RadioButtonPreference(
+                                title = when (target) {
+                                    0 -> "L0 恢复满速"
+                                    1 -> "L1 轻度降速（间隔×1.5、批量3、重试1次）"
+                                    else -> "L2 中度降速（间隔×2.5、批量2、不重试、跳过剩余好友）"
+                                },
+                                selected = false,
+                                onClick = {
+                                    val applied = rtf?.applyLevel(target) ?: target
+                                    // 本进程改的是共享目录里的降档文件，宿主内存中的档位要经控制通道同步降，
+                                    // 否则本轮收能量仍按旧档位执行
+                                    HostBridge.send(
+                                        context, "forestThrottle",
+                                        rtf?.uid, null, target.toString(), false
+
+                                    )
+                                    level = rtf?.currentLevel ?: applied
+                                    expanded = false
+                                    ToastUtil.show(
+                                        context,
+                                        if (applied <= target) "已调整为 L$applied"
+                                        else "当前已是 L$applied，未做调整"
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         field.type == "LIST" -> {

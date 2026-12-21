@@ -51,11 +51,12 @@ public class BaseModel extends Model {
     @Getter
     private static final IntegerModelField.MultiplyIntegerModelField waitWhenException = new IntegerModelField.MultiplyIntegerModelField("waitWhenException", "异常等待时间(分钟)", 60, 0, 24 * 60, 60_000);
     @Getter
-    public static final IntegerModelField backupConfigDays = new IntegerModelField("backupConfigDays", "按天和修改备份配置保存数(滚动覆盖)", 5);
+    public static final IntegerModelField backupConfigDays = new IntegerModelField("backupConfigDays", "备份配置保存数", 5)
+            .setDescription("按天和按修改分别保留，超出后滚动覆盖");
     @Getter
     private static final SelectAndCountModelField rpcRequestList = new SelectAndCountModelField("rpcRequestList", "RPC请求列表及每日执行数(慎用)", new LinkedHashMap<>(), AlipayrpcRequest::getList, "请填写每日执行次数", 1, 100);
     @Getter
-    private static final SelectModelField rpcRequestTaskList= new SelectModelField("rpcRequestTaskList", "RPC可选任务列表(长按列表中的项仅移除用，内容需打开rpcResquest.json文件配置)", new LinkedHashSet<>(), AlipayrpcRequest::getList,"长按删除RPC列表项用");
+    private static final SelectModelField rpcRequestTaskList= new SelectModelField("rpcRequestTaskList", "RPC可选任务列表", new LinkedHashSet<>(), AlipayrpcRequest::getList,"长按仅移除列表项，请求内容在 rpcResquest.json 中配置");
     /** 链接任务单个每日最大执行次数（0 = 只收集不执行） */
     @Getter
     private static final IntegerModelField maxGameTaskSubmitPerDay = new IntegerModelField("maxGameTaskSubmitPerDay", "链接任务单个每日最大执行次数(0仅收集不执行)", 1, 0, 10);
@@ -64,6 +65,13 @@ public class BaseModel extends Model {
      */
     @Getter
     private static final SelectModelField miniGameTaskDisallowList = new SelectModelField("miniGameTaskDisallowList", "跳转任务 | 不允许执行列表(游戏、第三方)", new LinkedHashSet<>(), MiniGameTaskListMap::getOptions);
+    /**
+     * 接口凭证自动更新：打开对应页面时从请求头里留下新凭证（目前支持 3小时公益）。
+     * 默认开启，免去抓包工具；凭证值只存本地，不在设置页显示。
+     */
+    @Getter
+    private static final BooleanModelField autoCredentialUpdate = new BooleanModelField("autoCredentialUpdate", "自动更新接口凭证", true)
+            .setDescription("打开对应页面时自动更新凭证(如3小时公益)，无需抓包工具");
 
     public static boolean isMiniGameTaskDisallowed(String taskTitle, String listTitle) {
         return isMiniGameTaskDisallowed(taskTitle, "", listTitle);
@@ -121,6 +129,8 @@ public class BaseModel extends Model {
         modelFields.addField(rpcRequestTaskList);
         modelFields.addField(maxGameTaskSubmitPerDay);
         modelFields.addField(miniGameTaskDisallowList);
+        // 凭证自动更新放在基础配置最下面：默认开启，绝大多数人不用管
+        modelFields.addField(autoCredentialUpdate);
         // 多账号切换相关（自动切号、验证处理、账号限制）都是全局配置，
         // 已移到「多账号切换」统一设置页（AccountSwitchFields），不在基础分组里重复渲染
         return modelFields;

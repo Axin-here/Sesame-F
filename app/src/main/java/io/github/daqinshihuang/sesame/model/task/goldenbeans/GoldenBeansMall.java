@@ -8,6 +8,7 @@ import java.util.Map;
 import io.github.daqinshihuang.sesame.entity.AlipayGoldenBeansMallItem;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
+import io.github.daqinshihuang.sesame.util.TodayLedger;
 import io.github.daqinshihuang.sesame.util.idMap.GoldenBeansMallItemMap;
 
 /**
@@ -173,8 +174,11 @@ public final class GoldenBeansMall {
         try {
             int before = orderCount(interval);
             GoldenBeansSupport.pause(interval);
+            TodayLedger.estimate("提交商城兑换[" + name + "]，标价"
+                    + (cost >= 0 ? cost + "罐" : "未知") + "；以订单确认为准");
             JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.mallExchange(spuId, skuId));
             if (!GoldenBeansSupport.ok(jo)) {
+                TodayLedger.failure("商城兑换[" + name + "]：" + GoldenBeansSupport.describe(jo));
                 Log.goldenBeans("金豆商城🎁兑换失败[" + name + "]#" + GoldenBeansSupport.describe(jo));
                 return false;
             }
@@ -202,6 +206,12 @@ public final class GoldenBeansMall {
                     Log.record("金豆商城⚠️兑换未落单[" + name + "]#订单数未增加");
                     return false;
                 }
+            }
+            TodayLedger.actual("商城兑换商品", 1, "件", "[" + name + "]订单已确认"
+                    + (orderNo.isEmpty() ? "（订单数增加）" : "（" + orderNo + "）")
+                    + (cost >= 0 ? "，实耗" + cost + "罐" : "，消耗未返回"));
+            if (cost >= 0) {
+                TodayLedger.actual("商城消耗金豆罐", cost, "罐", null);
             }
             Log.goldenBeans("金豆商城🎁兑换[" + name + "]#花费[" + cost + "罐]#订单[" + orderNo + "]");
             Status.setIntFlagToday(FLAG_EXCHANGE_PREFIX + name, Status.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name) + 1);

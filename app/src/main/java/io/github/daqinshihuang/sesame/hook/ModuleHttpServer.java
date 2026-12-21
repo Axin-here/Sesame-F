@@ -52,6 +52,9 @@ public class ModuleHttpServer extends NanoHTTPD {
         register("/logs/list", new HostLogHandler(secretToken, "list"), "宿主日志列表");
         register("/logs/tail", new HostLogHandler(secretToken, "tail"), "宿主日志增量读取");
         register("/logs/clear", new HostLogHandler(secretToken, "clear"), "清空宿主日志");
+        // 今日概览：限停状态、模块最近执行、接口冷却、今日次数（只读快照）
+        register("/today", new HostReportHandler(secretToken), "今日概览快照");
+        register("/today/clearCooldown", new HostReportHandler(secretToken, "clearCooldown"), "清除接口冷却");
     }
     
     /** 注册路由，无描述 */

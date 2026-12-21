@@ -34,7 +34,7 @@ import java.util.Map;
  *     <li>{@link #param(String, String)}：厂商协议的差异参数（bgid 等）。</li>
  * </ol>
  *
- * <p>内置表按 2026-11-04 截获的 GameTask.js 静态表重建（{@code tableRev=gametask20261216u1}）：
+ * <p>内置表按 2026-11-04 截获的 GameTask.js 静态表重建（{@code tableRev=gametask20261221u1}）：
  * 应用名、版本、动作码与每次提交数量以 GameTask.js 为准；{@code gtGroup} 保留原始配置分组，
  * 厂商协议参数沿用原表。磁盘表缺少该版本标记时会先备份为 {@code .bak} 再用内置表重建。
  *
@@ -154,6 +154,7 @@ public final class MiniGameTaskTable {
             "2021004184670590|农场火柴人|0.2.2504281703.57|zuiqiangyingyu|nchcr_game_pass_every_1^1^通关/通过/闯关|gtGroup=zuiqiangyingyu;tableRev=gametask20261216u1;loginUrl=https://game.zuiqiangyingyu.net/common/alipay/login;submitUrl=https://game.zuiqiangyingyu.net/common/alipay/gameActionSubmit;loginMethod=GET;submitMethod=GET",
             "2021004148695291|打螺丝大师|0.2.2511181728.34|flysheeep|dlsds_game_pass_every_1^1^通关/通过/闯关|gtGroup=flysheeep;tableRev=gametask20261216u1;loginUrl=https://api.flysheeep.com/api/tapaway/get_ali_token;submitUrl=https://api.flysheeep.com/api/ali/ali_submit_v3;loginMethod=POST;submitMethod=POST",
             "2060170000375112|猪了个猪|0.2.2511181728.34|flysheeep|zlgz_game_pass_every_1^1^通关/通过/闯关|gtGroup=flysheeep;tableRev=gametask20261216u1;loginUrl=https://api.flysheeep.com/api/tapaway/get_ali_token;submitUrl=https://api.flysheeep.com/api/ali/ali_submit_v3;loginMethod=POST;submitMethod=POST",
+            "2021006190692125|奇幻果园|0.1.14|zhangwan|qhgy_game_dingdan_every_1^1^居民订单/居民/订单/顾客|gtGroup=zhangwan;tableRev=gametask20261221u1;gameId=2767;sid=21;pf=fruitzhangwanzfb;serverKey=fruit80ri*G;loginChannel=lianyun_senlin_leyuan;loginUrl=https://zyouapi.wozhangwan.com/ali_mini_sdk/auth/login;submitUrl=https://fruitzfb.jinzewenhua.com/cmd/japi.php;loginMethod=POST;submitMethod=POST",
             "2021004157677654|小鸡料理王|0.2.2608071935.8|moxigame|xjllw_game_hecheng_every_10^10^合成/合并|gtGroup=moxigame;tableRev=gametask20261216u1;loginUrl=https://txy-xj.moxigame.cn/cookking-b/api/role/login;submitUrl=https://txy-xj.moxigame.cn/cookking-b/api/alipay/redirect;loginMethod=POST;submitMethod=POST",
             "2021004138613197|农场对对碰|0.2.2601041522.28|dianli100|ncddp_game_match_every_5^5^对局/对战/比赛|gtGroup=dianli100;tableRev=gametask20261216u1;loginUrl=https://alifunc.dianli100.com/majiang/alipay/;submitUrl=https://alifunc.dianli100.com/majiang/alipay/;loginMethod=POST;submitMethod=POST;gameId=farm",
             "2021005111689183|会员欢乐消|0.2.2601041522.28|dianli100|ttddp_game_pass_every_1^1^通关/通过/闯关|gtGroup=dianli100;tableRev=gametask20261216u1;loginUrl=https://alifunc.dianli100.com/majiang/alipay/;submitUrl=https://alifunc.dianli100.com/majiang/alipay/;loginMethod=POST;submitMethod=POST;gameId=huiyuanhuanleixiao",
@@ -404,7 +405,7 @@ public final class MiniGameTaskTable {
     }
 
     /** 与 GameTask.js 最新分析结果对应的内置表版本；磁盘表缺少该标记时自动备份并重建。 */
-    private static final String TABLE_REVISION = "gametask20261216u1";
+    private static final String TABLE_REVISION = "gametask20261221u1";
 
     /** 磁盘表是否已包含本次 GameTask.js 分析结果的版本标记。 */
     private static boolean hasTableRevision(List<Game> games) {

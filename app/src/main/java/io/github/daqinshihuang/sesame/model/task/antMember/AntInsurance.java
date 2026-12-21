@@ -130,15 +130,42 @@ public class AntInsurance {
             JSONObject jSONObject = new JSONObject(AntInsuranceRpcCall.queryUserAccountInfo("INS_BLUE_BEAN"));
             String str2 = TAG;
             if (MessageUtil.checkSuccess(str2, jSONObject).booleanValue()) {
-                int i = jSONObject.getJSONObject("result").getInt("userCurrentPoint");
+                JSONObject result = jSONObject.optJSONObject("result");
+                /*
+                 * 服务端并非所有账号都带 userCurrentPoint：缺字段是正常的业务差异，
+                 * 以前直接 getInt 会抛 JSONException 并写一条异常栈，日志里看着像崩溃，这里静默跳过。
+                 */
+                if (result == null || !result.has("userCurrentPoint")) {
+                    return;
+                }
+                int i = result.optInt("userCurrentPoint", 0);
+                if (i <= 0) {
+                    return;
+                }
                 JSONObject jSONObject2 = new JSONObject(AntInsuranceRpcCall.beanExchangeDetail(str));
                 if (MessageUtil.checkSuccess(str2, jSONObject2).booleanValue()) {
-                    JSONObject jSONObject3 = jSONObject2.getJSONObject("result").getJSONObject("rspContext").getJSONObject("params").getJSONObject("exchangeDetail");
-                    String string = jSONObject3.getString("itemName");
-                    JSONObject jSONObject4 = jSONObject3.getJSONObject("itemExchangeConsultDTO");
-                    int i2 = jSONObject4.getInt("realConsumePointAmount");
-                    if (jSONObject4.getBoolean("canExchange") && i2 <= i && MessageUtil.checkSuccess(str2, new JSONObject(AntInsuranceRpcCall.beanExchange(str, i2))).booleanValue()) {
-                        Log.other("蚂蚁保障🛡️安心豆兑换[" + string + "]#消耗[" + i2 + "安心豆]");
+                    /*
+                     * result → rspContext → params → exchangeDetail → itemExchangeConsultDTO 逐层 opt：
+                     * 服务端改结构或不下发某层都是正常业务差异，直取会抛 JSONException 写一整段栈，
+                     * 缺任何一层就静默跳过，日志里只留真正需要排查的异常。
+                     */
+                    JSONObject result2 = jSONObject2.optJSONObject("result");
+                    JSONObject rspContext = result2 == null ? null : result2.optJSONObject("rspContext");
+                    JSONObject params = rspContext == null ? null : rspContext.optJSONObject("params");
+                    JSONObject exchangeDetail = params == null ? null : params.optJSONObject("exchangeDetail");
+                    JSONObject consult = exchangeDetail == null
+                            ? null : exchangeDetail.optJSONObject("itemExchangeConsultDTO");
+                    if (consult == null) {
+                        return;
+                    }
+                    String itemName = exchangeDetail.optString("itemName", "");
+                    int cost = consult.optInt("realConsumePointAmount", 0);
+                    if (!consult.optBoolean("canExchange", false) || cost <= 0 || cost > i) {
+                        return;
+                    }
+                    if (MessageUtil.checkSuccess(str2,
+                            new JSONObject(AntInsuranceRpcCall.beanExchange(str, cost))).booleanValue()) {
+                        Log.other("蚂蚁保障🛡️安心豆兑换[" + itemName + "]#消耗[" + cost + "安心豆]");
                     }
                 }
             }

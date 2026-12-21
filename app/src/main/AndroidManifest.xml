@@ -14,12 +14,16 @@
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 13+ 模块自身通知权限；只声明并跳系统设置，不在启动时强制弹窗 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 应用内更新：下载并校验 APK 后交给系统安装器，仍需用户在系统里允许「安装未知应用」 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- 钉钉保活：开机后拉起钉钉 -->
+    <!-- 云备份：开机后补排每日备份闹钟 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 云备份：后台上传期间持短时 WakeLock，避免屏幕熄灭后上传被打断 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 整点秒杀：整点前用精确闹钟唤醒模块 App，再把宿主拉到前台 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!--
       配置写在 /sdcard/Android/media/<宿主包名>/ 下：
       · Android 11+ 只需要 MANAGE_EXTERNAL_STORAGE（PermissionUtil 也只检查 isExternalStorageManager）
@@ -40,7 +44,6 @@
     <!-- 好友统计里点好友要先把支付宝切到前台（否则宿主进程的页面跳转会被后台启动限制拦截） -->
     <queries>
         <package android:name="com.eg.android.AlipayGphone" />
-        <package android:name="com.alibaba.android.rimet" />
     </queries>
 
     <!-- 用户主动配置的 http:// 自定义 AI 端点也需要可用；仍建议在 AI 配置中优先使用 HTTPS。 -->
@@ -126,7 +129,21 @@
             android:resizeableActivity="true"
             tools:targetApi="n" />
 
+        <activity
+            android:name=".ui.miuix.MiuixTodayActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            tools:targetApi="n" />
+
         <!-- 云备份触发：每日闹钟（本地令牌校验）、宿主任务结束请求（配对令牌校验）、开机补排 -->
+        <receiver
+            android:name=".ui.SecKillWakeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.github.daqinshihuang.sesame.seckill.wake" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".ui.CloudBackupReceiver"
             android:exported="true">
@@ -155,16 +172,6 @@
 
         <activity
             android:name=".ui.miuix.MiuixLogSettingsActivity"
-            android:exported="false"
-            android:resizeableActivity="true" />
-
-        <activity
-            android:name=".ui.miuix.MiuixDdSettingsActivity"
-            android:exported="false"
-            android:resizeableActivity="true" />
-
-        <activity
-            android:name=".ui.miuix.MiuixDdGroupsActivity"
             android:exported="false"
             android:resizeableActivity="true" />
 
@@ -208,19 +215,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/provider_paths" />
         </provider>
-
-        <!-- 钉钉保活：开机与定时闹钟拉起 -->
-        <receiver
-            android:name=".dingtalk.DdAutoRecoveryReceiver"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="com.alibaba.android.rimet.sesame.dd.recovery" />
-            </intent-filter>
-        </receiver>
 
         <!-- 支付宝保活：系统闹钟由模块进程静态接收器接住，再转发/拉起支付宝主进程，避免进程被杀后闹钟落空 -->
         <receiver

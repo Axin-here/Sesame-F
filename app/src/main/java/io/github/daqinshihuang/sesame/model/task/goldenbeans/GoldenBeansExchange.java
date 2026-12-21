@@ -4,6 +4,7 @@ import org.json.JSONObject;
 
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
+import io.github.daqinshihuang.sesame.util.TodayLedger;
 
 /**
  * 金豆兑换处理：两个入口共用 {@code goldenbean.manureExchange}，农场入口消耗肥料、炼金入口消耗芝麻粒。
@@ -47,6 +48,8 @@ public final class GoldenBeansExchange {
             int remainQuota = info.optInt("remainQuota", 0);
             // 农场入口费:豆汇率，当前为1:1；显式乘入与芝麻粒路径保持一致
             int beanReward = info.optInt("beanReward", 1);
+            TodayLedger.snapshot("农场可兑肥料", currentManure + "g");
+            TodayLedger.snapshot("换豆剩余额度", remainQuota + "豆");
 
             if (!farmOpened || !pageOpened || !taobaoBinding) {
                 Log.i(GoldenBeansSupport.TAG, "金豆换豆⚠️资格未满足#跳过");
@@ -77,8 +80,10 @@ public final class GoldenBeansExchange {
             }
 
             GoldenBeansSupport.pause(interval);
+            TodayLedger.estimate("肥料换豆请求" + reserved + "豆；请求量不是实际到账");
             JSONObject exchangeResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.exchangeBean(reserved));
             if (!GoldenBeansSupport.ok(exchangeResponse)) {
+                TodayLedger.failure("肥料换豆：" + GoldenBeansSupport.describe(exchangeResponse));
                 Log.goldenBeans("金豆换豆⚠️失败[" + GoldenBeansSupport.describe(exchangeResponse) + "]");
                 return;
             }
@@ -87,8 +92,15 @@ public final class GoldenBeansExchange {
                 Log.goldenBeans("金豆换豆⚠️响应缺少有效到账信息#不记录额度");
                 return;
             }
+            int manureCost = exchangeResponse.optInt("manureCost", -1);
+            TodayLedger.actual("兑换获得金豆", beanDelta, "豆", "肥料兑换：请求" + reserved
+                    + "豆，实际到账" + beanDelta + "豆，"
+                    + (manureCost >= 0 ? "实耗" + manureCost + "g肥料" : "服务端未返回肥料消耗"));
+            if (manureCost >= 0) {
+                TodayLedger.actual("兑换消耗肥料", manureCost, "g", null);
+            }
             Log.goldenBeans("金豆换豆🌱请求[" + reserved + "豆]消耗["
-                    + exchangeResponse.optInt("manureCost", -1) + "肥料]#获得[" + beanDelta + "豆]");
+                    + manureCost + "肥料]#获得[" + beanDelta + "豆]");
             Status.setIntFlagToday(FLAG_MANURE_AMOUNT, exchangedToday + beanDelta);
             GoldenBeansSupport.pause(interval);
             goldenbeansRpcCall.pull("JAR_INFO", "EXCHANGE_MANURE", "TASK_LIST");
@@ -124,6 +136,8 @@ public final class GoldenBeansExchange {
             int minExchangeAmount = info.optInt("minExchangeAmount", 0);
             int remainQuota = info.optInt("remainQuota", 0);
             int exchangedToday = Status.getIntFlagToday(FLAG_SESAME_BEAN_AMOUNT);
+            TodayLedger.snapshot("炼金芝麻粒余额", currentManure + "粒");
+            TodayLedger.snapshot("炼金换豆剩余额度", remainQuota + "豆");
 
             // 服务端可兑换金豆：剩余额度 / 当前芝麻粒可换 / 有效芝麻粒可换 三者最小值，再按用户下限与单日上限收敛
             long serverLimit = Math.min((long) remainQuota,
@@ -151,9 +165,11 @@ public final class GoldenBeansExchange {
 
             int exchangeBeanAmount = (int) Math.min(available, Integer.MAX_VALUE);
             GoldenBeansSupport.pause(interval);
+            TodayLedger.estimate("芝麻粒换豆请求" + exchangeBeanAmount + "豆；请求量不是实际到账");
             JSONObject exchangeResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.exchangeBeanOf(
                     GoldenBeansEntry.ALCHEMY.bizType, GoldenBeansEntry.ALCHEMY.source, exchangeBeanAmount));
             if (!GoldenBeansSupport.ok(exchangeResponse)) {
+                TodayLedger.failure("芝麻粒换豆：" + GoldenBeansSupport.describe(exchangeResponse));
                 Log.goldenBeans("金豆芝麻粒换豆⚠️失败[" + GoldenBeansSupport.describe(exchangeResponse) + "]");
                 return;
             }
@@ -164,6 +180,13 @@ public final class GoldenBeansExchange {
             }
             // 豆已换出：先记当日额度再回查。原先放在回查之后，回查失败即不记额度 → 会重复换豆/超单日上限
             Status.setIntFlagToday(FLAG_SESAME_BEAN_AMOUNT, exchangedToday + beanDelta);
+            int sesameCost = exchangeResponse.optInt("manureCost", -1);
+            TodayLedger.actual("炼金获得金豆", beanDelta, "豆", "芝麻粒兑换：请求" + exchangeBeanAmount
+                    + "豆，实际到账" + beanDelta + "豆，"
+                    + (sesameCost >= 0 ? "实耗" + sesameCost + "粒" : "服务端未返回芝麻粒消耗"));
+            if (sesameCost >= 0) {
+                TodayLedger.actual("兑换消耗芝麻粒", sesameCost, "粒", null);
+            }
 
             GoldenBeansSupport.pause(interval);
             JSONObject syncResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.pullOf(
@@ -174,6 +197,9 @@ public final class GoldenBeansExchange {
                 return;
             }
             JSONObject afterInfo = syncResponse.optJSONObject("manureExchangeInfo");
+            if (afterInfo != null && afterInfo.has("currentManure")) {
+                TodayLedger.snapshot("炼金芝麻粒余额", afterInfo.optInt("currentManure") + "粒");
+            }
             Log.goldenBeans("金豆芝麻粒换豆🌾请求[" + exchangeBeanAmount + "]消耗["
                     + exchangeResponse.optInt("manureCost", -1) + "芝麻粒]#获得[" + beanDelta + "豆]"
                     + "剩余芝麻粒["

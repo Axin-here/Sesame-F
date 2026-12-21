@@ -16,8 +16,6 @@ import android.os.Handler
 import android.os.Looper
 
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
-import io.github.daqinshihuang.sesame.dingtalk.DdConfigV2
-import io.github.daqinshihuang.sesame.dingtalk.DdStatistics
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
@@ -118,7 +116,9 @@ import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import kotlinx.coroutines.launch
 import androidx.compose.ui.window.Dialog
 import kotlin.math.roundToInt
+import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
+import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
 import androidx.compose.material.icons.rounded.*
 
 /** 全 App 共享的滑块模式状态：普通 Java 字段无法触发 Compose 重组，切换必须走这里。 */
@@ -132,13 +132,28 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
     val settingsScroll = rememberScrollState()
 
     val openThemes = { context.startActivity(Intent(context, io.github.daqinshihuang.sesame.ui.miuix.MiuixThemeActivity::class.java)) }
-    val themeName = ThemePrefs.activeTheme.name
+    val activeTheme = ThemePrefs.activeTheme
+    val themeName = activeTheme.name
     LaunchedEffect(activity.statisticsVersion) { recordDay(activity, snapshot(activity)) }
-    val colors = CrystalColors(native == HomeStyle.SEA, native.accent, style = native)
+    val appDark = LocalHostThemeStyle.current?.dark ?: isAppInDarkMode(context)
+    val darkPalette = remember(activeTheme, appDark) {
+        if (appDark) resolveThemePalette(activeTheme.tokens, true) else null
+    }
+    val colors = remember(native, appDark, darkPalette) {
+        CrystalColors(
+            dark = appDark || native == HomeStyle.SEA,
+            primary = if (appDark && darkPalette != null) darkPalette.selectedGreen else native.accent,
+            style = native,
+            darkPalette = darkPalette
+        )
+    }
     CompositionLocalProvider(LocalHomeStyle provides native, LocalCrystal provides colors) {
     val style = CrystalTheme.colorScheme.style
-    val wash = style?.wash ?: Aqua.wash(CrystalTheme.colorScheme.dark)
-    val hideDock = listOf("home", "logs", "config", "settings")[selectedTab] in ThemePrefs.activeTheme.navHideOn
+    val bgPath = remember(activeTheme, appDark) {
+        if (appDark) activeTheme.backgroundDarkFile()?.absolutePath else null
+    }
+    val wash = if (appDark) Aqua.wash(true) else style?.wash ?: Aqua.wash(CrystalTheme.colorScheme.dark)
+    val hideDock = listOf("home", "logs", "config", "settings")[selectedTab] in activeTheme.navHideOn
     val floatingNav = io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass.floatingNavEnabled
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -173,10 +188,9 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
                         Modifier
                             .fillMaxSize()
                             .layerBackdrop(cardBackdrop)
-                            .drawBehind {
-                                drawRect(wash)
-                            }
-                    ) {  }
+                    ) {
+                        CompatThemeBackground(bgPath, wash, pageBackground, Modifier.fillMaxSize())
+                    }
                 }
                 Box(
                     Modifier
@@ -187,9 +201,7 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
                         )
                 ) {
                     // 每个标签页都要在内容采样层内绘制底色，空日志页也保留玻璃环境光。
-                    Box(Modifier.fillMaxSize().drawBehind {
-                        drawRect(wash)
-                    })
+                    CompatThemeBackground(bgPath, wash, pageBackground, Modifier.fillMaxSize())
 
                     Box(Modifier.fillMaxSize().reveal(selectedTab to themeName)) {
                     ThemeSectionFontScale(listOf("home", "logs", "config", "settings")[selectedTab]) {
@@ -228,7 +240,7 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
                 }
                 // 两种布局共用原生液态导航，开关只决定悬浮间距和底部承托面。
                 if (hideDock) ThemeManagerEscapeChip(
-                    theme = ThemePrefs.activeTheme,
+                    theme = activeTheme,
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
                 )
                 if (!hideDock) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -385,22 +397,10 @@ fun StatisticsTable(activity: MiuixMainActivity) {
 /** 单个账号（或合计）的统计表：行=项目、列=今日/本月/今年 */
 @Composable
 private fun StatisticsGrid(statistics: Statistics) {
-    // 钉钉贴贴统计是全局单文件（不分账号），三列直接取日/月/年的贴收、贴送
-    val dd = remember { runCatching { DdStatistics.load() }.getOrDefault(DdStatistics.INSTANCE) }
-    val ddOf: (TimeType, Boolean) -> Int = { timeType, received ->
-        val period = when (timeType) {
-            TimeType.DAY -> dd.day
-            TimeType.MONTH -> dd.month
-            TimeType.YEAR -> dd.year
-        }
-        if (received) period.received else period.sent
-    }
     val rows: List<Pair<String, (TimeType) -> Int>> = listOf(
         "收" to { t -> statistics.dataOf(t, DataType.COLLECTED) },
         "帮" to { t -> statistics.dataOf(t, DataType.HELPED) },
         "浇" to { t -> statistics.dataOf(t, DataType.WATERED) },
-        "贴收" to { t -> ddOf(t, true) },
-        "贴送" to { t -> ddOf(t, false) },
         "被水" to { t -> statistics.dataOf(t, DataType.WATEREDCOUNT) },
         "浇水" to { t -> statistics.dataOf(t, DataType.WATERINGCOUNT) }
     )
@@ -673,7 +673,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
     // 同一时间只允许展开一行
     var revealedUid by remember { mutableStateOf<String?>(null) }
 
-    CrystalHeader("配置", "支付宝与钉钉 · 共 ${items.size - 1} 个账号", Icons.Rounded.Tune)
+    CrystalHeader("配置", "支付宝 · 共 ${items.size - 1} 个账号", Icons.Rounded.Tune)
     SmallTitle("支付宝", items.size-1, Icons.Rounded.AccountBalanceWallet)
     CardColumn {
         // 全局配置：只存「在这里改过」的字段，账号开启「使用全局配置」后按「账号为底 + 全局覆盖」生效
@@ -716,29 +716,6 @@ fun ConfigTab(activity: MiuixMainActivity) {
             }
         }
     }
-    // 钉钉（贴贴）：与支付宝同结构；没有钉钉账号配置时只显示「默认」
-    val ddUsers = remember { runCatching { DdConfigV2.listUserIds() }.getOrDefault(emptyList<String>()) }
-    SmallTitle("钉钉", ddUsers.size, Icons.Rounded.Send)
-    CardColumn {
-        ArrowPreference(
-            title = "默认",
-            summary = if (ddUsers.isEmpty()) "尚未读取到钉钉账号，仅默认配置可用" else null,
-            onClick = { context.startActivity(Intent(context, MiuixDdSettingsActivity::class.java)) }
-        )
-        ddUsers.forEach { uid ->
-            ArrowPreference(
-                title = uid,
-                onClick = {
-                    context.startActivity(
-                        Intent(context, MiuixDdSettingsActivity::class.java).apply {
-                            putExtra(MiuixDdSettingsActivity.EXTRA_USER_ID, uid)
-                        }
-                    )
-                }
-            )
-        }
-    }
-    Spacer(Modifier.height(16.dp))
 
     pendingDelete?.let { target ->
         val display = if (target.third.isNullOrBlank()) target.second else "${target.second}（${target.third}）"

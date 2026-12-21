@@ -25,6 +25,9 @@ public final class AlipayAlarmRecoveryReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         try {
+            // 拉起事件写进模块运行日志：此前只打系统 logcat，用户没有 adb 就完全看不到，
+            // 导致「支付宝被谁反复拉起」始终缺证据
+            io.github.daqinshihuang.sesame.util.Log.record("保活⏰闹钟恢复触发，开始转发执行指令并拉起支付宝");
             String nonce = intent == null ? null : intent.getStringExtra("nonce");
             // 1) 转发执行指令：支付宝进程还活着时，由其动态接收器校验 nonce 并执行本定时点任务
             Intent forward = new Intent(ApplicationHook.ACTION_ALARM_EXECUTE);
@@ -45,7 +48,11 @@ public final class AlipayAlarmRecoveryReceiver extends BroadcastReceiver {
                     "com.alipay.android.msp.core.component.CertPayReceiver",
                     "com.alipay.android.app.pay.certpay"));
             KeepAliveHelper.wake(context, ALIPAY_PACKAGE, targets,
-                    message -> android.util.Log.i(TAG, message));
+                    message -> {
+                        android.util.Log.i(TAG, message);
+                        // 同步进模块日志：拉起方式（广播/ Activity /服务）是定位重启风暴的关键证据
+                        io.github.daqinshihuang.sesame.util.Log.record("保活⏰" + message);
+                    });
             // 3) 拉起后尝试启动支付宝电源保活服务：触发模块 Service.onCreate 初始化链路，
             //    让任务在进程被拉起后尽快补跑（非导出或后台受限则静默降级为上面的广播拉起）
             try {

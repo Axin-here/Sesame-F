@@ -388,7 +388,10 @@ public class ConfigV2 {
                 JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migrateModelConfigJson(json));
                 String formatted = INSTANCE.toSaveStr();
                 // 全局页/全局模式账号：内存里是叠加了覆盖层的结果，不能回写进底层文件（会把覆盖项固化）
-                if (!globalOverlay && formatted != null && !formatted.equals(json)) {
+                // 仅缩进/键顺序不同时不回写、不备份：界面与宿主序列化格式不同，
+                // 否则每次加载都会反复打印“格式化配置”，但用户数据其实完全没有变化。
+                if (!globalOverlay && formatted != null && !formatted.equals(json)
+                        && !JsonUtil.isSameData(json, formatted)) {
                     // 回写允许改格式、也允许清掉代码里已删除的废弃键；其余数据差异一律保留磁盘原文
                     Set<String> knownPaths = INSTANCE.collectKnownFieldPaths();
                     // 字段上下限等元数据由代码决定，恢复别版本配置后天然不同，不能据此永久拒绝回写
@@ -469,6 +472,61 @@ public class ConfigV2 {
         // 记下本次同步到的文本，供 save() 判断磁盘是否被别的进程改过
         lastSyncedText = configV2File != null && configV2File.exists() ? FileUtil.readFromFile(configV2File) : null;
         return INSTANCE;
+    }
+
+    /**
+     * 导出前去掉「任务黑名单」字段。
+     * <p>黑名单记的是「哪些任务不做」，跨账号使用时通常不该跟着走：新账号会沿用旧账号的
+     * 跳过名单，把任务静默滤掉，表现就像「导入后什么都不做」。开关与参数仍然照常导出。
+     */
+    public static String withoutTaskBlackList(String json) {
+        try {
+            JsonNode root = JsonUtil.copyMapper().readTree(json);
+            if (!(root instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode map = root.get("modelFieldsMap");
+            if (!(map instanceof ObjectNode)) {
+                return json;
+            }
+            Set<String> codes = taskBlackListFieldCodes();
+            if (codes.isEmpty()) {
+                return json;
+            }
+            java.util.Iterator<java.util.Map.Entry<String, JsonNode>> models = map.fields();
+            while (models.hasNext()) {
+                JsonNode modelFields = models.next().getValue();
+                if (modelFields instanceof ObjectNode) {
+                    ((ObjectNode) modelFields).remove(codes);
+                }
+            }
+            return root.toString();
+        } catch (Throwable t) {
+            // 过滤失败时宁可整份导出，也不要让用户拿到半份配置
+            Log.printStackTrace(TAG + " withoutTaskBlackList", t);
+            return json;
+        }
+    }
+
+    /** 任务黑名单字段：名称里带「黑名单」的选项字段（如「会员任务 | 黑名单列表」） */
+    private static Set<String> taskBlackListFieldCodes() {
+        Set<String> codes = new java.util.HashSet<>();
+        try {
+            for (Model model : Model.getModelList()) {
+                if (model == null) {
+                    continue;
+                }
+                for (ModelField<?> field : model.getFields().values()) {
+                    String name = field == null ? null : field.getName();
+                    if (name != null && name.contains("黑名单")) {
+                        codes.add(field.getCode());
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + " taskBlackListFieldCodes", t);
+        }
+        return codes;
     }
 
     /**

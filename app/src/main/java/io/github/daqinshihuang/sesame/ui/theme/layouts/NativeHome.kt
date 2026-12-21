@@ -26,13 +26,13 @@ import java.time.*
 import kotlinx.coroutines.*
 
 private val bold=FontWeight.Bold
-private val tools=listOf("多号切换","定时任务","好友统计","扩展功能","账号排序","钉钉群","日志开关","使用说明","主题管理","运行日志","账号管理","关于应用")
+private val tools=listOf("多号切换","定时任务","好友统计","扩展功能","账号排序","云备份","日志开关","使用说明","主题管理","运行日志","账号管理","关于应用")
 private val symbols=listOf(Icons.Outlined.People,Icons.Outlined.Schedule,Icons.Outlined.BarChart,Icons.Outlined.Extension,
-    Icons.Outlined.Sort,Icons.Outlined.Groups,Icons.Outlined.Description,Icons.Outlined.MenuBook,Icons.Outlined.Palette,
+    Icons.Outlined.Sort,Icons.Outlined.Cloud,Icons.Outlined.Description,Icons.Outlined.MenuBook,Icons.Outlined.Palette,
     Icons.Outlined.Article,Icons.Outlined.Person,Icons.Outlined.Info)
 private val screens=listOf(MiuixAccountSwitchActivity::class.java,MiuixTaskScheduleActivity::class.java,
     MiuixFriendStatsActivity::class.java,MiuixExtensionsActivity::class.java,MiuixAccountOrderActivity::class.java,
-    MiuixDdGroupsActivity::class.java,MiuixLogSettingsActivity::class.java,MiuixUserGuideActivity::class.java)
+    MiuixCloudBackupActivity::class.java,MiuixLogSettingsActivity::class.java,MiuixUserGuideActivity::class.java)
 private val candy=listOf(0xFF3977FC,0xFFFF9139,0xFF13B990,0xFF8C68ED,0xFF388DF3,0xFF27A8DD,0xFFF3A325,0xFF5373ED)
 private val ringColors=listOf(Color(0xFF009F76),Color(0xFF87C132),Color(0xFFFFA333))
 private val scheme @Composable get()=CrystalTheme.colorScheme
@@ -269,10 +269,15 @@ internal fun NativeHomeContent(
     val rise=entrance(versionKey,90)
     val week=List(7) { today.minusDays(6L-it) }
     val peak=week.maxOf { days[it]?.collected ?: 0 }.coerceAtLeast(1)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(listOf(Color(0xFFFFDD7A),Color(0xFFFFAD47)))).padding(16.dp)) {
+    val dark=scheme.dark
+    val heroStart=if(dark) Color(0xFF6B3A12) else Color(0xFFFFDD7A)
+    val heroEnd=if(dark) Color(0xFF4A2608) else Color(0xFFFFAD47)
+    val sunInk=if(dark) Color(0xFFFFF1CA) else Color(0xFF57330A)
+    val todayBar=if(dark) Color(0xFFFFE08A) else Color(0xFF352718)
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(listOf(heroStart,heroEnd))).padding(16.dp)) {
         Column {
             Label("今日收取",13);Amount(v?.collected)
-            Hint("帮收 "+v?.helped.display()+"     浇水 "+v?.watered.display()+"     "+v?.times.display("次"),Color(0xFF57330A))
+            Hint("帮收 "+v?.helped.display()+"     浇水 "+v?.watered.display()+"     "+v?.times.display("次"),sunInk)
             Gap(12)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom) {
                 week.forEach { day ->
@@ -280,7 +285,7 @@ internal fun NativeHomeContent(
                     Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
                         Box(Modifier.fillMaxWidth().height((if(n==null) 2 else 5+(43f*n/peak).toInt()).dp)
                             .graphicsLayer { transformOrigin=TransformOrigin(.5f,1f);scaleY=rise.value }
-                            .round(if(day==today) Color(0xFF352718) else Color.White.copy(.64f),5))
+                            .round(if(day==today) todayBar else Color.White.copy(.64f),5))
                         Gap(4);Label(if(day==today)"今" else "一二三四五六日"[day.dayOfWeek.value-1].toString(),11)
                     }
                 }
@@ -351,8 +356,14 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     }
     Gap()
     @Composable fun tile(i:Int,color:Color,modifier:Modifier,desc:String="") {
-        val ink=if(i==0) Color.White else Color(0xFF352659)
-        Column(modifier.reveal(i,70+i*12).round(color,20).bounce {go(i)}.padding(14.dp),verticalArrangement=Arrangement.SpaceBetween) {
+        val dark=scheme.dark
+        val tileColor=when {
+            !dark -> color
+            i==0 -> Color(0xFF4E3A9E)
+            else -> scheme.surfaceContainer
+        }
+        val ink=if(dark) scheme.onBackground else if(i==0) Color.White else Color(0xFF352659)
+        Column(modifier.reveal(i,70+i*12).round(tileColor,20).bounce {go(i)}.padding(14.dp),verticalArrangement=Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                 Icon(symbols[i],null,Modifier.size(22.dp),ink)
                 Icon(Icons.Outlined.ArrowForward,null,Modifier.size(15.dp),ink.copy(.75f))
@@ -439,7 +450,7 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     Row(horizontalArrangement=Arrangement.spacedBy(9.dp)) {
         repeat(3) { i ->
             val ink=if(i==0) Color.White else scheme.onBackground
-            Column(Modifier.weight(1f).round(if(i==0) Color(0xFF104C44) else Color.White).bounce { go(i) }.padding(12.dp)) {
+            Column(Modifier.weight(1f).round(if(i==0) Color(0xFF104C44) else if(scheme.dark) scheme.surfaceContainer else Color.White).bounce { go(i) }.padding(12.dp)) {
                 Icon(symbols[i],null,Modifier.size(22.dp),if(i==0) Color(0xFF9EF9C1) else scheme.primary)
                 Gap();Label(tools[i],13,ink);Hint(listOf("管理账号","查看安排","查看排行")[i],ink.copy(.7f))
             }
@@ -454,7 +465,7 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     }
     if(edit) Dialog(onDismissRequest={edit=false}) {
         var fields by remember { mutableStateOf(goals.map { it.toString() }) }
-        Column(Modifier.round(Color.White).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.round(if(scheme.dark) scheme.surfaceContainer else Color.White).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Label("每日目标",18)
             labels.forEachIndexed { i,s ->
                 Hint("$s (g)")
@@ -479,7 +490,7 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     val offset=first.dayOfWeek.value-1
     val start=first.minusDays(offset.toLong())
     val accent=scheme.primary
-    Column(Modifier.fillMaxWidth().round(Color(0xFFFFFEFA),20)) {
+    Column(Modifier.fillMaxWidth().round(if(scheme.dark) scheme.surfaceContainer else Color(0xFFFFFEFA),20)) {
         Row(Modifier.fillMaxWidth().background(accent).padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
             Text("${month.monthValue} 月   ${month.year}",Modifier.weight(1f),fontWeight=bold,color=Color.White,fontSize=18.sp)
             Icon(Icons.Outlined.ChevronLeft,"上月",Modifier.size(40.dp).bounce {selected=selected.minusMonths(1)}.padding(9.dp),Color.White)
@@ -496,7 +507,11 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
                         Box(Modifier.weight(1f).height(35.dp).bounce {selected=date},contentAlignment=Alignment.Center) {
                             val highlight by androidx.compose.animation.core.animateFloatAsState(if(active) 1f else 0f,androidx.compose.animation.core.spring(.54f,440f),label="日期选中")
                             Box(Modifier.size(31.dp).graphicsLayer { scaleX=.93f+.07f*highlight;scaleY=scaleX }.background(accent.copy(alpha=highlight.coerceIn(0f,1f)),CircleShape),contentAlignment=Alignment.Center) {
-                                Label(date.dayOfMonth.toString(),13,when {active->Color.White;date>today || date.month!=month.month -> Color(0xFFABA399);else ->scheme.onBackground})
+                                Label(date.dayOfMonth.toString(),13,when {
+                                    active->Color.White
+                                    date>today || date.month!=month.month -> if(scheme.dark) scheme.onSurfaceVariantSummary.copy(alpha=.45f) else Color(0xFFABA399)
+                                    else ->scheme.onBackground
+                                })
                             }
                             if(date in days && !active) Box(Modifier.align(Alignment.BottomCenter).size(4.dp).background(accent,CircleShape))
                         }

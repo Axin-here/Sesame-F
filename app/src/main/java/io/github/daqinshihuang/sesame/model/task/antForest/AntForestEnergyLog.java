@@ -31,8 +31,7 @@ import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 /**
  * 支付宝侧能量明细日志：分页拉取能量动态，按天写入 LOG 目录的 energy.yyyy-MM-dd.log。
  *
- * <p>移植自 GR AntForestV2.recordEnergyDynamic。写入文件同时供钉钉侧
- * DdEnergyLogSync/DdEnergySummary 对账读取，因此行格式与 GR 保持一致：
+ * <p>移植自 GR AntForestV2.recordEnergyDynamic。行格式与 GR 保持一致，便于互通：
  * 时间 | 能量g | bizType | 说明 | 昵称 | UID。
  *
  * <p>翻页时一旦翻到已写入的记录即停止（接口按时间倒序），写入按"时间+能量+类型+说明"去重。
