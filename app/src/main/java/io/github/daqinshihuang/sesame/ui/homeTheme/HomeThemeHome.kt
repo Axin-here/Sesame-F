@@ -1,13 +1,10 @@
 package io.github.daqinshihuang.sesame.ui.homeTheme
 
-import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,21 +31,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.BuildConfig
+import io.github.daqinshihuang.sesame.ui.miuix.hasUpdateState
+import io.github.daqinshihuang.sesame.ui.miuix.liquidGlassCardBrush
 import io.github.daqinshihuang.sesame.ui.miuix.MiuixAccountSwitchActivity
 import io.github.daqinshihuang.sesame.ui.miuix.MiuixCloudBackupActivity
 import io.github.daqinshihuang.sesame.ui.miuix.MiuixMainActivity
 import io.github.daqinshihuang.sesame.ui.miuix.MiuixTodayActivity
 import io.github.daqinshihuang.sesame.ui.miuix.StatisticsPage
+import io.github.daqinshihuang.sesame.update.AppUpdateManager
 import io.github.daqinshihuang.sesame.util.Statistics
 import io.github.daqinshihuang.sesame.util.Statistics.DataType
 import io.github.daqinshihuang.sesame.util.Statistics.TimeType
@@ -76,7 +75,7 @@ fun HomeThemeHome(
     val pages = activity.statisticsPages
     val total = pages.firstOrNull()
     val accounts = pages.drop(1)
-    val dark = isSystemInDarkTheme()
+    val dark = isHomeThemeDark()
     val colors = spec.colors(dark)
 
     Column(Modifier.fillMaxWidth()) {
@@ -111,7 +110,7 @@ private fun ThemeHeader(
     statistics: Statistics?
 ) {
     val context = LocalContext.current
-    val backdrop = rememberBackdrop(context, spec.backgroundPath(dark))
+    val backdrop = rememberHomeThemeBackdrop(spec.backgroundPath(dark))
     val shape = RoundedCornerShape(spec.cardRadius)
     Box(
         Modifier
@@ -177,11 +176,28 @@ private fun ThemeHeader(
                 HeaderMetric("今日帮收", statistics?.dataOf(TimeType.DAY, DataType.HELPED) ?: 0, colors.orange, colors)
                 HeaderMetric("今日浇水", statistics?.dataOf(TimeType.DAY, DataType.WATERINGCOUNT) ?: 0, colors.blue, colors)
             }
-            Text(
-                text = "${ViewAppInfo.getAppVersion()} (${BuildConfig.VERSION_CODE})",
-                style = MiuixTheme.textStyles.body2,
-                color = colors.textSecondary
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${ViewAppInfo.getAppVersion()} (${BuildConfig.VERSION_CODE})",
+                    style = MiuixTheme.textStyles.body2,
+                    color = colors.textSecondary,
+                    modifier = Modifier.weight(1f)
+                )
+                // 经典首页的「🔔 有新版」只在首页出现，套用主题后也必须保留，
+                // 否则主题用户完全看不到更新入口（设置页没有别的地方能触发检查更新弹窗）。
+                if (hasUpdateState.value) {
+                    Text(
+                        text = "🔔 有新版",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        modifier = Modifier
+                            .background(colors.cardTop.copy(alpha = 0.85f), RoundedCornerShape(percent = 50))
+                            .clickable { AppUpdateManager.openDialog(context) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -352,7 +368,7 @@ private fun ThemeShortcuts(spec: HomeThemeSpec, colors: HomeThemeColors, onSelec
         )
         val columns = spec.shortcutColumns.coerceIn(1, 3)
         if (columns == 1) {
-            items.forEach { item -> ShortcutRow(item, colors) }
+            items.forEach { item -> ShortcutRow(item, colors, spec.smallRadius) }
         } else {
             items.chunked(columns).forEach { rowItems ->
                 Row(
@@ -360,7 +376,7 @@ private fun ThemeShortcuts(spec: HomeThemeSpec, colors: HomeThemeColors, onSelec
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     rowItems.forEach { item ->
-                        ShortcutTile(item, colors, Modifier.weight(1f))
+                        ShortcutTile(item, colors, spec.smallRadius, Modifier.weight(1f))
                     }
                     // 末行不满时补空位，避免最后一块被拉伸成整行宽
                     repeat(columns - rowItems.size) {
@@ -373,16 +389,16 @@ private fun ThemeShortcuts(spec: HomeThemeSpec, colors: HomeThemeColors, onSelec
 }
 
 @Composable
-private fun ShortcutRow(item: ThemeShortcut, colors: HomeThemeColors) {
+private fun ShortcutRow(item: ThemeShortcut, colors: HomeThemeColors, radius: Dp) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(radius))
             .clickable { item.onClick() }
             .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ShortcutIcon(item, colors)
+        ShortcutIcon(item, radius)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(text = item.title, style = MiuixTheme.textStyles.headline1, color = colors.textPrimary)
@@ -393,15 +409,15 @@ private fun ShortcutRow(item: ThemeShortcut, colors: HomeThemeColors) {
 }
 
 @Composable
-private fun ShortcutTile(item: ThemeShortcut, colors: HomeThemeColors, modifier: Modifier = Modifier) {
+private fun ShortcutTile(item: ThemeShortcut, colors: HomeThemeColors, radius: Dp, modifier: Modifier = Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(radius))
             .background(colors.cardTop.copy(alpha = 0.55f))
             .clickable { item.onClick() }
             .padding(10.dp)
     ) {
-        ShortcutIcon(item, colors)
+        ShortcutIcon(item, radius)
         Spacer(Modifier.height(6.dp))
         Text(
             text = item.title,
@@ -415,11 +431,11 @@ private fun ShortcutTile(item: ThemeShortcut, colors: HomeThemeColors, modifier:
 }
 
 @Composable
-private fun ShortcutIcon(item: ThemeShortcut, colors: HomeThemeColors) {
+private fun ShortcutIcon(item: ThemeShortcut, radius: Dp) {
     Box(
         Modifier
             .size(32.dp)
-            .background(item.tint.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+            .background(item.tint.copy(alpha = 0.16f), RoundedCornerShape(radius / 2)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -431,7 +447,7 @@ private fun ShortcutIcon(item: ThemeShortcut, colors: HomeThemeColors) {
     }
 }
 
-/** 统一的卡片底：主题色 + 圆角 + 描边，材质（玻璃）仍由液态玻璃开关决定 */
+/** 统一的卡片底：先铺液态玻璃（关闭时是纯色），再叠主题色渐变，材质与配色各管一层 */
 @Composable
 private fun ThemeCard(
     spec: HomeThemeSpec,
@@ -443,25 +459,13 @@ private fun ThemeCard(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(colors.cardTop, colors.cardBottom)))
+            // 主题卡片的颜色带透明度（0xF2/0xE6 一类），叠在玻璃底上才能透出背景，
+            // 否则「材质由液态玻璃控制」只是句空话，开不开玻璃主题卡片都长一样
+            .background(liquidGlassCardBrush(), shape)
+            .background(Brush.verticalGradient(listOf(colors.cardTop, colors.cardBottom)), shape)
             .border(1.dp, colors.cardBorder, shape)
             .padding(16.dp)
     ) {
         content()
     }
 }
-
-/** 背景图从 assets 解码；文件缺失或解码失败时静默回退到渐变色 */
-@Composable
-private fun rememberBackdrop(context: Context, path: String?): ImageBitmap? =
-    remember(path) {
-        if (path.isNullOrEmpty()) {
-            null
-        } else {
-            runCatching {
-                context.assets.open(path).use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
-            }.getOrNull()
-        }
-    }

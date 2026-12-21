@@ -73,6 +73,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.daqinshihuang.sesame.entity.IdAndName
 import io.github.daqinshihuang.sesame.entity.KVNode
 import io.github.daqinshihuang.sesame.entity.MemberBenefit
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberGrabRules
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.MessageUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -191,7 +192,13 @@ fun SelectionEditContent(
     // 若每次重组都执行，还会让下游 filteredOptions 的 remember(options, ...) 缓存永久失效。
     val initialState = remember(modelCode, field.code) {
         @Suppress("UNCHECKED_CAST")
-        val baseOptions: List<IdAndName> = (smf?.expandValue ?: emptyList<Any>()) as List<IdAndName>
+        val baseOptions: List<IdAndName> = if (isMemberBenefitList) {
+            // 「权益列表」与「额外兑换」统一展示完整权益库；
+            // 直接取库，不再先跑一遍字段的候选提供者再把结果丢掉（避免进页时构造两遍几百个条目）
+            MemberBenefit.getAllList()
+        } else {
+            (smf?.expandValue ?: emptyList<Any>()) as List<IdAndName>
+        }
         val v = liveField.value
         val ids: Set<String> = when {
             liveField.type == "SELECT" -> (v as? Set<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
@@ -223,15 +230,8 @@ fun SelectionEditContent(
             else -> emptyMap()
         }
         // 「权益列表」与「额外兑换」都展示完整权益库，不再按是否限量区分；
-        // 已勾选但库中已不存在的商品也要补回候选，否则配置里还勾着，页面上却看不到。
-        val options = if (isMemberBenefitList) {
-            val all = MemberBenefit.getAllList()
-            val allIds = all.mapTo(mutableSetOf()) { it.id }
-            all + baseOptions.filter { it.id in ids && it.id !in allIds }
-        } else {
-            baseOptions
-        }
-        Triple(options, ids, initialCounts)
+        // 已勾选但库中已不存在的 id 保持原样写入配置，页面上看不到（与改动前一致）。
+        Triple(baseOptions, ids, initialCounts)
     }
     // 手动添加的条目（目前仅会员权益库）：追加进候选列表并自动勾选，退出时随勾选一起落盘
     var manualOptions by remember { mutableStateOf(listOf<IdAndName>()) }
@@ -272,6 +272,8 @@ fun SelectionEditContent(
     // 会员商品沿用账号行的左滑交互：同一时间只展开一行，点击删除后再确认
     var revealedBenefitId by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<IdAndName?>(null) }
+    // 「兑换」是真花钱/积分的操作：同一商品 3 秒内只放行一次，避免手滑连点重复提交兑换
+    val exchangeGuard = remember { mutableMapOf<String, Long>() }
 
     val filteredOptions = remember(options, searchQuery) {
         if (searchQuery.isBlank()) options
@@ -284,6 +286,18 @@ fun SelectionEditContent(
     }
 
     val lazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
+
+    /** 全选当前可见项（会员权益两页的可见列表就是整个权益库，数量可能上百）。 */
+    fun selectAllVisible() {
+        val added = filteredOptions.map { it.id }.filter { it !in sel }
+        sel = sel + added
+        var nextCounts = counts
+        added.forEach { id ->
+            if (id !in nextCounts) nextCounts = nextCounts + (id to (initialCounts[id] ?: defaultCount))
+        }
+        counts = nextCounts
+        dirty = true
+    }
 
     fun applyAndSave(): Boolean {
         // 始终以 ConfigV2.INSTANCE 中的字段为准，避免传入引用与单例不一致导致写入丢失。
@@ -405,6 +419,8 @@ fun SelectionEditContent(
     var searchExpanded by remember { mutableStateOf(false) }
     // 会员权益两个列表用弹窗搜索（与 Xu 版一致），其它列表仍用顶栏内联搜索
     var searchDialogVisible by remember { mutableStateOf(false) }
+    // 权益库「全选」前的确认（商品多时勾选全部等于让任务尝试兑换整个库）
+    var pendingSelectAll by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             if (searchExpanded) {
@@ -433,12 +449,13 @@ fun SelectionEditContent(
                             )
                         }
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = {
-                            val added = filteredOptions.map { it.id }.filter { it !in sel }
-                            sel = sel + added
-                            var nc = counts
-                            added.forEach { id -> if (id !in nc) nc = nc + (id to (initialCounts[id] ?: defaultCount)) }
-                            counts = nc
-                            dirty = true
+                            // 权益两页的全选等于把整个权益库都勾上，任务随后会逐个尝试兑换，
+                            // 数量多时先确认一次，避免误触把积分全花出去
+                            if (isMemberBenefitList && filteredOptions.size > 20) {
+                                pendingSelectAll = true
+                            } else {
+                                selectAllVisible()
+                            }
                         }) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 imageVector = Icons.Filled.SelectAll,
@@ -546,11 +563,16 @@ fun SelectionEditContent(
                                     dirty = true
                                 },
                                 onExchange = {
-                                    val displayName = MemberBenefitIdMap.getRealName(opt.id) ?: opt.name
-                                    if (!HostBridge.isPaired(activity)) {
+                                    val displayName = MemberBenefitIdMap.getRealName(opt.id)
+                                        ?: opt.name.substringBefore("（")
+                                    val now = System.currentTimeMillis()
+                                    if (now - (exchangeGuard[opt.id] ?: 0L) < 3_000L) {
+                                        ToastUtil.show(activity, "兑换请求已发送，请稍候")
+                                    } else if (!HostBridge.isPaired(activity)) {
                                         // 未配对时广播发不到宿主，先说明原因，避免用户以为点了没反应
                                         ToastUtil.show(activity, "尚未与支付宝配对：先打开支付宝让模块运行一次")
                                     } else {
+                                        exchangeGuard[opt.id] = now
                                         // 兑换要在宿主进程发 RPC，这里只投递请求，结果写会员日志
                                         HostBridge.send(activity, "memberExchange", userId, "grab", opt.id, false)
                                         ToastUtil.show(activity, "已请求兑换「$displayName」，结果见会员日志")
@@ -675,6 +697,18 @@ fun SelectionEditContent(
         )
     }
 
+    if (pendingSelectAll) {
+        ConfirmDialog(
+            title = "全选商品",
+            text = "将勾选当前列表全部 ${filteredOptions.size} 个商品，会员任务随后会依次尝试兑换，可能消耗大量积分或余额。确定继续？",
+            onConfirm = {
+                pendingSelectAll = false
+                selectAllVisible()
+            },
+            onDismiss = { pendingSelectAll = false }
+        )
+    }
+
     if (searchDialogVisible) {
         MemberBenefitSearchDialog(
             // 与截图一致：「会员积分 | 额外兑换(名称)」
@@ -775,10 +809,11 @@ private fun BenefitThumb(url: String?, modifier: Modifier = Modifier) {
             .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
         contentAlignment = Alignment.Center
     ) {
-        val image = bitmap
+        // 位图包装只在真正换图时创建一次：每次重组都调 asImageBitmap 会制造无谓分配
+        val image = remember(bitmap) { bitmap?.asImageBitmap() }
         if (image != null) {
             Image(
-                bitmap = image.asImageBitmap(),
+                bitmap = image,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -787,15 +822,23 @@ private fun BenefitThumb(url: String?, modifier: Modifier = Modifier) {
     }
 }
 
-/** 权益卡片的计价文案：「19999积分 + 1元」/「99积分」/「1元」。 */
+/** 权益卡片的计价文案：「19999积分 + 1元 · 10点」/「99积分」/「1元」。 */
 private fun benefitPriceText(benefitId: String): String {
     val point = MemberBenefitIdMap.getPoint(benefitId)
     val yuan = MemberBenefitIdMap.getYuan(benefitId)
-    return when {
+    val price = when {
         point.isNotEmpty() && yuan.isNotEmpty() -> "${point}积分 + ${yuan}元"
         point.isNotEmpty() -> "${point}积分"
         yuan.isNotEmpty() -> "${yuan}元"
         else -> ""
+    }
+    // 卡片不再显示带价格的展示名，开抢整点要单独补回来，否则权益列表看不出哪些是 10/20 点秒杀
+    val hour = MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(benefitId))
+    return when {
+        price.isEmpty() && hour <= 0 -> ""
+        hour <= 0 -> price
+        price.isEmpty() -> "${hour}点"
+        else -> "$price · ${hour}点"
     }
 }
 
@@ -834,7 +877,9 @@ private fun BenefitCardRow(
 ) {
     val shape = RoundedCornerShape(20.dp)
     val scheme = MiuixTheme.colorScheme
-    val rawName = MemberBenefitIdMap.getRealName(option.id) ?: option.name
+    // 候选项的 name 可能仍是「名称（19999积分 + 1元 · 10点）」的展示名，兜底时要先去掉括号后缀，
+    // 否则卡片上会同时出现名称里的价格和下面的价格行
+    val rawName = MemberBenefitIdMap.getRealName(option.id) ?: option.name.substringBefore("（")
     Row(
         modifier = Modifier
             .fillMaxWidth()

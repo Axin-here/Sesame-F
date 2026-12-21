@@ -21,6 +21,7 @@ import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeCatalog
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeHome
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeSpec
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeStore
+import io.github.daqinshihuang.sesame.ui.homeTheme.isHomeThemeDark
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Image
@@ -28,7 +29,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
@@ -593,14 +593,20 @@ fun MainScreen(activity: MiuixMainActivity) {
     val homeTheme = HomeThemeStore.current(context)
     // 选中主题时页面底色跟着主题走，否则主题背景与纯色底会割裂成两块；
     // 只在首页生效，日志/配置/设置继续用原来的底色，符合「主题只接管首页」
-    val themedBackground = homeTheme?.colors(isSystemInDarkTheme())?.background
+    val homeDark = isHomeThemeDark()
+    val themedBackground = homeTheme?.colors(homeDark)?.background
     val pageBackground = if (selectedTab == 0 && themedBackground != null) {
         themedBackground
     } else {
         MiuixTheme.colorScheme.surface
     }
-    val pageAccent = MiuixTheme.colorScheme.primary
-    // 主题背景可能比默认底色深得多（如深海极光的浅色档本身就是深蓝），
+    // 首页光带的强调色也跟随主题，否则雾紫/深海主题下会冒出界面默认的紫色光带
+    val pageAccent = if (selectedTab == 0 && homeTheme != null) {
+        homeTheme.colors(homeDark).accent
+    } else {
+        MiuixTheme.colorScheme.primary
+    }
+    // 主题背景可能比默认底色深得多（例如各主题的深色档），
     // 系统栏图标要跟着底色亮度走，否则会出现「深色底 + 深色图标」看不见的情况
     val window = (context as? Activity)?.window
     LaunchedEffect(pageBackground) {

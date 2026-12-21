@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.os.Bundle
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,12 +31,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeBlock
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeCatalog
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeColors
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeSpec
 import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeStore
+import io.github.daqinshihuang.sesame.ui.homeTheme.isHomeThemeDark
+import io.github.daqinshihuang.sesame.ui.homeTheme.rememberHomeThemeBackdrop
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -62,6 +66,8 @@ class MiuixHomeThemeActivity : MiuixBaseActivity() {
 private fun HomeThemeScreen(activity: MiuixHomeThemeActivity) {
     val context = activity
     var currentId by remember { mutableStateOf(HomeThemeStore.currentId(context)) }
+    // 预览跟随当前生效的深浅档（应用内「跟随系统/深色模式」而不是只看系统）
+    val dark = isHomeThemeDark()
 
     Scaffold(
         topBar = {
@@ -88,6 +94,7 @@ private fun HomeThemeScreen(activity: MiuixHomeThemeActivity) {
                 subtitle = "保持现有首页，不套主题",
                 colors = null,
                 spec = null,
+                dark = dark,
                 selected = currentId == HomeThemeCatalog.DEFAULT_ID,
                 onSelect = {
                     HomeThemeStore.setCurrentId(context, HomeThemeCatalog.DEFAULT_ID)
@@ -99,8 +106,9 @@ private fun HomeThemeScreen(activity: MiuixHomeThemeActivity) {
                 ThemeOptionRow(
                     title = spec.name,
                     subtitle = "${spec.author} · 快捷 ${spec.shortcutColumns} 列",
-                    colors = spec.colors(darkMode = false),
+                    colors = spec.colors(dark),
                     spec = spec,
+                    dark = dark,
                     selected = currentId == spec.id,
                     onSelect = {
                         HomeThemeStore.setCurrentId(context, spec.id)
@@ -111,7 +119,7 @@ private fun HomeThemeScreen(activity: MiuixHomeThemeActivity) {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "主题自带浅色与深色两套配色，跟随系统深色模式自动切换；背景图随包内置，不产生额外下载。",
+                text = "主题自带浅色与深色两套配色，跟随「跟随系统设置 / 深色模式」开关切换；背景图随包内置，不产生额外下载。",
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
@@ -125,6 +133,7 @@ private fun ThemeOptionRow(
     subtitle: String,
     colors: HomeThemeColors?,
     spec: HomeThemeSpec?,
+    dark: Boolean,
     selected: Boolean,
     onSelect: () -> Unit
 ) {
@@ -145,7 +154,7 @@ private fun ThemeOptionRow(
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ThemeThumb(colors = colors, spec = spec)
+        ThemeThumb(colors = colors, spec = spec, dark = dark)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -170,9 +179,9 @@ private fun ThemeOptionRow(
     }
 }
 
-/** 缩略图：按主题自己的配色与顺序画几块占位，保证预览和实际首页一致 */
+/** 缩略图：按主题自己的配色、背景图与顺序画几块占位，保证预览和实际首页一致 */
 @Composable
-private fun ThemeThumb(colors: HomeThemeColors?, spec: HomeThemeSpec?) {
+private fun ThemeThumb(colors: HomeThemeColors?, spec: HomeThemeSpec?, dark: Boolean) {
     val c = colors ?: HomeThemeColors(
         background = Color(0xFFF5F5F5),
         cardTop = Color(0xF2FFFFFF),
@@ -190,6 +199,8 @@ private fun ThemeThumb(colors: HomeThemeColors?, spec: HomeThemeSpec?) {
         HomeBlock.HEADER, HomeBlock.STATS, HomeBlock.ACCOUNTS, HomeBlock.SHORTCUTS
     )
     val columns = spec?.shortcutColumns ?: 3
+    // 带上背景图：四套主题的底色接近，只看色块很难分辨，预览必须和头区用的是同一张图
+    val backdrop = rememberHomeThemeBackdrop(spec?.backgroundPath(dark))
     Box(
         Modifier
             .width(64.dp)
@@ -197,6 +208,14 @@ private fun ThemeThumb(colors: HomeThemeColors?, spec: HomeThemeSpec?) {
             .clip(RoundedCornerShape(10.dp))
             .background(Brush.verticalGradient(listOf(c.background, c.cardBottom)))
     ) {
+        if (backdrop != null) {
+            Image(
+                bitmap = backdrop,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
         Column(
             Modifier.fillMaxSize().padding(5.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)

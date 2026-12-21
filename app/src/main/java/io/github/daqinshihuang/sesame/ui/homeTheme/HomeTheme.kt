@@ -1,9 +1,20 @@
 package io.github.daqinshihuang.sesame.ui.homeTheme
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.daqinshihuang.sesame.data.AppConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 首页区块：主题只决定这些块的先后顺序，不引入第二套布局代码。
@@ -169,21 +180,23 @@ object HomeThemeCatalog {
             purple = color("#FF7B61D9")
         ),
         dark = HomeThemeColors(
-            background = color("#FF0D1827"),
-            cardTop = color("#FF19293C"),
-            cardBottom = color("#FF122238"),
+            // 深色档必须留在紫色系：之前照抄了深海极光的藏青配色，
+            // 连背景图都和 sea-dark 完全一样，两套主题在深色下看起来就是同一套。
+            background = color("#FF141022"),
+            cardTop = color("#FF241A38"),
+            cardBottom = color("#FF1A1230"),
             cardBorder = color("#33FFFFFF"),
-            textPrimary = color("#FFEEF7FF"),
-            textSecondary = color("#FFBDCBDB"),
-            accent = color("#FFADCFFF"),
+            textPrimary = color("#FFF3EDFF"),
+            textSecondary = color("#FFCFC4E6"),
+            accent = color("#FFB9A6FF"),
             green = color("#FF8CE8B0"),
             orange = color("#FFFFB38A"),
-            blue = color("#FFADCFFF"),
+            blue = color("#FFA9B8FF"),
             purple = color("#FFC4B2FF")
         )
     )
 
-    /** 深海极光：芝麻粒-X，快捷入口单列、账号卡在统计之前 */
+    /** 深海极光：芝麻粒-X，快捷入口单列、账号卡在统计之前；浅色档是浅青海面，深色档是深海 */
     private val sea = HomeThemeSpec(
         id = "sx-sea",
         name = "深海极光",
@@ -195,17 +208,17 @@ object HomeThemeCatalog {
         backgroundLight = "homeTheme/sea-light.png",
         backgroundDark = "homeTheme/sea-dark.png",
         light = HomeThemeColors(
-            background = color("#FF0D1827"),
-            cardTop = color("#FF19293C"),
-            cardBottom = color("#FF122238"),
-            cardBorder = color("#E6FFFFFF"),
-            textPrimary = color("#FFEEF7FF"),
-            textSecondary = color("#FFBDCBDB"),
-            accent = color("#FF68EEDB"),
+            background = color("#FFEAF9FC"),
+            cardTop = color("#F2FFFFFF"),
+            cardBottom = color("#E6DDF3F8"),
+            cardBorder = color("#CCFFFFFF"),
+            textPrimary = color("#FF13404E"),
+            textSecondary = color("#FF3D6A78"),
+            accent = color("#FF0E9BB0"),
             green = color("#FF2F9E5B"),
             orange = color("#FFED7B3B"),
-            blue = color("#FF68EEDB"),
-            purple = color("#FF7B61D9")
+            blue = color("#FF1C8FB8"),
+            purple = color("#FF6A79D9")
         ),
         dark = HomeThemeColors(
             background = color("#FF0D1827"),
@@ -246,3 +259,58 @@ object HomeThemeStore {
     /** 未选择主题（经典首页）时返回 null */
     fun current(context: Context): HomeThemeSpec? = HomeThemeCatalog.byId(currentId(context))
 }
+
+/**
+ * 首页主题的深浅档判定。
+ *
+ * <p>必须与 MiuixBaseActivity.isDarkTheme() 同源：应用里有独立的「跟随系统设置 / 深色模式」开关，
+ * 如果这里直接看系统，用户手动关掉跟随系统并开启深色模式后，界面变深、首页主题却仍停在浅色档，
+ * 首页会与其余页面颜色不一致。
+ */
+@Composable
+fun isHomeThemeDark(): Boolean =
+    if (AppConfig.INSTANCE.followSystem != false) {
+        isSystemInDarkTheme()
+    } else {
+        AppConfig.INSTANCE.darkMode == true
+    }
+
+/** 背景图缓存：4 套主题最多 8 张，数量固定，不进 LruCache 也不会无限增长 */
+private val backdropCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+
+/** 解码宽度上限：主题头区最高 184dp，1080px 足够覆盖 3x 屏，再大只是白占内存 */
+private const val BACKDROP_MAX_WIDTH = 1080
+
+/**
+ * 读取主题背景图（assets）。
+ *
+ * <p>随包素材最大 1440×3168（芝麻树），直接 decodeStream 会在组合线程上分配十几 MB 位图，
+ * 首页首次进入必然掉帧甚至 OOM；改成 IO 线程 + 降采样，并按路径缓存一份供头区与预览复用。
+ */
+@Composable
+fun rememberHomeThemeBackdrop(path: String?): ImageBitmap? {
+    val context = LocalContext.current
+    val state = produceState(initialValue = path?.let { backdropCache[it] }, path) {
+        val target = path
+        // 切换主题/深浅档时先清成新路径对应的缓存值，避免旧图停留一帧
+        value = target?.let { backdropCache[it] }
+        if (target == null || value != null) {
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) { decodeBackdrop(context, target) }
+    }
+    return state.value
+}
+
+private fun decodeBackdrop(context: Context, path: String): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.assets.open(path).use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= BACKDROP_MAX_WIDTH) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    context.assets.open(path).use { stream ->
+        BitmapFactory.decodeStream(stream, null, options)?.asImageBitmap()
+    }?.also { backdropCache[path] = it }
+}.getOrNull()
