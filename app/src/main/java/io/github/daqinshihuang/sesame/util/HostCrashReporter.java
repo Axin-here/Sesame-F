@@ -65,10 +65,39 @@ public final class HostCrashReporter {
         }
         pw.println("----------------------------------------");
         pw.flush();
+        String text = sw.toString();
         // 崩溃路径上不走 Log 类：它受日志开关与初始化状态影响，可能把唯一的证据丢掉
-        File file = new File(dir, "crash." + day + ".log");
+        appendTo(new File(dir, "crash." + day + ".log"), text);
+        // 同时并进「异常日志」当前分段：模块 App 的日志页能直接看、直接分享，不用翻文件管理器
+        mirrorToErrorLog(dir, time, text);
+    }
+
+    /** 追加到最新的 error 分段；没有分段就只留 crash 文件，不自行创建（命名规则归 Log 管） */
+    private static void mirrorToErrorLog(File dir, String time, String text) {
+        try {
+            File[] segments = dir.listFiles((d, name) -> name.startsWith("error.") && name.endsWith(".log"));
+            if (segments == null || segments.length == 0) {
+                return;
+            }
+            File latest = null;
+            for (File segment : segments) {
+                if (latest == null || segment.lastModified() > latest.lastModified()) {
+                    latest = segment;
+                }
+            }
+            if (latest == null) {
+                return;
+            }
+            // 行首时间与查看器的解析格式一致：HH:mm:ss.SSS TAG: 内容
+            String head = time.substring(11) + " ERROR: 宿主崩溃(未捕获异常)，堆栈如下";
+            appendTo(latest, head + "\n" + text);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void appendTo(File file, String text) {
         try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file, true), StandardCharsets.UTF_8)) {
-            writer.write(sw.toString());
+            writer.write(text);
         } catch (Throwable ignored) {
         }
     }
