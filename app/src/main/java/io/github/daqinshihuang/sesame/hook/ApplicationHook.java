@@ -4432,23 +4432,30 @@ public class ApplicationHook {
     }
 
     /**
-     * 注册 XRiver 页面的验证码处理器：高版本先用拼图方案（截图+缺口识别+拖动）自动过验证，
-     * 处理期间先让路，避免“滑动到底”把拼图拖坏；拼图失败后自动回调本地滑动逻辑。
+     * 注册 XRiver 页面的明确滑块文案处理器；已有拼图任务期间先让路，避免手势互相干扰。
+     * 普通 H5 页面没有验证特征时不进入处理链，也不再按页面类型做被动图像扫描。
      */
     private void registerPageCaptchaHandler() {
         try {
             enableWindowMonitoring(classLoader);
             final Captcha1Handler legacy = new Captcha1Handler();
             addHandler("com.alipay.mobile.nebulax.xriver.activity.XRiverActivity",
-                    (activity, root) -> {
-                        if (!FeatureFlagStore.isSlideCaptchaEnabled()) {
-                            return false;
+                    new SimplePageManager.ActivityFocusHandler() {
+                        @Override
+                        public boolean isApplicable(android.app.Activity activity, SimpleViewImage root) {
+                            // 普通 H5 也使用 XRiverActivity，不能仅凭页面类型就扫描或提示验证。
+                            // 拼图只由明确的验证 URL/弹窗启动；这里仅处理已有拼图任务或明确滑块文案。
+                            return FeatureFlagStore.isSlideCaptchaEnabled()
+                                    && (PuzzleCaptchaSolver.isHandling() || legacy.isApplicable(activity, root));
                         }
-                        if (PuzzleCaptchaSolver.isHandling()) {
-                            Log.i(TAG, "XRiver 拼图自动验证进行中，暂缓本地滑动");
-                            return true;
+
+                        @Override
+                        public boolean handleActivity(android.app.Activity activity, SimpleViewImage root) {
+                            if (PuzzleCaptchaSolver.isHandling()) {
+                                return true;
+                            }
+                            return legacy.handleActivity(activity, root);
                         }
-                        return legacy.handleActivity(activity, root);
                     });
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#注册页面验证处理器失败", t);

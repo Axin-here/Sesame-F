@@ -72,16 +72,8 @@ public abstract class BaseCaptchaHandler {
         if (findSlideText(root, false) != null) {
             return true;
         }
-        try {
-            // 文案可能尚未加载，但 Dialog/独立窗口已经出现，给它少量重试机会。
-            // 注意必须 >1：普通页面恒有 1 个候选窗口（截图实测候选窗口数=1），
-            // 用 >0 会把每个页面都当成验证页，每秒跑一次全量 xpath 扫描并刷「未找到滑动验证文本」。
-            if (SimplePageManager.getCandidateWindowCount() > 1) {
-                return true;
-            }
-        } catch (Throwable ignored) {
-            // 窗口状态不可读时继续检查 Activity 根视图。
-        }
+        // 只有明确文案才算滑块页。普通弹窗、权限框也会多出候选窗口，
+        // 不能只凭窗口数量进入验证处理，否则首页弹窗也会被报成「未找到滑动验证」。
         return hasCaptchaPageAnchor(root);
     }
 
