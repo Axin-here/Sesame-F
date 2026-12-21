@@ -73,9 +73,11 @@ import io.github.daqinshihuang.sesame.rpc.bridge.RpcBridge;
 import io.github.daqinshihuang.sesame.rpc.bridge.RpcVersion;
 import io.github.daqinshihuang.sesame.rpc.intervallimit.RpcIntervalLimit;
 import io.github.daqinshihuang.sesame.util.ClassUtil;
+import io.github.daqinshihuang.sesame.util.CredentialCapture;
 import io.github.daqinshihuang.sesame.util.DevicePerf;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
+import io.github.daqinshihuang.sesame.util.HostCrashReporter;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.NetworkUtil;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
@@ -1023,6 +1025,12 @@ public class ApplicationHook {
         } catch (Throwable t) {
             Log.err(TAG, "initSharedStorage err:", t);
         }
+        // 宿主崩溃证据捕获：只多写一份 crash 日志，原崩溃处理链保持不变
+        try {
+            HostCrashReporter.install();
+        } catch (Throwable t) {
+            Log.err(TAG, "HostCrashReporter install err:", t);
+        }
         try {
             alipayVersion = new AlipayVersion(context.getPackageManager()
                     .getPackageInfo(context.getPackageName(), 0).versionName);
@@ -1047,14 +1055,16 @@ public class ApplicationHook {
     /**
      * 延迟安装抓包 Hook：开关打开时模块 App 的 reloadConfig 会立即补装，不必重启支付宝；
      * 这里只负责「重启时开关本来就没关」的场景，并把安装挪出冷启动路径。
+     * <p>凭证自动更新是独立的轻量通道，与调试开关无关，必须始终安装，
+     * 否则调试关闭时（默认）凭证功能形同虚设。
      */
     private void scheduleDeferredCaptureHook() {
-        if (!miniDebugEnabled()) {
-            return;
-        }
         long delay = DevicePerf.deferredHookDelayMs(context);
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             try {
+                if (CredentialCapture.isEnabled()) {
+                    CredentialCapture.install(classLoader);
+                }
                 if (!miniDebugEnabled()) {
                     return;
                 }

@@ -39,7 +39,6 @@ import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.model.task.antGame.GameCaptureExtractor;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.daqinshihuang.sesame.util.ClassUtil;
-import io.github.daqinshihuang.sesame.util.CredentialCapture;
 import io.github.daqinshihuang.sesame.util.Log;
 
 /**
@@ -1605,17 +1604,7 @@ public final class MiniProgramCaptureHook {
         int vcCount = XposedBridge.hookAllMethods(webViewClass, "setWebViewClient", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam p) {
-                if (p.args == null || p.args.length == 0 || p.args[0] == null) {
-                    return;
-                }
-                // 凭证自动更新与调试开关无关：只读请求头，不注入 JS、不开调试
-                try {
-                    if (CredentialCapture.isEnabled()) {
-                        hookCredentialClient(p.args[0].getClass());
-                    }
-                } catch (Throwable ignored) {
-                }
-                if (!isDebugOn()) {
+                if (!isDebugOn() || p.args == null || p.args.length == 0 || p.args[0] == null) {
                     return;
                 }
                 // 延迟到宿主真正创建/配置 WebView 时再开启调试，避免 Android 9+ 子进程提前初始化 WebView 触发目录冲突
@@ -1637,46 +1626,6 @@ public final class MiniProgramCaptureHook {
 
         if (isDebugOn() && (vcCount > 0 || ccCount > 0)) {
             Log.debug("增强抓包hook已安装: " + className + "(vc=" + vcCount + ",cc=" + ccCount + ") 进程=" + hostProcessName);
-        }
-    }
-
-    // ==================== 7.1 接口凭证自动更新（只读请求头，不依赖调试开关） ====================
-
-    /**
-     * 给 WebViewClient 补挂 shouldInterceptRequest 监听：页面发出带凭证的请求时把请求头留给
-     * {@link CredentialCapture}。只读取参数，不改写返回值，业务链路完全不变。
-     */
-    private static void hookCredentialClient(Class<?> clientClass) {
-        String key = "CRED:" + clientClass.getName();
-        if (!hookedKeys.add(key)) {
-            return;
-        }
-        try {
-            XposedBridge.hookAllMethods(clientClass, "shouldInterceptRequest", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam p) {
-                    if (!CredentialCapture.isEnabled() || p.args == null || p.args.length < 2) {
-                        return;
-                    }
-                    try {
-                        Object request = p.args[1];
-                        // (WebView, String) 旧签名拿不到请求头，直接跳过
-                        if (request == null || request instanceof String) {
-                            return;
-                        }
-                        Object url = XHelpers.callMethod(request, "getUrl");
-                        Object headers = XHelpers.callMethod(request, "getRequestHeaders");
-                        if (url != null && headers instanceof Map) {
-                            @SuppressWarnings("unchecked")
-                            Map<String, String> map = (Map<String, String>) headers;
-                            CredentialCapture.onRequest(url.toString(), map);
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-            });
-        } catch (Throwable t) {
-            hookedKeys.remove(key);
         }
     }
 

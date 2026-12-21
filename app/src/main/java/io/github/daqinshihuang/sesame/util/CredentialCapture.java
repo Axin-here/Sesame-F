@@ -3,10 +3,14 @@ package io.github.daqinshihuang.sesame.util;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.daqinshihuang.sesame.data.TokenConfig;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
+import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
+import io.github.daqinshihuang.sesame.util.compat.XposedBridge;
 
 /**
  * 接口凭证自动更新：宿主页面发出的请求头里往往带着平台凭证（如淘宝 3小时公益的 csr-token），
@@ -42,11 +46,84 @@ public final class CredentialCapture {
     /** 各目标当天是否已提示过「待抓取」，避免每次失败都刷一条 */
     private static final Map<String, String> pendingDay = new ConcurrentHashMap<>();
 
+    /** 已 hook 的 WebViewClient 类，避免重复挂钩 */
+    private static final Set<String> hookedClients = ConcurrentHashMap.newKeySet();
+
+    private static final AtomicBoolean installed = new AtomicBoolean();
+
     static {
         TARGETS.add(new Target("3hours", "3小时公益", "m.3hours.taobao.com", "csr-token", "csr-uuid"));
     }
 
     private CredentialCapture() {
+    }
+
+    /**
+     * 独立安装轻量拦截通道。
+     * <p>不能挂在 MiniProgramCaptureHook 上：调试开关关闭时它整套都不安装，凭证功能会随之失效。
+     * 这里只 hook WebView 的 setWebViewClient，再在具体 WebViewClient 上监听 shouldInterceptRequest，
+     * 不开 WebView 调试、不注入 JS，与抓包功能完全无关。
+     */
+    public static void install(ClassLoader classLoader) {
+        if (classLoader == null || !installed.compareAndSet(false, true)) {
+            return;
+        }
+        hookWebView(classLoader, "android.webkit.WebView");
+        hookWebView(classLoader, "com.uc.webview.export.WebView");
+    }
+
+    private static void hookWebView(ClassLoader classLoader, String className) {
+        try {
+            Class<?> webViewClass = XHelpers.findClassIfExists(className, classLoader);
+            if (webViewClass == null) {
+                return;
+            }
+            XposedBridge.hookAllMethods(webViewClass, "setWebViewClient", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!isEnabled() || p.args == null || p.args.length == 0 || p.args[0] == null) {
+                        return;
+                    }
+                    hookClient(p.args[0].getClass());
+                }
+            });
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /** 只读 shouldInterceptRequest 的请求头，不改写返回值，业务链路不变 */
+    private static void hookClient(Class<?> clientClass) {
+        if (!hookedClients.add(clientClass.getName())) {
+            return;
+        }
+        try {
+            XposedBridge.hookAllMethods(clientClass, "shouldInterceptRequest", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    if (!isEnabled() || p.args == null || p.args.length < 2) {
+                        return;
+                    }
+                    try {
+                        Object request = p.args[1];
+                        // (WebView, String) 旧签名拿不到请求头，直接跳过
+                        if (request == null || request instanceof String) {
+                            return;
+                        }
+                        Object url = XHelpers.callMethod(request, "getUrl");
+                        Object headers = XHelpers.callMethod(request, "getRequestHeaders");
+                        if (url != null && headers instanceof Map) {
+                            @SuppressWarnings("unchecked")
+                            Map<String, String> map = (Map<String, String>) headers;
+                            onRequest(url.toString(), map);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            hookedClients.remove(clientClass.getName());
+        }
     }
 
     /** 总开关：默认开启，关闭后完全不读取任何请求头 */
