@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,12 +17,18 @@ import android.os.SystemClock
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
+import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeCatalog
+import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeHome
+import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeSpec
+import io.github.daqinshihuang.sesame.ui.homeTheme.HomeThemeStore
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
@@ -75,6 +82,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -164,6 +172,12 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
     /** 统计版本号：load / 广播刷新后自增,首页 StatisticsTable 订阅它来触发重组 */
     var statisticsVersion by mutableStateOf(0)
+
+    /**
+     * 首页主题版本号：从「首页主题」页返回时自增，让首页立刻按新主题重组。
+     * <p>主题只存在 SharedPreferences 里，不订阅它就得多等一次其它状态变化才生效。
+     */
+    var homeThemeVersion by mutableStateOf(0)
 
     private val handler = Handler(Looper.getMainLooper())
     private var isClick = false
@@ -350,6 +364,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 首页主题可能刚从选择页改过：自增让首页重组，不必等其它状态变化
+        homeThemeVersion++
         // 界面与副作用共用同一份判断：同意状态若在运行期被改变，界面随之退回门禁页
         agreed = Agreement.isAccepted()
         // 未同意协议前不产生任何副作用：不配对宿主、不探测激活状态、不刷统计
@@ -572,8 +588,32 @@ fun MainScreen(activity: MiuixMainActivity) {
     val floatingNav = LiquidGlass.floatingNavEnabled
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val pageBackground = MiuixTheme.colorScheme.surface
+    // 订阅主题版本：从「首页主题」页返回后立刻换成新主题的底色
+    activity.homeThemeVersion
+    val homeTheme = HomeThemeStore.current(context)
+    // 选中主题时页面底色跟着主题走，否则主题背景与纯色底会割裂成两块；
+    // 只在首页生效，日志/配置/设置继续用原来的底色，符合「主题只接管首页」
+    val themedBackground = homeTheme?.colors(isSystemInDarkTheme())?.background
+    val pageBackground = if (selectedTab == 0 && themedBackground != null) {
+        themedBackground
+    } else {
+        MiuixTheme.colorScheme.surface
+    }
     val pageAccent = MiuixTheme.colorScheme.primary
+    // 主题背景可能比默认底色深得多（如深海极光的浅色档本身就是深蓝），
+    // 系统栏图标要跟着底色亮度走，否则会出现「深色底 + 深色图标」看不见的情况
+    val window = (context as? Activity)?.window
+    LaunchedEffect(pageBackground) {
+        if (window == null) {
+            return@LaunchedEffect
+        }
+        window.statusBarColor = pageBackground.toArgb()
+        val lightBars = pageBackground.luminance() >= 0.4f
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = lightBars
+            isAppearanceLightNavigationBars = lightBars
+        }
+    }
     // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
     val contentBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
@@ -674,7 +714,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                                 .padding(bottom = (if (floatingNav) 88.dp else 12.dp) + navBarInset)
                         ) {
                             when (selectedTab) {
-                                0 -> HomeTab(activity)
+                                0 -> HomeTab(activity, homeTheme) { selectedTab = it }
                                 2 -> ConfigTab(activity)
                                 3 -> SettingsTab(activity)
                             }
@@ -742,7 +782,16 @@ private fun DrawScope.drawGlassBackdropBands(active: Boolean, pageBackground: Co
 }
 
 @Composable
-fun HomeTab(activity: MiuixMainActivity) {
+fun HomeTab(
+    activity: MiuixMainActivity,
+    homeTheme: HomeThemeSpec? = null,
+    onSelectTab: (Int) -> Unit = {}
+) {
+    // 选中内置主题时整页交给主题渲染器；默认（经典）继续走下面原有首页，互不影响
+    if (homeTheme != null) {
+        HomeThemeHome(activity, homeTheme, onSelectTab)
+        return
+    }
     val context = LocalContext.current
     // 订阅 Compose state：onServiceBind / 状态广播到达时会自动重组刷新首页状态
     val activated = activity.uiRunType == RunType.MODEL
@@ -1614,6 +1663,11 @@ fun SettingsTab(activity: MiuixMainActivity) {
         ArrowPreference(
             title = "云端备份",
             onClick = { context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java)) }
+        )
+        ArrowPreference(
+            title = "首页主题",
+            summary = HomeThemeCatalog.byId(HomeThemeStore.currentId(context))?.name ?: "经典（默认）",
+            onClick = { context.startActivity(Intent(context, MiuixHomeThemeActivity::class.java)) }
         )
     }
     Spacer(Modifier.height(16.dp))
