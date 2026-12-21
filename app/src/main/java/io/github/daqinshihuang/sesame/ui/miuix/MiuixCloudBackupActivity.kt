@@ -2,21 +2,35 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,12 +43,15 @@ import io.github.daqinshihuang.sesame.util.WebDavClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.window.Dialog
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -42,66 +59,112 @@ import java.util.Locale
 
 /**
  * 设置-功能-配置云备份。
- * <p>把任务配置、能量统计与每日统计快照打包上传到用户自己的 WebDAV（坚果云 / AList / 自建均可）。
- * 每日定时与任务结束后的自动触发由 [CloudBackupScheduler] 与宿主广播负责，本页只做配置与手动执行。
+ * <p>把任务配置、黑名单列表、WebDAV 设置、能量统计与每日统计快照打包上传到用户自己的 WebDAV（坚果云 / AList / 自建均可）。
+ * 定时与任务结束后的自动触发由 [CloudBackupScheduler] 与宿主广播负责，本页负责配置、手动备份与从云端按分类还原。
  */
 class MiuixCloudBackupActivity : MiuixBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setAppContent {
-            CloudBackupScreen(this)
+            CloudBackupRoot(this)
         }
     }
 }
 
 @Composable
-fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
+private fun CloudBackupRoot(activity: MiuixCloudBackupActivity) {
+    var screen by remember { mutableStateOf("main") }
+    if (screen == "restore") {
+        CloudBackupRestoreScreen(activity, onBack = { screen = "main" })
+    } else {
+        CloudBackupScreen(activity, onOpenRestore = { screen = "restore" })
+    }
+}
+
+@Composable
+fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var enabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupEnabled ?: false) }
     var afterTask by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupAfterTask ?: true) }
+    var scheduledEnabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupScheduledEnabled ?: true) }
     var url by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupUrl ?: "") }
     var username by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupUsername ?: "") }
     var password by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupPassword ?: "") }
     var remoteDir by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupRemoteDir ?: "sesame-backup") }
     var dailyTime by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupDailyTime ?: "23:30") }
-    var taskConfig by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupTaskConfig ?: true) }
+    var deviceName by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupDeviceName ?: "") }
+    var keepCountText by remember {
+        val keep = AppConfig.INSTANCE.cloudBackupKeepCount ?: 0
+        mutableStateOf(if (keep > 0) keep.toString() else "")
+    }
+    var globalConfig by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupGlobalConfig ?: true) }
+    var accountConfig by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupAccountConfig ?: true) }
+    var accountSelection by remember {
+        mutableStateOf(AppConfig.INSTANCE.cloudBackupAccountSelection ?: emptyMap())
+    }
+    var blacklist by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupBlacklist ?: true) }
+    var webdavSettings by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupWebdavSettings ?: false) }
     var statistics by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupStatistics ?: true) }
     var trend by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupTrend ?: true) }
     var busy by remember { mutableStateOf(false) }
     var lastResult by remember { mutableStateOf(lastResultText()) }
+    val accounts = remember { CloudBackupManager.listLocalAccounts() }
 
     /** 把界面上的值写回 appConfig.json 并重排定时，不做输入校验 */
     fun writeConfig() {
         val config = AppConfig.INSTANCE
         config.cloudBackupEnabled = enabled
         config.cloudBackupAfterTask = afterTask
+        config.cloudBackupScheduledEnabled = scheduledEnabled
         config.cloudBackupUrl = url.trim()
         config.cloudBackupUsername = username.trim()
         config.cloudBackupPassword = password
         config.cloudBackupRemoteDir = remoteDir.trim()
         config.cloudBackupDailyTime = dailyTime.trim()
-        config.cloudBackupTaskConfig = taskConfig
+        config.cloudBackupDeviceName = deviceName.trim()
+        config.cloudBackupKeepCount = keepCountText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+        config.cloudBackupGlobalConfig = globalConfig
+        config.cloudBackupAccountConfig = accountConfig
+        config.cloudBackupAccountSelection = accountSelection
+        config.cloudBackupBlacklist = blacklist
+        config.cloudBackupWebdavSettings = webdavSettings
         config.cloudBackupStatistics = statistics
         config.cloudBackupTrend = trend
+        // 兼容旧版本读取的粗粒度字段：任一任务配置分类开启即视为开启
+        config.cloudBackupTaskConfig = globalConfig || accountConfig || blacklist
         AppConfig.save()
         CloudBackupScheduler.reschedule(context)
         // 宿主也要拿到新开关，任务结束时才会触发备份
         HostBridge.send(context, "reloadConfig", null, null, false)
     }
 
-    /** 写盘前校验地址与时间；校验不过返回 false，不写盘 */
+    /** 写盘前校验地址、时间与保留数量；校验不过返回 false，不写盘 */
     fun persist(): Boolean {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isNotEmpty() && !trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
             ToastUtil.show(context, "地址需以 http:// 或 https:// 开头")
             return false
         }
-        val time = dailyTime.trim()
-        if (!Regex("^\\d{1,2}:\\d{2}$").matches(time)) {
-            ToastUtil.show(context, "每日备份时间格式应为 HH:mm")
+        val timeText = dailyTime.trim()
+        if (enabled && scheduledEnabled) {
+            val normalized = CloudBackupScheduler.normalizeDailyTimeText(timeText)
+            if (normalized == null) {
+                ToastUtil.show(context, "定时备份时间格式应为 HH:mm，多个用逗号隔开")
+                return false
+            }
+            dailyTime = normalized
+        } else if (timeText.isNotEmpty()) {
+            val normalized = CloudBackupScheduler.normalizeDailyTimeText(timeText)
+            if (normalized != null) {
+                dailyTime = normalized
+            }
+        }
+        val keepText = keepCountText.trim()
+        if (keepText.isNotEmpty() && (keepText.toIntOrNull() == null || keepText.toInt() < 0)) {
+            ToastUtil.show(context, "保留备份数量需为非负整数，留空表示不限制")
             return false
         }
         writeConfig()
@@ -123,6 +186,17 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
             lastResult = lastResultText()
             ToastUtil.show(context, result.message)
         }
+    }
+
+    fun openRestore() {
+        if (!persist()) {
+            return
+        }
+        if (url.trim().isEmpty()) {
+            ToastUtil.show(context, "请先填写 WebDAV 地址")
+            return
+        }
+        onOpenRestore()
     }
 
     fun testConnection() {
@@ -164,25 +238,58 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
             SmallTitle(text = "云备份")
             CardColumn {
                 BooleanSwitch(
-                    "启用云备份", enabled,
-                    "按下方时间每日自动上传一次；关闭后不再定时上传"
+                    "启用云备份（总开关）", enabled,
+                    "开启后可按设定时间自动备份，任务结束后也可自动备份；关闭后仍可手动备份与还原"
                 ) {
                     enabled = it
                     writeConfig()
                 }
                 BooleanSwitch(
-                    "任务执行完成后自动备份", afterTask,
-                    "整轮任务结束且 90 秒内没有新任务时触发；同一天覆盖同一个文件"
+                    "自动备份（任务完成后）", afterTask,
+                    "整轮任务结束且 90 秒内无新任务时触发；同一天覆盖同一个文件",
+                    enabled = enabled
                 ) {
                     afterTask = it
                     writeConfig()
+                }
+                BooleanSwitch(
+                    "定时备份", scheduledEnabled,
+                    "按下方时间自动上传；关闭后不再定时备份",
+                    enabled = enabled
+                ) {
+                    scheduledEnabled = it
+                    writeConfig()
+                }
+                Column(
+                    Modifier
+                        .padding(16.dp)
+                        .alpha(if (enabled && scheduledEnabled) 1f else 0.45f)
+                ) {
+                    TextField(
+                        value = dailyTime,
+                        onValueChange = { dailyTime = it },
+                        label = "定时备份时间（多选逗号隔开）",
+                        singleLine = true,
+                        enabled = enabled && scheduledEnabled,
+                        colors = liquidTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "如 8:30,12:30,23:30，多个时间用逗号隔开",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
 
             SmallTitle(text = "WebDAV")
             CardColumn {
-                Column(Modifier.padding(16.dp)) {
+                Column(
+                    Modifier
+                        .padding(16.dp)
+                ) {
                     TextField(
                         value = url,
                         onValueChange = { url = it },
@@ -220,16 +327,25 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
                     )
                     Spacer(Modifier.height(10.dp))
                     TextField(
-                        value = dailyTime,
-                        onValueChange = { dailyTime = it },
-                        label = "每日备份时间（HH:mm）",
+                        value = deviceName,
+                        onValueChange = { deviceName = it },
+                        label = "设备名（备注，可选，默认留空）",
+                        singleLine = true,
+                        colors = liquidTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    TextField(
+                        value = keepCountText,
+                        onValueChange = { keepCountText = it },
+                        label = "保留备份数量（留空/0 = 不限制）",
                         singleLine = true,
                         colors = liquidTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "账号密码与其他本机配置一起保存在 appConfig.json，不会随备份包上传。",
+                        text = "设备名会写入备份文件名与备份信息；保留数量只清理当前设备分组，空设备名也是独立分组。账号密码保存在 appConfig.json，默认不随备份包上传。",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
@@ -239,15 +355,58 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
 
             SmallTitle(text = "备份内容")
             CardColumn {
-                BooleanSwitch("任务配置", taskConfig, "appConfig、config_common 与各账号 config_v2") {
-                    taskConfig = it
+                BooleanSwitch(
+                    "全局配置", globalConfig,
+                    "appConfig、全局配置覆盖层、公共配置与账号序号"
+                ) {
+                    globalConfig = it
                     writeConfig()
                 }
-                BooleanSwitch("能量统计", statistics, "各账号 statistics.json") {
+                BooleanSwitch(
+                    "账号配置", accountConfig,
+                    "默认模板与各账号 config_v2（不含黑名单列表）"
+                ) {
+                    accountConfig = it
+                    writeConfig()
+                }
+                if (accounts.isNotEmpty()) {
+                    accounts.forEach { account ->
+                        CheckboxPreference(
+                            title = "${account.label}（${account.uid}）",
+                            checked = accountSelection[account.uid] != false,
+                            enabled = accountConfig,
+                            onCheckedChange = { checked ->
+                                accountSelection = accountSelection + (account.uid to checked)
+                                writeConfig()
+                            }
+                        )
+                    }
+                }
+                BooleanSwitch(
+                    "黑名单列表", blacklist,
+                    "各账号配置中的「黑名单列表」勾选项"
+                ) {
+                    blacklist = it
+                    writeConfig()
+                }
+                BooleanSwitch(
+                    "WebDAV 设置", webdavSettings,
+                    "地址、账号、密码、远端目录、设备名、保留数量与备份设置；⚠ 密码将明文随包上传"
+                ) {
+                    webdavSettings = it
+                    writeConfig()
+                }
+                BooleanSwitch(
+                    "能量统计", statistics,
+                    "各账号 statistics.json"
+                ) {
                     statistics = it
                     writeConfig()
                 }
-                BooleanSwitch("趋势历史", trend, "每日统计快照，按日期归档后即可回看趋势") {
+                BooleanSwitch(
+                    "趋势历史", trend,
+                    "每日统计快照 history/<日期>.json"
+                ) {
                     trend = it
                     writeConfig()
                 }
@@ -258,18 +417,27 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
             CardColumn {
                 ArrowPreference(
                     title = if (busy) "正在处理…" else "立即备份",
-                    summary = "手动上传一次完整备份，文件名带时分秒，不会覆盖自动备份",
+                    summary = "手动上传一次当前勾选内容的备份，文件名带时分秒",
+                    enabled = !busy,
                     onClick = { if (!busy) runBackup() }
+                )
+                ArrowPreference(
+                    title = "从云端还原",
+                    summary = "列出远端备份，按分类与账号勾选还原；还原前自动备份本机配置",
+                    enabled = !busy,
+                    onClick = { if (!busy) openRestore() }
                 )
                 ArrowPreference(
                     title = "测试连接",
                     summary = "校验地址、账号密码与远端目录是否可用",
+                    enabled = !busy,
                     onClick = { if (!busy) testConnection() }
                 )
                 ArrowPreference(
                     title = "保存配置",
-                    summary = "保存地址、账号与备份时间，并重排每日定时",
-                    onClick = { if (persist()) ToastUtil.show(context, "已保存") }
+                    summary = "保存地址、账号、时间与备份内容，并重排定时",
+                    enabled = !busy,
+                    onClick = { if (!busy && persist()) ToastUtil.show(context, "已保存") }
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -288,13 +456,568 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity) {
     }
 }
 
+@Composable
+private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var reloadKey by remember { mutableStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var backups by remember { mutableStateOf<List<CloudBackupManager.RemoteBackup>>(emptyList()) }
+    var selectedName by remember { mutableStateOf<String?>(null) }
+    var inspecting by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<CloudBackupManager.BackupPreview?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
+
+    var selGlobal by remember { mutableStateOf(false) }
+    var selAccount by remember { mutableStateOf(false) }
+    var selBlacklist by remember { mutableStateOf(false) }
+    var selWebdav by remember { mutableStateOf(false) }
+    var selStatistics by remember { mutableStateOf(false) }
+    var selTrend by remember { mutableStateOf(false) }
+    var accountSelections by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var accountMappings by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var mappingPickerSource by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<CloudBackupManager.RemoteBackup?>(null) }
+    val localAccounts = remember { CloudBackupManager.listLocalAccounts() }
+
+    LaunchedEffect(reloadKey) {
+        loading = true
+        error = null
+        selectedName = null
+        preview = null
+        try {
+            backups = withContext(Dispatchers.IO) { CloudBackupManager.listRemoteBackups(context) }
+        } catch (t: Throwable) {
+            backups = emptyList()
+            error = t.message ?: t.javaClass.simpleName
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(selectedName) {
+        val name = selectedName
+        if (name == null) {
+            preview = null
+            previewError = null
+            return@LaunchedEffect
+        }
+        inspecting = true
+        previewError = null
+        preview = null
+        try {
+            val p = withContext(Dispatchers.IO) { CloudBackupManager.inspectRemoteBackup(context, name) }
+            preview = p
+            selGlobal = p.categories.contains(CloudBackupManager.CAT_GLOBAL)
+            selAccount = p.categories.contains(CloudBackupManager.CAT_ACCOUNT)
+            selBlacklist = p.categories.contains(CloudBackupManager.CAT_BLACKLIST)
+            // WebDAV 设置包含密码，还原默认不勾选，避免误覆盖本机连接
+            selWebdav = false
+            selStatistics = p.categories.contains(CloudBackupManager.CAT_STATISTICS)
+            selTrend = p.categories.contains(CloudBackupManager.CAT_TREND)
+            val accountUids = orderedAccountUids(p)
+            accountSelections = accountUids.associateWith { true }
+            accountMappings = accountUids.associateWith { it }
+        } catch (t: Throwable) {
+            previewError = t.message ?: t.javaClass.simpleName
+        } finally {
+            inspecting = false
+        }
+    }
+
+    fun buildOptions(): CloudBackupManager.RestoreOptions? {
+        val p = preview ?: return null
+        val options = CloudBackupManager.RestoreOptions()
+        options.globalConfig = selGlobal && p.categories.contains(CloudBackupManager.CAT_GLOBAL)
+        options.accountConfig = selAccount && p.categories.contains(CloudBackupManager.CAT_ACCOUNT)
+        val selectedUids = orderedAccountUids(p).filter { accountSelections[it] != false }.toSet()
+        options.accountTargetMap = selectedUids.associateWith { accountMappings[it] ?: it }
+        options.accountConfigUids = p.accountConfigUids.filter { it in selectedUids }.toSet()
+        options.blacklist = selBlacklist && p.categories.contains(CloudBackupManager.CAT_BLACKLIST)
+        options.blacklistUids = p.blacklistUids.filter { it in selectedUids }.toSet()
+        options.hasDefaultBlacklistSelection = p.hasDefaultBlacklist && options.blacklist
+        options.webdavSettings = selWebdav && p.categories.contains(CloudBackupManager.CAT_WEBDAV)
+        options.statistics = selStatistics && p.categories.contains(CloudBackupManager.CAT_STATISTICS)
+        options.statisticsUids = p.statisticsUids.filter { it in selectedUids }.toSet()
+        options.trend = selTrend && p.categories.contains(CloudBackupManager.CAT_TREND)
+        return options
+    }
+
+    fun selectionSummary(options: CloudBackupManager.RestoreOptions): List<String> {
+        val p = preview ?: return emptyList()
+        val items = ArrayList<String>()
+        fun mappedNames(uids: Set<String>): String {
+            val names = uids.map { sourceUid ->
+                val targetUid = accountMappings[sourceUid] ?: sourceUid
+                val sourceLabel = p.accounts[sourceUid] ?: sourceUid
+                if (targetUid != sourceUid) {
+                    val targetLabel = localAccounts.firstOrNull { it.uid == targetUid }?.label ?: targetUid
+                    "$sourceLabel→$targetLabel"
+                } else {
+                    sourceLabel
+                }
+            }
+            return if (names.size <= 3) names.joinToString("、") else "${names.size} 个账号"
+        }
+        if (options.globalConfig) items.add("全局配置")
+        if (options.accountConfig) {
+            val parts = ArrayList<String>()
+            if (options.accountConfigUids.isNotEmpty()) parts.add(mappedNames(options.accountConfigUids))
+            if (p.hasDefaultAccountConfig) parts.add("默认模板")
+            items.add(if (parts.isEmpty()) "账号配置" else "账号配置（${parts.joinToString("、")}）")
+        }
+        if (options.blacklist) {
+            val parts = ArrayList<String>()
+            if (options.blacklistUids.isNotEmpty()) parts.add(mappedNames(options.blacklistUids))
+            if (p.hasDefaultBlacklist) parts.add("默认模板")
+            items.add(if (parts.isEmpty()) "黑名单列表" else "黑名单列表（${parts.joinToString("、")}）")
+        }
+        if (options.webdavSettings) items.add("WebDAV 设置")
+        if (options.statistics) {
+            items.add(if (options.statisticsUids.isEmpty()) "能量统计"
+            else "能量统计（${mappedNames(options.statisticsUids)}）")
+        }
+        if (options.trend) items.add("趋势历史")
+        return items
+    }
+
+    fun hasSelection(options: CloudBackupManager.RestoreOptions): Boolean {
+        return options.globalConfig || options.webdavSettings || options.trend
+                || (options.accountConfig && options.accountConfigUids.isNotEmpty())
+                || (options.accountConfig && (preview?.hasDefaultAccountConfig == true))
+                || (options.blacklist && (options.blacklistUids.isNotEmpty() || options.hasDefaultBlacklistSelection))
+                || (options.statistics && options.statisticsUids.isNotEmpty())
+    }
+
+    Scaffold(
+        topBar = { LogTopBar(title = "从云端还原", onBack = onBack) },
+        containerColor = MiuixTheme.colorScheme.surface
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(padding)
+                .padding(top = 8.dp)
+        ) {
+            SmallTitle(text = "选择备份")
+            CardColumn {
+                if (loading) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("正在读取云端备份…", color = MiuixTheme.colorScheme.onBackground)
+                    }
+                } else if (error != null) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("读取失败：${error}", color = MiuixTheme.colorScheme.error)
+                    }
+                    ArrowPreference(
+                        title = "重试",
+                        summary = "重新读取远端备份列表",
+                        enabled = !busy,
+                        onClick = { reloadKey++ }
+                    )
+                } else if (backups.isEmpty()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("远端目录没有备份文件", color = MiuixTheme.colorScheme.onBackground)
+                    }
+                    ArrowPreference(
+                        title = "刷新",
+                        enabled = !busy,
+                        onClick = { reloadKey++ }
+                    )
+                } else {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "长按备份可确认删除",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                    backups.forEach { backup ->
+                        BackupListItem(
+                            backup = backup,
+                            selected = selectedName == backup.name,
+                            enabled = !busy,
+                            onClick = { if (!busy) selectedName = backup.name },
+                            onLongClick = { if (!busy) deleteTarget = backup }
+                        )
+                    }
+                    ArrowPreference(
+                        title = "刷新列表",
+                        enabled = !busy && !inspecting,
+                        onClick = { reloadKey++ }
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            if (selectedName != null) {
+                SmallTitle(text = "还原内容")
+                CardColumn {
+                    if (inspecting) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("正在读取备份内容…", color = MiuixTheme.colorScheme.onBackground)
+                        }
+                    } else if (previewError != null) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("解析失败：$previewError", color = MiuixTheme.colorScheme.error)
+                        }
+                    } else {
+                        val p = preview
+                        if (p != null) {
+                            if (p.categories.contains(CloudBackupManager.CAT_GLOBAL)) {
+                                CheckboxPreference(
+                                    title = "全局配置",
+                                    summary = "appConfig、全局配置覆盖层、公共配置与账号序号",
+                                    checked = selGlobal,
+                                    enabled = !busy,
+                                    onCheckedChange = { selGlobal = it }
+                                )
+                            }
+                            if (p.categories.contains(CloudBackupManager.CAT_ACCOUNT)) {
+                                CheckboxPreference(
+                                    title = "账号配置",
+                                    summary = buildString {
+                                        if (p.hasDefaultAccountConfig) append("含默认模板")
+                                        if (p.accountConfigUids.isNotEmpty()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("${p.accountConfigUids.size} 个账号")
+                                        }
+                                    }.ifEmpty { null },
+                                    checked = selAccount,
+                                    enabled = !busy,
+                                    onCheckedChange = { selAccount = it }
+                                )
+                            }
+                            if (p.categories.contains(CloudBackupManager.CAT_BLACKLIST)) {
+                                CheckboxPreference(
+                                    title = "黑名单列表",
+                                    summary = buildString {
+                                        if (p.hasDefaultBlacklist) append("含默认模板")
+                                        if (p.blacklistUids.isNotEmpty()) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("${p.blacklistUids.size} 个账号")
+                                        }
+                                    }.ifEmpty { "各账号配置中的「黑名单列表」勾选项" },
+                                    checked = selBlacklist,
+                                    enabled = !busy,
+                                    onCheckedChange = { selBlacklist = it }
+                                )
+                            }
+                            if (p.categories.contains(CloudBackupManager.CAT_WEBDAV)) {
+                                CheckboxPreference(
+                                    title = "WebDAV 设置",
+                                    summary = "勾选后将覆盖本机地址、账号、密码、远端目录、设备名与备份设置",
+                                    checked = selWebdav,
+                                    enabled = !busy,
+                                    onCheckedChange = { selWebdav = it }
+                                )
+                            }
+                            if (p.categories.contains(CloudBackupManager.CAT_STATISTICS)) {
+                                CheckboxPreference(
+                                    title = "能量统计",
+                                    summary = if (p.statisticsUids.isNotEmpty()) "${p.statisticsUids.size} 个账号" else null,
+                                    checked = selStatistics,
+                                    enabled = !busy,
+                                    onCheckedChange = { selStatistics = it }
+                                )
+                            }
+                            if (p.categories.contains(CloudBackupManager.CAT_TREND)) {
+                                CheckboxPreference(
+                                    title = "趋势历史",
+                                    summary = "写回 history/<账号>/<日期>.json",
+                                    checked = selTrend,
+                                    enabled = !busy,
+                                    onCheckedChange = { selTrend = it }
+                                )
+                            }
+                        }
+                    }
+                }
+                val previewAccounts = preview
+                if (previewAccounts != null && !inspecting && previewError == null) {
+                    val uids = orderedAccountUids(previewAccounts)
+                    if (uids.isNotEmpty()) {
+                        SmallTitle(text = "还原账号")
+                        CardColumn {
+                            uids.forEach { sourceUid ->
+                                val sourceLabel = previewAccounts.accounts[sourceUid] ?: sourceUid
+                                val targetUid = accountMappings[sourceUid] ?: sourceUid
+                                val selected = accountSelections[sourceUid] != false
+                                CheckboxPreference(
+                                    title = "$sourceLabel（$sourceUid）",
+                                    checked = selected,
+                                    enabled = !busy,
+                                    onCheckedChange = { checked ->
+                                        accountSelections = accountSelections + (sourceUid to checked)
+                                    }
+                                )
+                                val canPickTarget = localAccounts.size > 1
+                                        || localAccounts.none { it.uid == sourceUid }
+                                if (selected && canPickTarget) {
+                                    val targetLabel = localAccounts.firstOrNull { it.uid == targetUid }?.label
+                                            ?: previewAccounts.accounts[sourceUid] ?: sourceUid
+                                    val targetDesc = if (targetUid == sourceUid) {
+                                        if (localAccounts.any { it.uid == targetUid }) {
+                                            "本机同账号：$targetLabel（$targetUid）"
+                                        } else {
+                                            "按备份原账号创建：$targetLabel（$targetUid）"
+                                        }
+                                    } else {
+                                        "替换本机账号：$targetLabel（$targetUid）"
+                                    }
+                                    ArrowPreference(
+                                        title = "还原到",
+                                        summary = targetDesc,
+                                        enabled = !busy,
+                                        onClick = { if (!busy) mappingPickerSource = sourceUid }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+
+                val options = buildOptions()
+                val hasAny = options != null && hasSelection(options)
+                CardColumn {
+                    ArrowPreference(
+                        title = if (busy) "正在还原…" else "还原选中内容",
+                        summary = "将覆盖本机所选分类，还原前自动备份本机当前配置",
+                        enabled = !busy && !inspecting && hasAny,
+                        onClick = { if (!busy && !inspecting && hasAny) showConfirm = true }
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (showConfirm) {
+        val options = buildOptions()
+        val items = if (options != null) selectionSummary(options) else emptyList()
+        ConfirmDialog(
+            title = "确认还原",
+            text = "将还原以下内容：\n" + items.joinToString("、") +
+                    "\n\n将覆盖本机对应配置，还原前会自动备份本机当前配置。建议在任务未运行时操作。",
+            confirmText = "确认还原",
+            onConfirm = {
+                showConfirm = false
+                val name = selectedName
+                val opts = buildOptions()
+                if (name == null || opts == null) {
+                    return@ConfirmDialog
+                }
+                busy = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        CloudBackupManager.restoreRemote(context, name, opts)
+                    }
+                    // 通知宿主重载放后台线程：宿主未运行时 awaitPair 可能等 10 秒，不能卡住还原按钮
+                    if (result.success) {
+                        Thread({
+                            try {
+                                HostBridge.pushConfigNow(context, null, true)
+                            } catch (_: Throwable) {
+                            }
+                        }, "Sesame-CloudRestorePush").start()
+                    }
+                    busy = false
+                    ToastUtil.show(context, result.message)
+                    if (result.success) {
+                        onBack()
+                    }
+                }
+            },
+            onDismiss = { showConfirm = false }
+        )
+    }
+
+    val pickerSource = mappingPickerSource
+    val pickerPreview = preview
+    if (pickerSource != null && pickerPreview != null) {
+        val shape = RoundedCornerShape(16.dp)
+        Dialog(onDismissRequest = { mappingPickerSource = null }) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .shadow(20.dp, shape, clip = false)
+                    .background(MiuixTheme.colorScheme.surface, shape)
+                    .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+                    .padding(16.dp)
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("选择还原到的本机账号", color = MiuixTheme.colorScheme.onBackground)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "备份账号：${pickerPreview.accounts[pickerSource] ?: pickerSource}（$pickerSource）",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val currentTarget = accountMappings[pickerSource] ?: pickerSource
+                    if (localAccounts.none { it.uid == pickerSource }) {
+                        RadioButtonPreference(
+                            title = "按备份原账号还原",
+                            summary = "写入账号 $pickerSource",
+                            selected = currentTarget == pickerSource,
+                            enabled = !busy,
+                            onClick = {
+                                accountMappings = accountMappings + (pickerSource to pickerSource)
+                                mappingPickerSource = null
+                            }
+                        )
+                    }
+                    localAccounts.forEach { local ->
+                        RadioButtonPreference(
+                            title = "${local.label}（${local.uid}）",
+                            summary = if (local.uid == pickerSource) "本机同账号" else "将覆盖此账号的配置",
+                            selected = currentTarget == local.uid,
+                            enabled = !busy,
+                            onClick = {
+                                accountMappings = accountMappings + (pickerSource to local.uid)
+                                mappingPickerSource = null
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(text = "取消", onClick = { mappingPickerSource = null })
+                    }
+                }
+            }
+        }
+    }
+
+    val toDelete = deleteTarget
+    if (toDelete != null) {
+        ConfirmDialog(
+            title = "删除云端备份",
+            text = "确认删除云端备份？\n${toDelete.name}\n删除后无法恢复。",
+            confirmText = "确认删除",
+            onConfirm = {
+                deleteTarget = null
+                busy = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        CloudBackupManager.deleteRemoteBackup(context, toDelete.name)
+                    }
+                    busy = false
+                    ToastUtil.show(context, result.message)
+                    if (result.success) {
+                        if (selectedName == toDelete.name) {
+                            selectedName = null
+                        }
+                        reloadKey++
+                    }
+                }
+            },
+            onDismiss = { deleteTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun BackupListItem(
+    backup: CloudBackupManager.RemoteBackup,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val deviceLabel = backup.deviceName.ifBlank { "未备注" }
+    val timeLabel = formatBackupTime(backup)
+    val sizeLabel = formatBackupSize(backup.size)
+    val summary = buildString {
+        if (timeLabel.isNotEmpty()) append(timeLabel)
+        if (sizeLabel.isNotEmpty()) {
+            if (isNotEmpty()) append(" · ")
+            append(sizeLabel)
+        }
+        if (isNotEmpty()) append(" · ")
+        append(deviceLabel)
+        append(if (backup.manual) " · 手动" else " · 自动")
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
+            .pointerInput(backup.name, enabled) {
+                detectTapGestures(
+                    onTap = { if (enabled) onClick() },
+                    onLongPress = { if (enabled) onLongClick() }
+                )
+            }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val ringColor = if (selected) MiuixTheme.colorScheme.primary
+        else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
+        Box(
+            Modifier
+                .width(20.dp)
+                .height(20.dp)
+                .border(2.dp, ringColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Box(
+                    Modifier
+                        .width(10.dp)
+                        .height(10.dp)
+                        .background(MiuixTheme.colorScheme.primary, CircleShape)
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(backup.name, color = MiuixTheme.colorScheme.onBackground, fontSize = 15.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
+        }
+    }
+}
+
+/** 还原内容里涉及的全部账号（账号配置 / 黑名单 / 能量统计的并集，顺序稳定去重） */
+private fun orderedAccountUids(preview: CloudBackupManager.BackupPreview): List<String> {
+    val uids = LinkedHashSet<String>()
+    uids.addAll(preview.accountConfigUids)
+    uids.addAll(preview.blacklistUids)
+    uids.addAll(preview.statisticsUids)
+    return uids.toList()
+}
+
+private fun formatBackupTime(backup: CloudBackupManager.RemoteBackup): String {
+    if (backup.lastModified <= 0L) {
+        return ""
+    }
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(backup.lastModified))
+}
+
+private fun formatBackupSize(bytes: Long): String {
+    if (bytes <= 0L) {
+        return ""
+    }
+    if (bytes < 1024) {
+        return "$bytes B"
+    }
+    if (bytes < 1024 * 1024) {
+        return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0)
+    }
+    return String.format(Locale.ROOT, "%.1f MB", bytes / 1024.0 / 1024.0)
+}
+
 /** 最近一次备份结果：时间 + 成功/失败 + 描述；没有记录时给出提示文案 */
 private fun lastResultText(): String {
     val config = AppConfig.INSTANCE
     val at = config.cloudBackupLastAt ?: 0L
     val message = config.cloudBackupLastMessage ?: ""
     if (at <= 0L || message.isEmpty()) {
-        return "还没有备份记录。配置好地址后点「立即备份」，或等待每日定时。"
+        return "还没有备份记录。配置好地址后点「立即备份」，或开启定时备份。"
     }
     val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(at))
     return "$time\n$message"
