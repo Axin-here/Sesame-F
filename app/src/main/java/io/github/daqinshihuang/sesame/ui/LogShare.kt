@@ -16,21 +16,14 @@ import androidx.activity.ComponentActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import io.github.daqinshihuang.sesame.ui.miuix.LogTab
-import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
-import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.*
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
-    ThemePrefs.ensureLoaded(activity)
-    val theme = ThemePrefs.activeTheme
     val dark = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-    val themeColors = theme.tokens.colors(dark)
-    val panelColor = themeColors["cardTop"]?.toArgb() ?: if (dark) Color.rgb(24, 34, 48) else Color.WHITE
-    val primaryColor = themeColors["primary"]?.toArgb() ?: Color.rgb(35, 102, 190)
-    val textColor = themeColors["textPrimary"]?.toArgb() ?: if (dark) Color.WHITE else Color.rgb(28, 35, 48)
+    val panelColor = if (dark) Color.rgb(24, 34, 48) else Color.WHITE\n    val primaryColor = Color.rgb(35, 102, 190)\n    val textColor = if (dark) Color.WHITE else Color.rgb(28, 35, 48)
     val now = LocalDateTime.now().withSecond(0).withNano(0)
     val times = arrayOf(now.minusMinutes(29), now)
     val day = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -135,7 +128,7 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
         .setPositiveButton("分享时段", null).show()
     dialog.window?.let { window ->
         window.setBackgroundDrawable(GradientDrawable().apply {
-            cornerRadius = theme.tokens.dialogRadiusDp * activity.resources.displayMetrics.density
+            cornerRadius = 24f * activity.resources.displayMetrics.density
             setColor(panelColor)
         })
         window.setDimAmount(.58f)
@@ -213,3 +206,4 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { share(false) }
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { share(true) }
 }
+
