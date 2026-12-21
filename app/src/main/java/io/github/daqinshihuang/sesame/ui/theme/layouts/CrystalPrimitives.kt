@@ -84,7 +84,7 @@ internal fun CrystalInput(
     val colors = CrystalTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(CrystalPalette.input)
-    val fill = if (colors.dark) CrystalPalette.deep else if (focused) Color.White else CrystalPalette.haze
+    val fill = if (colors.dark) colors.surface else if (focused) Color.White else CrystalPalette.haze
     BasicTextField(value, onValueChange,
         visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = if (password) androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password) else androidx.compose.foundation.text.KeyboardOptions.Default,

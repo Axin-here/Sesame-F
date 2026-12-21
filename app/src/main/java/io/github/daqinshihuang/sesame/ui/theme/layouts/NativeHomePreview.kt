@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -59,21 +60,26 @@ internal fun NativeHomePreview(
             LogType.OTHER to LocalTime.of(7, 55)
         )
     }
-    val darkPalette = remember(theme, dark) {
-        if (dark) resolveThemePalette(theme.tokens, true) else null
-    }
-    val colors = remember(style, dark, darkPalette) {
+    val lightPalette = remember(theme) { resolveThemePalette(theme.tokens, false) }
+    val currentPalette = remember(theme, dark) { resolveThemePalette(theme.tokens, dark) }
+    val colors = remember(style, dark, currentPalette, lightPalette) {
         CrystalColors(
             dark = dark || style == HomeStyle.SEA,
-            primary = if (dark && darkPalette != null) darkPalette.selectedGreen else style.accent,
+            primary = currentPalette.selectedGreen,
             style = style,
-            darkPalette = darkPalette
+            palette = currentPalette,
+            lightPrimary = if (dark) lightPalette.selectedGreen else null
         )
     }
-    val bgPath = remember(theme, dark) {
-        if (dark) theme.backgroundDarkFile()?.absolutePath else null
+    val wash = run {
+        val top = currentPalette.backgroundTop
+        val bottom = currentPalette.backgroundBottom
+        when {
+            top != null && bottom != null -> Brush.verticalGradient(listOf(top, bottom))
+            dark -> Aqua.wash(true)
+            else -> style.wash
+        }
     }
-    val wash = if (dark) Aqua.wash(true) else style.wash
     val glass = remember(theme) { previewPackGlass(theme) }
     val backdrop = rememberLayerBackdrop()
     val useBackdrop = !compact && glass.level != GlassLevel.OFF && LiquidGlass.supported && HostGlass.backdropSampling
@@ -90,15 +96,14 @@ internal fun NativeHomePreview(
                     Modifier
                         .fillMaxSize()
                         .layerBackdrop(backdrop)
-                ) {
-                    CompatThemeBackground(bgPath, wash, colors.surface, Modifier.fillMaxSize())
-                }
+                        .drawBehind { drawRect(wash) }
+                )
             }
             CompositionLocalProvider(
                 LocalLiquidGlassBackdrop provides if (useBackdrop) backdrop else null
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    CompatThemeBackground(bgPath, wash, colors.surface, Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().drawBehind { drawRect(wash) })
                     Column(
                         Modifier
                             .fillMaxSize()

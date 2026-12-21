@@ -64,7 +64,10 @@ data class ThemePalette(
     val onSurface: Color = Color(0xFF1B4B68),
     val onSurfaceMuted: Color = Color(0xFF5E8199),
     val outline: Color = Color(0x331E5A7A),
-    val error: Color = Color(0xFFB3261E)
+    val error: Color = Color(0xFFB3261E),
+    /** 主题包可选的页面背景渐变 token；缺省时宿主按既有样式回退 */
+    val backgroundTop: Color? = null,
+    val backgroundBottom: Color? = null
 )
 
 val IllustratedLightPalette = ThemePalette(
@@ -158,7 +161,9 @@ fun resolveThemePalette(tokens: ThemeTokens, dark: Boolean): ThemePalette {
         onSurface = c("onSurface", base.onSurface),
         onSurfaceMuted = c("onSurfaceMuted", base.onSurfaceMuted),
         outline = c("outline", base.outline),
-        error = c("error", base.error)
+        error = c("error", base.error),
+        backgroundTop = map["backgroundTop"],
+        backgroundBottom = map["backgroundBottom"]
     )
 }
 

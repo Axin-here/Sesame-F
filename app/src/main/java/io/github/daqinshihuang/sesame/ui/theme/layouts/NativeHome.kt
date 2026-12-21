@@ -270,11 +270,13 @@ internal fun NativeHomeContent(
     val week=List(7) { today.minusDays(6L-it) }
     val peak=week.maxOf { days[it]?.collected ?: 0 }.coerceAtLeast(1)
     val dark=scheme.dark
-    val heroStart=if(dark) Color(0xFF6B3A12) else Color(0xFFFFDD7A)
-    val heroEnd=if(dark) Color(0xFF4A2608) else Color(0xFFFFAD47)
-    val sunInk=if(dark) Color(0xFFFFF1CA) else Color(0xFF57330A)
-    val todayBar=if(dark) Color(0xFFFFE08A) else Color(0xFF352718)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(listOf(heroStart,heroEnd))).padding(16.dp)) {
+    val primary=scheme.primary
+    val summary=scheme.onSurfaceVariantSummary
+    val sunInk=if(dark) summary else Color(0xFF57330A)
+    val todayBar=if(dark) Color.White else Color(0xFF352718)
+    val heroBrush=if(dark) Brush.linearGradient(listOf(scheme.primaryFill,scheme.surfaceContainer))
+        else Brush.linearGradient(listOf(Color(0xFFFFDD7A),Color(0xFFFFAD47)))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(heroBrush).padding(16.dp)) {
         Column {
             Label("今日收取",13);Amount(v?.collected)
             Hint("帮收 "+v?.helped.display()+"     浇水 "+v?.watered.display()+"     "+v?.times.display("次"),sunInk)
@@ -319,10 +321,10 @@ internal fun NativeHomeContent(
     if(events.isEmpty()) CardColumn { ArrowPreference("今天暂无日志","点按查看日志记录") { go(9) } }
     events.forEach { (type,time) ->
         Row(Modifier.fillMaxWidth().bounce { onOpenLog(type) }.heightIn(min=65.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Label(time.toString().take(5),14,scheme.primary)
+            Label(time.toString().take(5),14,primary)
             Canvas(Modifier.size(12.dp,65.dp)) {
-                drawLine(Color(0xFFE5C599),Offset(center.x,0f),Offset(center.x,size.height),1.dp.toPx())
-                drawCircle(Color(0xFFF6A138),5.dp.toPx())
+                drawLine(if(dark) summary.copy(alpha=.35f) else Color(0xFFE5C599),Offset(center.x,0f),Offset(center.x,size.height),1.dp.toPx())
+                drawCircle(if(dark) primary else Color(0xFFF6A138),5.dp.toPx())
             }
             Column(Modifier.weight(1f)) { Label(type.displayName);Hint("最近写入 · 查看详情") }
             Icon(Icons.Outlined.ChevronRight,null,Modifier.size(17.dp),scheme.primary)
@@ -359,7 +361,7 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
         val dark=scheme.dark
         val tileColor=when {
             !dark -> color
-            i==0 -> Color(0xFF4E3A9E)
+            i==0 -> scheme.primaryFill
             else -> scheme.surfaceContainer
         }
         val ink=if(dark) scheme.onBackground else if(i==0) Color.White else Color(0xFF352659)
@@ -369,8 +371,8 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
                 Icon(Icons.Outlined.ArrowForward,null,Modifier.size(15.dp),ink.copy(.75f))
             }
             if(i==0) Row { repeat(count.coerceIn(0,3)) { n ->
-                Box(Modifier.size(32.dp).background(Color.White.copy(.8f),CircleShape),contentAlignment=Alignment.Center) {
-                    Label((n+1).toString(),14,scheme.primary)
+                Box(Modifier.size(32.dp).background(if(dark) Color.White.copy(.16f) else Color.White.copy(.8f),CircleShape),contentAlignment=Alignment.Center) {
+                    Label((n+1).toString(),14,if(dark) Color.White else scheme.primary)
                 }
             } }
             Column { Label(tools[i],14,ink);if(desc.isNotBlank()) Hint(desc,ink.copy(.85f)) }
@@ -392,7 +394,7 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     Row(Modifier.fillMaxWidth()) {
         listOf(4,5,6,7,11).forEach { i ->
             Column(Modifier.weight(1f).bounce { go(i) }.padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Box(Modifier.size(42.dp).round(Color.White,16),contentAlignment=Alignment.Center) {
+                Box(Modifier.size(42.dp).round(if(scheme.dark) scheme.surfaceContainer else Color.White,16),contentAlignment=Alignment.Center) {
                     Icon(symbols[i],null,Modifier.size(20.dp),scheme.primary)
                 }
                 Gap(5);Text(tools[i],fontSize=11.sp)
@@ -416,12 +418,13 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     var edit by remember { mutableStateOf(false) }
     val sweep=entrance(goals to v,70)
     val labels=listOf("收取","帮收","浇水")
+    val rings = if (scheme.dark) ringColors.map { lerp(it, Color.White, .38f) } else ringColors
     val values=v?.values()
     Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
         Canvas(Modifier.size(246.dp).bounce { edit=true }) {
             repeat(3) { i ->
                 val r=size.minDimension*(.455f-i*.071f)
-                val color=ringColors[i]
+                val color=rings[i]
                 val ratio=sweep.value*((values?.get(i) ?: 0).toFloat()/goals[i]).coerceIn(0f,1f)
                 val stroke=Stroke(size.minDimension*.05f,cap=StrokeCap.Round)
                 drawCircle(color.copy(.14f),r,style=stroke)
@@ -441,7 +444,7 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceAround) {
         labels.forEachIndexed { i,s -> Column(horizontalAlignment=Alignment.CenterHorizontally) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(ringColors[i],CircleShape));Text(" "+s,fontSize=12.sp)
+                Box(Modifier.size(8.dp).background(rings[i],CircleShape));Text(" "+s,fontSize=12.sp)
             }
             Label(values?.get(i).display(),17)
         } }
@@ -490,12 +493,14 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
     val offset=first.dayOfWeek.value-1
     val start=first.minusDays(offset.toLong())
     val accent=scheme.primary
+    val fill=scheme.primaryFill
+    val onFill=scheme.onPrimaryFill
     Column(Modifier.fillMaxWidth().round(if(scheme.dark) scheme.surfaceContainer else Color(0xFFFFFEFA),20)) {
-        Row(Modifier.fillMaxWidth().background(accent).padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text("${month.monthValue} 月   ${month.year}",Modifier.weight(1f),fontWeight=bold,color=Color.White,fontSize=18.sp)
-            Icon(Icons.Outlined.ChevronLeft,"上月",Modifier.size(40.dp).bounce {selected=selected.minusMonths(1)}.padding(9.dp),Color.White)
-            Text("今天",Modifier.bounce { selected=today }.padding(8.dp),color=Color.White)
-            Icon(Icons.Outlined.ChevronRight,"下月",Modifier.size(40.dp).bounce {selected=selected.plusMonths(1)}.padding(9.dp),Color.White)
+        Row(Modifier.fillMaxWidth().background(fill).padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+            Text("${month.monthValue} 月   ${month.year}",Modifier.weight(1f),fontWeight=bold,color=onFill,fontSize=18.sp)
+            Icon(Icons.Outlined.ChevronLeft,"上月",Modifier.size(40.dp).bounce {selected=selected.minusMonths(1)}.padding(9.dp),onFill)
+            Text("今天",Modifier.bounce { selected=today }.padding(8.dp),color=onFill)
+            Icon(Icons.Outlined.ChevronRight,"下月",Modifier.size(40.dp).bounce {selected=selected.plusMonths(1)}.padding(9.dp),onFill)
         }
         Column(Modifier.reveal(month).padding(10.dp)) {
             Row { for(ch in "一二三四五六日") Box(Modifier.weight(1f).height(24.dp),contentAlignment=Alignment.Center) { Hint(ch.toString()) } }
@@ -506,9 +511,9 @@ private fun loadTodayLogEvents(today: LocalDate): List<Pair<LogType, LocalTime>>
                         val active=date==selected
                         Box(Modifier.weight(1f).height(35.dp).bounce {selected=date},contentAlignment=Alignment.Center) {
                             val highlight by androidx.compose.animation.core.animateFloatAsState(if(active) 1f else 0f,androidx.compose.animation.core.spring(.54f,440f),label="日期选中")
-                            Box(Modifier.size(31.dp).graphicsLayer { scaleX=.93f+.07f*highlight;scaleY=scaleX }.background(accent.copy(alpha=highlight.coerceIn(0f,1f)),CircleShape),contentAlignment=Alignment.Center) {
+                            Box(Modifier.size(31.dp).graphicsLayer { scaleX=.93f+.07f*highlight;scaleY=scaleX }.background(fill.copy(alpha=highlight.coerceIn(0f,1f)),CircleShape),contentAlignment=Alignment.Center) {
                                 Label(date.dayOfMonth.toString(),13,when {
-                                    active->Color.White
+                                    active->onFill
                                     date>today || date.month!=month.month -> if(scheme.dark) scheme.onSurfaceVariantSummary.copy(alpha=.45f) else Color(0xFFABA399)
                                     else ->scheme.onBackground
                                 })

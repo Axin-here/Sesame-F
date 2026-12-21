@@ -136,23 +136,28 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
     val themeName = activeTheme.name
     LaunchedEffect(activity.statisticsVersion) { recordDay(activity, snapshot(activity)) }
     val appDark = LocalHostThemeStyle.current?.dark ?: isAppInDarkMode(context)
-    val darkPalette = remember(activeTheme, appDark) {
-        if (appDark) resolveThemePalette(activeTheme.tokens, true) else null
-    }
-    val colors = remember(native, appDark, darkPalette) {
+    val lightPalette = remember(activeTheme) { resolveThemePalette(activeTheme.tokens, false) }
+    val currentPalette = remember(activeTheme, appDark) { resolveThemePalette(activeTheme.tokens, appDark) }
+    val colors = remember(native, appDark, currentPalette, lightPalette) {
         CrystalColors(
             dark = appDark || native == HomeStyle.SEA,
-            primary = if (appDark && darkPalette != null) darkPalette.selectedGreen else native.accent,
+            primary = currentPalette.selectedGreen,
             style = native,
-            darkPalette = darkPalette
+            palette = currentPalette,
+            lightPrimary = if (appDark) lightPalette.selectedGreen else null
         )
     }
     CompositionLocalProvider(LocalHomeStyle provides native, LocalCrystal provides colors) {
     val style = CrystalTheme.colorScheme.style
-    val bgPath = remember(activeTheme, appDark) {
-        if (appDark) activeTheme.backgroundDarkFile()?.absolutePath else null
+    val wash = run {
+        val top = currentPalette.backgroundTop
+        val bottom = currentPalette.backgroundBottom
+        when {
+            top != null && bottom != null -> Brush.verticalGradient(listOf(top, bottom))
+            appDark -> Aqua.wash(true)
+            else -> style?.wash ?: Aqua.wash(CrystalTheme.colorScheme.dark)
+        }
     }
-    val wash = if (appDark) Aqua.wash(true) else style?.wash ?: Aqua.wash(CrystalTheme.colorScheme.dark)
     val hideDock = listOf("home", "logs", "config", "settings")[selectedTab] in activeTheme.navHideOn
     val floatingNav = io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass.floatingNavEnabled
     // 底栏沉浸后内容会延伸到系统导航栏下方，滚动区域末尾补上导航栏高度，避免最后一行被按键永久遮住
@@ -188,9 +193,8 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
                         Modifier
                             .fillMaxSize()
                             .layerBackdrop(cardBackdrop)
-                    ) {
-                        CompatThemeBackground(bgPath, wash, pageBackground, Modifier.fillMaxSize())
-                    }
+                            .drawBehind { drawRect(wash) }
+                    ) {  }
                 }
                 Box(
                     Modifier
@@ -201,7 +205,7 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
                         )
                 ) {
                     // 每个标签页都要在内容采样层内绘制底色，空日志页也保留玻璃环境光。
-                    CompatThemeBackground(bgPath, wash, pageBackground, Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().drawBehind { drawRect(wash) })
 
                     Box(Modifier.fillMaxSize().reveal(selectedTab to themeName)) {
                     ThemeSectionFontScale(listOf("home", "logs", "config", "settings")[selectedTab]) {

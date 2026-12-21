@@ -306,7 +306,7 @@ fun GlassSurface(
     val level = packLevel
     val glass = level != GlassLevel.OFF && backdrop != null
     val darkGlass = scheme.surface.luminance() < 0.35f
-    val glassBase = LiquidGlass.glassSurface(darkGlass)
+    val glassBase = if (scheme.style != null) scheme.surfaceContainer else LiquidGlass.glassSurface(darkGlass)
     val blurPx = with(LocalDensity.current) { 14.dp.toPx() }
     val blur = remember(glass, blurPx) {
         if (glass) LiquidGlass.blurEffect(blurPx) else null
@@ -451,7 +451,7 @@ fun LiquidGlassSearchField(
     val dark = scheme.surface.luminance() < 0.35f
     val shape = remember { RoundedCornerShape(CrystalPalette.input) }
     // 与配置页搜索框完全一致：使用不透明玻璃基底，避免叠在玻璃头上时透出内层色块。
-    val fill = if (dark) Aqua.night.copy(alpha = .76f) else Aqua.canvas.copy(alpha = .86f)
+    val fill = if (dark) (if (scheme.style != null) scheme.surfaceContainer.copy(alpha = .92f) else Aqua.night.copy(alpha = .76f)) else Aqua.canvas.copy(alpha = .86f)
     Box(
         modifier = modifier
             .shadow(

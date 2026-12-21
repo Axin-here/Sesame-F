@@ -236,12 +236,14 @@ internal fun CheckboxPreference(title: String, checked: Boolean, modifier: Modif
 
 @Composable
 internal fun Modifier.crystalDialog(): Modifier {
-    val dark = CrystalTheme.colorScheme.surface.luminance() < .35f
+    val scheme = CrystalTheme.colorScheme
+    val dark = scheme.dark
     val shape = RoundedCornerShape(24.dp)
     return shadow(12.dp, shape, ambientColor = Aqua.ink.copy(alpha = .18f), spotColor = Aqua.ink.copy(alpha = .24f))
-        .clip(shape).background(Brush.verticalGradient(if (dark) listOf(Color(0xFF193342), Aqua.night)
+        .clip(shape).background(Brush.verticalGradient(
+            if (dark) listOf(scheme.surfaceContainer, scheme.surface)
             else listOf(Color(0xFFF1FBFF), Color.White)))
-        .border(.8.dp, if (dark) Aqua.accent.copy(alpha = .28f) else Aqua.rim, shape)
+        .border(.8.dp, if (dark) scheme.primary.copy(alpha = .28f) else Aqua.rim, shape)
 }
 
 private fun groupGlyph(label: String) = with(Icons.Rounded) {

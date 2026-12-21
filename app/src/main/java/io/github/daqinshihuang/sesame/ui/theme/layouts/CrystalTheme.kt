@@ -2,13 +2,9 @@ package io.github.daqinshihuang.sesame.ui.theme.layouts
 
 import io.github.daqinshihuang.sesame.ui.miuix.*
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import io.github.daqinshihuang.sesame.ui.theme.ThemeBackgroundImage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePalette
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,41 +75,25 @@ internal data class CrystalColors(
     val dark: Boolean,
     val primary: Color,
     val style: HomeStyle? = null,
-    /** 深色模式下使用主题包自己的 dark tokens；为 null 时保持旧样式（兼容内置/预览旧调用） */
-    val darkPalette: ThemePalette? = null
+    /** 当前生效的主题包调色板（浅色或深色，由宿主按模式解析） */
+    val palette: ThemePalette? = null,
+    /** 深色下实心填充主色：取主题包浅色 tokens 的品牌主色，避免浅色强调色配白字 */
+    val lightPrimary: Color? = null
 ) {
-    private val useDarkPalette: Boolean get() = dark && darkPalette != null
-    val surface = if (useDarkPalette) darkPalette!!.background
-        else style?.bottom ?: if (dark) CrystalPalette.deep else CrystalPalette.base
-    val surfaceContainer = if (useDarkPalette) darkPalette!!.cardTop
-        else if (dark) CrystalPalette.nightPanel else Color.White
-    val onBackground = if (useDarkPalette) darkPalette!!.textPrimary
-        else style?.ink ?: if (dark) CrystalPalette.nightInk else CrystalPalette.ink
+    val surface = palette?.background
+        ?: style?.bottom ?: if (dark) CrystalPalette.deep else CrystalPalette.base
+    val surfaceContainer = palette?.let { if (dark) it.cardTop else it.surface }
+        ?: if (dark) CrystalPalette.nightPanel else Color.White
+    val onBackground = palette?.textPrimary
+        ?: style?.ink ?: if (dark) CrystalPalette.nightInk else CrystalPalette.ink
     val onSurface = onBackground
-    val onSurfaceVariantSummary = if (useDarkPalette) darkPalette!!.textSecondary
-        else style?.ink?.copy(alpha = .72f) ?: if (dark) CrystalPalette.nightSummary else CrystalPalette.secondary
-    val error = if (useDarkPalette) darkPalette!!.error
-        else if (dark) Color(0xFFFF989D) else Color(0xFFCB3349)
-}
-
-/** 兼容布局的页面底色：深色模式优先使用主题包 dark 背景图，缺失时用渐变兜底 */
-@Composable
-internal fun CompatThemeBackground(
-    bgPath: String?,
-    wash: Brush,
-    fallback: Color,
-    modifier: Modifier = Modifier
-) {
-    if (bgPath != null) {
-        ThemeBackgroundImage(
-            filePath = bgPath,
-            modifier = modifier,
-            contentScale = ContentScale.Crop,
-            fallbackColor = fallback
-        )
-    } else {
-        Box(modifier.background(wash))
-    }
+    val onSurfaceVariantSummary = palette?.textSecondary
+        ?: style?.ink?.copy(alpha = .72f) ?: if (dark) CrystalPalette.nightSummary else CrystalPalette.secondary
+    val error = palette?.error
+        ?: if (dark) Color(0xFFFF989D) else Color(0xFFCB3349)
+    /** 实心填充（日历表头、选中日期等）沿用主题包浅色模式品牌主色 */
+    val primaryFill = if (dark && lightPrimary != null) lightPrimary else primary
+    val onPrimaryFill = if (primaryFill.luminance() > 0.55f) Color(0xFF17110E) else Color.White
 }
 
 internal val LocalCrystal = staticCompositionLocalOf { CrystalColors(false, CrystalPalette.accent) }
