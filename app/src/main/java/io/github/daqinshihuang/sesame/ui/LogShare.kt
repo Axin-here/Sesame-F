@@ -23,7 +23,9 @@ import java.time.format.DateTimeFormatter
 
 internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     val dark = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-    val panelColor = if (dark) Color.rgb(24, 34, 48) else Color.WHITE\n    val primaryColor = Color.rgb(35, 102, 190)\n    val textColor = if (dark) Color.WHITE else Color.rgb(28, 35, 48)
+    val panelColor = if (dark) Color.rgb(24, 34, 48) else Color.WHITE
+    val primaryColor = Color.rgb(35, 102, 190)
+    val textColor = if (dark) Color.WHITE else Color.rgb(28, 35, 48)
     val now = LocalDateTime.now().withSecond(0).withNano(0)
     val times = arrayOf(now.minusMinutes(29), now)
     val day = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -206,4 +208,5 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { share(false) }
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { share(true) }
 }
+
 
