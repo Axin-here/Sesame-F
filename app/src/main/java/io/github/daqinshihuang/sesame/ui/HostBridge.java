@@ -331,7 +331,36 @@ public final class HostBridge {
         return null;
     }
 
-    /** 收集配置 json：跳过 log/bak 与超大文件，最多三层目录 */
+    /**
+     * 只推用户配置与需要跨进程保留的手动数据。
+     * 统计、运行状态、接口缓存和任务快照由宿主自行维护，不能拿界面侧旧副本覆盖。
+     */
+    private static boolean isConfigPushPath(String path) {
+        if ("appConfig.json".equals(path) || "config_v2.json".equals(path)
+                || "global_config_v2.json".equals(path) || "token_config.json".equals(path)
+                || "accountIndex.json".equals(path) || "friendWatch.json".equals(path)
+                || "config/config_common.json".equals(path)) {
+            return true;
+        }
+        // 旧版账号配置迁移前也允许送达宿主
+        if (path.startsWith("config/config_v2-") && path.endsWith(".json")
+                && path.indexOf('/', 7) < 0) {
+            return true;
+        }
+        if (!path.startsWith("config/")) {
+            return false;
+        }
+        String accountPath = path.substring(7);
+        int slash = accountPath.indexOf('/');
+        if (slash <= 0 || slash != accountPath.lastIndexOf('/')) {
+            return false;
+        }
+        String name = accountPath.substring(slash + 1);
+        return "config_v2.json".equals(name) || "memberBenefit.json".equals(name)
+                || "memberBenefitDetail.json".equals(name) || "friendWatch.json".equals(name);
+    }
+
+    /** 收集允许推送的 JSON，最多覆盖 config/账号/ 这一层 */
     private static int collectConfig(java.io.File dir, String prefix, org.json.JSONObject out, int depth) {
         if (dir == null || depth > 2) {
             return 0;
@@ -348,21 +377,25 @@ public final class HostBridge {
                     continue;
                 }
                 count += collectConfig(f, prefix + name + "/", out, depth + 1);
-            } else if (name.endsWith(".json")) {
-                long len = f.length();
-                if (len <= 0 || len > 256 * 1024) {
-                    continue;
-                }
-                String content = io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(f);
-                if (content == null || content.isEmpty()) {
-                    continue;
-                }
-                try {
-                    out.put(prefix + name, content);
-                } catch (org.json.JSONException e) {
-                    continue;
-                }
+                continue;
+            }
+            String relativePath = prefix + name;
+            if (!name.endsWith(".json") || !isConfigPushPath(relativePath)) {
+                continue;
+            }
+            long len = f.length();
+            if (len <= 0 || len > 256 * 1024) {
+                continue;
+            }
+            String content = io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(f);
+            if (content == null || content.isEmpty()) {
+                continue;
+            }
+            try {
+                out.put(relativePath, content);
                 count++;
+            } catch (org.json.JSONException ignored) {
+                // 单个键写入失败不应影响其他配置文件
             }
         }
         return count;
