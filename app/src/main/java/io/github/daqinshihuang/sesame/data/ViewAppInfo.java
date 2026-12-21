@@ -16,6 +16,8 @@ public final class ViewAppInfo {
 
     private static String appTitle = "";
 
+    private static String appName = "";
+
     private static String appVersion = "";
 
     /** 初始为检测中：框架/宿主尚未回答时不能先误导为「已关闭」 */
@@ -45,6 +47,7 @@ public final class ViewAppInfo {
         if (ViewAppInfo.context == null) {
             ViewAppInfo.context = context;
             appTitle = context.getString(R.string.app_name);
+            appName = appTitle;
             try {
                 PackageInfo packageInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
                 appVersion = packageInfo.versionName;
@@ -61,6 +64,11 @@ public final class ViewAppInfo {
 
     public static String getAppTitle() {
         return appTitle;
+    }
+
+    /** 应用名（不带版本号）：首页标题旁不再重复版本，版本由卡片底部那行单独展示。 */
+    public static String getAppName() {
+        return appName;
     }
 
     public static String getAppVersion() {

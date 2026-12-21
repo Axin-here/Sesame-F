@@ -232,7 +232,7 @@ private fun ThemeHeader(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = ViewAppInfo.getAppTitle(),
+                    text = ViewAppInfo.getAppName(),
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = colors.textPrimary

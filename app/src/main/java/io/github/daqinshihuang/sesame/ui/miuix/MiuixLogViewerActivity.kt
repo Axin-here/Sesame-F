@@ -73,7 +73,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
@@ -85,7 +84,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -216,6 +218,9 @@ enum class LogTab(val label: String, val types: List<LogType>) {
         }
     }
 }
+
+/** 技术类日志分组：抓包、异常、运行；这三类（含英文技术行）只能出现在各自分组里。 */
+private val TECHNICAL_LOG_TAGS = setOf("DEBUG", "ERROR", "RUNTIME")
 
 /**
  * 共享目录正本 + 宿主私有目录镜像。
@@ -544,7 +549,11 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // 服务器时间与堆栈只在运行日志/抓包记录/异常日志里看。历史日志里的旧噪音同样按此隐藏。
     val isRecordPage = currentTab != LogTab.DEBUG && currentTab != LogTab.ERROR && currentTab != LogTab.RUNTIME
     val shownEntries = remember(entries, isRecordPage) {
-        if (!isRecordPage) entries else entries.filterNot { Log.isRecordNoise(it.body) }
+        if (!isRecordPage) entries
+        else entries.filter {
+            // 抓包/异常/运行三类日志（含英文技术行）只出现在各自分组，记录页一律不展示
+            it.tag?.uppercase() !in TECHNICAL_LOG_TAGS && !Log.isRecordNoise(it.body)
+        }
     }
     // 按轮聚合;搜索在聚合后的轮次内逐条匹配
     val runEntries = remember(shownEntries, runtimeAnchors) {
@@ -728,7 +737,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             text = when {
                                 !loaded -> "加载中…"
                                 searchQuery.isNotEmpty() || selectedTag != null -> "无匹配日志"
-                                else -> "(空)"
+                                else -> "暂无日志"
                             },
                             fontSize = 14.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -757,7 +766,19 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             }
                         ) { index, item ->
                             when (item) {
-                                is LogEntry -> LogEntryCard(item)
+                                is LogEntry -> {
+                                    // 账号分组：与更早那条日志账号不同，说明这里是本组最早一条，
+                                    // 在它上方插分割线与账号标题（组内各行不再重复 [账号N]）
+                                    val account = logAccountOf(item.body)
+                                    val previous = (displayList.getOrNull(index + 1) as? LogEntry)
+                                        ?.let { logAccountOf(it.body) }
+                                    Column {
+                                        if (account != null && account != previous) {
+                                            AccountHeader(account, showDivider = index + 1 < displayList.size)
+                                        }
+                                        LogEntryCard(item)
+                                    }
+                                }
                                 is LogRunEntry -> RunEntryCard(
                                     run = item,
                                     selectedTag = selectedTag,
@@ -842,7 +863,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                         LogTopBar(
                             // 标题不再重复当前分类名（分类条上已有选中态），条数并到标题里，
                             // 省掉原来常驻的第二行文字，页面更干净。
-                            title = "日志 · 共 $maxLogEntries 条",
+                            title = "日志 · 共 ${filteredEntries.size} 条",
                             statusBars = !embedded,
                             transparentBackground = true,
                             actions = {
@@ -1104,7 +1125,143 @@ private fun logEntryTone(body: String): LogEntryTone = when {
     else -> LogEntryTone.NORMAL
 }
 
-/** 参照 GR 的记录页：左侧时间 + 中间圆点竖线 + 右侧正文；封禁/失败等错误行会整行淡红高亮。 */
+// ── 日志行排版规格 ───────────────────────────────────────────────────────────
+// 每一行是一段话：`时间·模块名图标正文`，各段同字号同行高。
+// 模块名统一补成四字（森林→蚂蚁森林），长度一致，图标就自然对齐在同一竖列；
+// 不带竖线，正文折行后直接回到行首（时间之下），整行宽度都能用上。
+private val LOG_TEXT_SIZE = 11.sp
+private val LOG_TEXT_LINE = 13.sp
+
+/** 短模块名补回四字全名（GR 日志的名字规格）；不认识的保持原样。 */
+private val LOG_TITLE_ALIAS = mapOf(
+    "森林" to "蚂蚁森林",
+    "海洋" to "神奇海洋",
+    "物种" to "神奇物种",
+    "庄园" to "蚂蚁庄园",
+    "新村" to "蚂蚁新村",
+    "农场" to "芭芭农场",
+    "金豆" to "金豆乐园",
+    "收能量" to "收取能量"
+)
+
+/** 一行拆出来的排版单元：图标、模块名（可空）、正文、所属账号。 */
+private data class LogLineParts(
+    val icon: String,
+    val title: String?,
+    val text: String,
+    val account: String?
+)
+
+/** 用于识别行内图标（emoji）的码点区间，覆盖常见符号/箭头/图形。 */
+private val LOG_EMOJI_RANGES = intArrayOf(
+    0x2190, 0x21FF, 0x2300, 0x23FF, 0x25A0, 0x25FF, 0x2600, 0x27BF,
+    0x2900, 0x297F, 0x2B00, 0x2BFF, 0x1F000, 0x1FAFF
+)
+
+private fun isLogEmoji(cp: Int): Boolean {
+    var i = 0
+    while (i < LOG_EMOJI_RANGES.size) {
+        if (cp >= LOG_EMOJI_RANGES[i] && cp <= LOG_EMOJI_RANGES[i + 1]) return true
+        i += 2
+    }
+    return cp == 0x203C || cp == 0x2049 || cp == 0x2122 || cp == 0x2139 ||
+            cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299
+}
+
+/** 正文没有自带图标时，按日志分组给一个固定图标，保证每行都有且只有一列图标。 */
+private fun logTagIcon(tag: String?): String = when (tag?.uppercase()) {
+    "DEBUG" -> "🌐"
+    "ERROR" -> "⚠️"
+    "RUNTIME" -> "⚙️"
+    "FOREST" -> "🌲"
+    "FARM" -> "🌱"
+    "GOLDENBEANS" -> "🫘"
+    "OTHER" -> "📝"
+    "INFO" -> "💬"
+    "TOTAL" -> "🧾"
+    "FRIEND", "MODULE_FRIEND" -> "👥"
+    "PROTECT" -> "🛡️"
+    "SPECIES" -> "🦕"
+    "OCEAN" -> "🌊"
+    "MEMBER" -> "🎫"
+    "ORCHARD" -> "🌳"
+    "STALL" -> "🏘️"
+    "SPORTS" -> "🏃"
+    else -> "📄"
+}
+
+/** 行首的账号前缀：[账号1]；展示时抽出来做分组标题，不再跟着每一行重复。 */
+private val LOG_ACCOUNT_PREFIX = Regex("^\\[(账号\\d+)]")
+
+/** 取一条日志所属账号（未识别时为 null）。 */
+private fun logAccountOf(body: String): String? =
+    LOG_ACCOUNT_PREFIX.find(body)?.groupValues?.getOrNull(1)
+
+/**
+ * 按统一规格拆行：`模块名 + 图标 + 正文`。
+ * <p>图标交给模块名后面的固定图标列渲染，模块名占固定四字宽，短名（三字、二字）补空即可，
+ * 所以同一屏里模块名、图标、正文各自成列。图标本身取自该条日志（写日志时按语义选的），
+ * 没有图标的行再按分组补一个固定图标；行首的 [账号N] 抽出来交给分组标题。
+ */
+private fun splitLogLine(body: String, tag: String?): LogLineParts {
+    val accountMatch = LOG_ACCOUNT_PREFIX.find(body)
+    val account = accountMatch?.groupValues?.getOrNull(1)
+    val content = if (accountMatch == null) body else body.substring(accountMatch.range.last + 1).trimStart()
+    // 固定句式单独排版：开始执行全部任务 → 全部任务 ⭐ 开始执行
+    if (content == "开始执行全部任务") {
+        return LogLineParts("⭐️", "全部任务", "开始执行", account)
+    }
+    var start = -1
+    var end = -1
+    var i = 0
+    while (i < content.length) {
+        val cp = Character.codePointAt(content, i)
+        if (isLogEmoji(cp)) {
+            start = i
+            end = i + Character.charCount(cp)
+            // 把变体选择符、零宽连接符与肤色修饰并进同一个图标，避免渲染成两个残缺字形
+            while (end < content.length) {
+                val next = Character.codePointAt(content, end)
+                val joined = next == 0xFE0F || next == 0xFE0E || next == 0x200D ||
+                        next in 0x1F3FB..0x1F3FF
+                if (!joined) break
+                end += Character.charCount(next)
+                if (next == 0x200D && end < content.length) {
+                    end += Character.charCount(Character.codePointAt(content, end))
+                }
+            }
+            break
+        }
+        i += Character.charCount(cp)
+    }
+    if (start < 0) return LogLineParts(logTagIcon(tag), null, content, account)
+    val icon = content.substring(start, end)
+    val head = content.substring(0, start).trim()
+    // 图标后面常跟变体选择符、空格、竖线或逗号，一并收掉，正文不再以符号开头
+    val rest = content.substring(end).dropWhile {
+        it.isWhitespace() || it == '\uFE0F' || it == '|' || it == '，' || it == ',' ||
+                it == '、' || it == ':' || it == '：' || it == '-' || it == '—'
+    }
+    // 模块名统一取四字：前四个字单独成模块名，多出来的字并入正文（「青春特权道具」→「青春特权💫道具」）；
+    // 不足四字的短名补全角空格占位，图标因此始终对齐在同一竖列
+    val isTitle = head.isNotEmpty() && !head.any { it.isWhitespace() } &&
+            head.none { it in "，。；：！？、()（）[]【】" }
+    val name = when {
+        !isTitle -> null
+        head.length <= 4 -> LOG_TITLE_ALIAS[head] ?: head
+        else -> head.take(4)
+    }
+    val title = name?.let { if (it.length >= 4) it.take(4) else it + "\u3000".repeat(4 - it.length) }
+    val leftover = if (isTitle && head.length > 4) head.substring(4).trimStart() else ""
+    val text = when {
+        leftover.isEmpty() -> rest
+        rest.isEmpty() -> leftover
+        else -> leftover + rest
+    }
+    return LogLineParts(icon, title, text, account)
+}
+
+/** 参照 GR 的记录页：时间 + 圆点竖线 + 图标列 + 模块名 + 正文；级别只由圆点表达。 */
 @Composable
 fun LogTimelineRow(entry: LogEntry) {
     val tone = logEntryTone(entry.body)
@@ -1113,59 +1270,56 @@ fun LogTimelineRow(entry: LogEntry) {
         LogEntryTone.MUTED -> Color(0xFFB8B8B8)
         else -> Color(0xFF34C759)
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            // 正文一律统一颜色，级别只由圆点表达，避免整行飘红破坏阅读一致性
-            .drawBehind {
-                // 直接按整条日志的实际高度绘制，避免子 Box 在 Row 内测量不到高度导致竖线消失。
-                // x = 时间列宽(60dp) + 圆点列宽的一半(2dp)，让竖线正好从圆点圆心穿过。
-                val x = 62.dp.toPx()
-                drawLine(
-                    color = Color(0xFFC7C7C7),
-                    start = Offset(x, 0f),
-                    end = Offset(x, size.height),
-                    strokeWidth = 1.dp.toPx()
-                )
+    val timeColor = MiuixTheme.colorScheme.onSurface
+    val bodyColor = MiuixTheme.colorScheme.onBackground
+    val parts = remember(entry.body, entry.tag) { splitLogLine(entry.body, entry.tag) }
+    val line = remember(entry.body, entry.tag, dotColor, timeColor, bodyColor) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = timeColor)) { append(entry.time ?: "") }
+            withStyle(SpanStyle(color = dotColor, fontWeight = FontWeight.Bold)) { append("·") }
+            parts.title?.let {
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = bodyColor)) { append(it) }
             }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        // 时间右对齐：时间串定长，右对齐不会参差，但能把列宽里的余量甩到左边，
-        // 而不是变成「时间与圆点之间」那段看着很大的空隙
-        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterEnd) {
-            Text(
-                text = entry.time ?: "",
-                fontSize = 9.sp,
-                maxLines = 1,
-                softWrap = false,
-                color = MiuixTheme.colorScheme.onSurface
-            )
-        }
-        Box(Modifier.width(4.dp).height(13.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(3.dp)
-                    .background(dotColor, CircleShape)
-            )
-        }
-        Column(Modifier.weight(1f).padding(end = 6.dp)) {
-            Text(
-                text = entry.body,
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                color = MiuixTheme.colorScheme.onBackground
-            )
+            append(parts.icon)
+            if (parts.text.isNotEmpty()) append(parts.text)
         }
     }
+    Text(
+        text = line,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).padding(end = 6.dp),
+        fontSize = LOG_TEXT_SIZE,
+        lineHeight = LOG_TEXT_LINE,
+        color = bodyColor
+    )
 }
 
 /** 单条日志卡片沿用统一时间轴格式。 */
 @Composable
 fun LogEntryCard(entry: LogEntry) {
     LogTimelineRow(entry)
+}
+
+/** 账号分组标题：切换账号时插一条分割线，组内每行不再重复 [账号N]。 */
+@Composable
+private fun AccountHeader(account: String, showDivider: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(top = if (showDivider) 8.dp else 2.dp, bottom = 3.dp)) {
+        if (showDivider) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(MiuixTheme.colorScheme.onBackground.copy(alpha = 0.16f))
+            )
+            Spacer(Modifier.height(5.dp))
+        }
+        Text(
+            text = account,
+            fontSize = LOG_TEXT_SIZE,
+            fontWeight = FontWeight.SemiBold,
+            color = MiuixTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 2.dp)
+        )
+    }
 }
 
 /** 右侧快速滑动滚轮：点击/拖动快速跳转日志位置。 */
@@ -1261,13 +1415,13 @@ fun RunEntryCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "第 ${run.runIndex} 轮" + (run.startTime?.let { "  $it" } ?: ""),
+                text = "第 ${run.runIndex} 轮" + (run.startTime?.let { " · $it" } ?: ""),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.primary
             )
             Text(
-                text = shown.size.toString() + " 条" + if (expanded) " ▾" else " ▸",
+                text = "${shown.size} 条 · ${if (expanded) "收起" else "展开"}",
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
@@ -1275,7 +1429,16 @@ fun RunEntryCard(
         if (expanded) {
             Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // 一轮里也可能切过账号：账号变化处同样用分割线隔开
+                var lastAccount: String? = null
                 for (entry in shown) {
+                    val account = logAccountOf(entry.body)
+                    if (account != null && account != lastAccount) {
+                        AccountHeader(account, showDivider = lastAccount != null)
+                    }
+                    if (account != null) {
+                        lastAccount = account
+                    }
                     LogTimelineRow(entry)
                 }
             }
@@ -1484,6 +1647,14 @@ private val LOG_ASCII_LABEL = Regex("[A-Za-z][A-Za-z0-9_]{1,11}\\s*[=:：]\\s*")
 private val LOG_ASCII_BRACKET = Regex("\\[[^\\[\\]\\u4e00-\\u9fa5]{10,300}]|\\([^()\\u4e00-\\u9fa5]{10,200}\\)")
 /** 英文单词/缩写：记录页只删除技术性英文，保留 VS、PK、VPN、NPC 等短缩写。 */
 private val LOG_LATIN_TOKEN = Regex("[A-Za-z][A-Za-z0-9_'’.-]*")
+/**
+ * 记录页允许保留的英文：只有单位与社区简称。
+ * <p>抓包、异常、运行三类之外的分组要求全中文，接口名、类名、异常信息等英文一律不展示，
+ * 它们只在抓包/异常/运行页出现。
+ */
+private val LOG_LATIN_KEEP = setOf("MS", "S", "G", "KG", "MB", "KB", "PK", "VS", "NPC", "AI", "LV", "VIP")
+/** 动作与结果之间的分隔符统一收成空格：「施肥#消耗」→「施肥 消耗」。 */
+private val LOG_HASH_SEPARATOR = Regex("[#＃]")
 /** 去掉英文单词后残留的逗号/分号（前面不是汉字时才是残留，中文里的逗号不动）。 */
 private val LOG_ASCII_SEPARATOR = Regex("(?<![\\u4e00-\\u9fa5])\\s*[,;]\\s*")
 /** ===== / ---- 之类的分隔装饰线。 */
@@ -1542,14 +1713,15 @@ private fun simplifyLogBody(raw: String, compact: Boolean): String {
     text = LOG_FILLER_LINE.replace(text, " ")
     text = LOG_ASCII_SEPARATOR.replace(text, " ")
     if (!compact) {
-        // 只删技术性英文：VS、PK、VPN、NPC 等短缩写，以及 1v1 里的 v1、1000ms 的单位都保留
+        // 记录页全中文：除单位与社区简称外，其余英文单词整段去掉
         text = LOG_LATIN_TOKEN.replace(text) { m ->
             val word = m.value
-            val keep = word.length <= 1 ||
-                (word.length <= 4 && (word.none { it in 'a'..'z' } || word.any { it.isDigit() }))
+            val keep = word.length <= 1 || word.uppercase() in LOG_LATIN_KEEP
             if (keep) word else " "
         }
     }
+    // 动作与结果的分隔符统一成空格，页面上不再出现 # 这类手打分隔符
+    text = LOG_HASH_SEPARATOR.replace(text, " ")
     text = text.replace("|", " ")
     text = LOG_EMPTY_BRACKET.replace(text, " ")
     text = LOG_SPACE_BEFORE_PUNCT.replace(text, "$1")
