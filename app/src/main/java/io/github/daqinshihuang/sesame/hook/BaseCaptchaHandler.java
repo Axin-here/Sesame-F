@@ -74,7 +74,9 @@ public abstract class BaseCaptchaHandler {
         }
         try {
             // 文案可能尚未加载，但 Dialog/独立窗口已经出现，给它少量重试机会。
-            if (SimplePageManager.getCandidateWindowCount() > 0) {
+            // 注意必须 >1：普通页面恒有 1 个候选窗口（截图实测候选窗口数=1），
+            // 用 >0 会把每个页面都当成验证页，每秒跑一次全量 xpath 扫描并刷「未找到滑动验证文本」。
+            if (SimplePageManager.getCandidateWindowCount() > 1) {
                 return true;
             }
         } catch (Throwable ignored) {
@@ -333,7 +335,9 @@ public abstract class BaseCaptchaHandler {
             long now = System.currentTimeMillis();
             if (now - lastSlideMissingLogAt >= SLIDE_MISSING_LOG_INTERVAL_MS) {
                 lastSlideMissingLogAt = now;
-                Log.record("滑动验证⚠️未找到滑动验证文本，候选窗口数=" + candidateWindowCount
+                // 这是排查验证识别问题的诊断信息，普通页面扫不到滑块文案属正常，
+                // 写运行日志只会刷屏，降为 debug（仍保留 30 秒限流）
+                Log.debug("滑动验证⚠️未找到滑动验证文本，候选窗口数=" + candidateWindowCount
                         + "，Activity根视图可用=" + (activityRoot != null)
                         + describeSlideTexts(activityRoot));
             }
