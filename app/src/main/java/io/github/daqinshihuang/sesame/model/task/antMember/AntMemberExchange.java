@@ -97,6 +97,16 @@ public class AntMemberExchange {
     private static volatile long serverOffsetMs = 0L;
     /** 校准是否拿到过服务端时间：没拿到时不做偏移，避免拿错字段乱移 */
     private static volatile boolean serverOffsetKnown = false;
+    /** 校时结果的采样时刻：超过 TTL 视为过期，整点前重新采样，避免手机被 NTP 校正后仍用旧偏差 */
+    private static volatile long serverOffsetSyncedAt = 0L;
+    /**
+     * 秒杀状态落盘文件：只存「本整点无货商品」与校时结果。
+     * <p>宿主在整点前被杀、进程重建后，这两样原本都会丢，导致重复空打已下架商品与「未校时」整轮。
+     * <p>单独一个文件，不写进配置文件：配置会随云备份走，也不该被配置同步覆盖。
+     */
+    private static final String SEC_KILL_STATE_FILE = "member-seckill-state.txt";
+    /** 落盘状态是否已尝试读取（每次进程只读一次） */
+    private static volatile boolean secKillStateLoaded = false;
 
     /* ==================== 动态全量拉库 ==================== */
 
@@ -1243,7 +1253,9 @@ public class AntMemberExchange {
              * 手机时间偏 1 秒就等于整点打空。单独排一次不受预热是否跑到影响。
              */
             long clockTime = targetMillis - 60_000L;
-            if (clockTime > now && !serverOffsetKnown && model.addChildTask(new ModelTask.ChildModelTask(
+            if (clockTime > now && (!serverOffsetKnown
+                    || ServerClockSync.expired(serverOffsetSyncedAt, now))
+                    && model.addChildTask(new ModelTask.ChildModelTask(
                     "AntMemberSecKillClock_" + targetMillis, "antMember",
                     AntMemberExchange::calibrateServerClock, clockTime))) {
                 Log.i(TAG, "已调度整点校时：整点前 60s");
@@ -1473,7 +1485,9 @@ public class AntMemberExchange {
             // 预热任务可能没赶上（进程刚起），这里再兜一次让路窗口
             SecKillBurst.begin(95_000L);
             // 校准到服务端时间：本机快/慢多少就整体挪多少
-            long fireLocal = execTime - (serverOffsetKnown ? serverOffsetMs : 0L);
+            // 校准到服务端时间：本机快/慢多少就整体挪多少；校时结果过期则按本机时间打
+            long fireLocal = ServerClockSync.localFireMillis(execTime, serverOffsetMs,
+                    serverOffsetKnown, serverOffsetSyncedAt);
             spinUntil(fireLocal);
             long delta = System.currentTimeMillis() - fireLocal;
             Log.i(TAG, "秒杀触达+" + offset + "ms#实际偏差" + delta + "ms"
@@ -1518,33 +1532,40 @@ public class AntMemberExchange {
      */
     private static void calibrateServerClock() {
         try {
-            long t0 = System.currentTimeMillis();
-            String raw = AntMemberRpcCall.queryMemberInfo();
-            long t1 = System.currentTimeMillis();
-            if (raw == null || raw.isEmpty()) {
-                return;
-            }
-            Long server = null;
-            try {
-                JSONObject jo = new JSONObject(raw);
-                server = optServerTime(jo);
-                if (server == null) {
-                    server = optServerTime(jo.optJSONObject("data"));
+            // 单点采样赶上网络抖动时，RTT/2 的误差就直接让整点打空；
+            // 采三次、丢弃异常值、按 RTT 取前几个的中位数，稳定得多
+            java.util.List<ServerClockSync.Sample> samples = new java.util.ArrayList<>(3);
+            for (int i = 0; i < 3; i++) {
+                long t0 = System.currentTimeMillis();
+                String raw = AntMemberRpcCall.queryMemberInfo();
+                long t1 = System.currentTimeMillis();
+                if (raw == null || raw.isEmpty()) {
+                    continue;
                 }
-            } catch (Throwable ignored) {
-                // 非 JSON（风控页等）时放弃本轮校准
+                Long server = null;
+                try {
+                    JSONObject jo = new JSONObject(raw);
+                    server = optServerTime(jo);
+                    if (server == null) {
+                        server = optServerTime(jo.optJSONObject("data"));
+                    }
+                } catch (Throwable ignored) {
+                    // 非 JSON（风控页等）时放弃这一次采样
+                }
+                if (server == null || server <= 0) {
+                    continue;
+                }
+                samples.add(new ServerClockSync.Sample(t0, server, t1));
             }
-            if (server == null || server <= 0) {
-                return;
-            }
-            long offset = server - (t0 + t1) / 2;
-            // 超过 2 分钟视为解析到错误字段，宁可不校准
-            if (Math.abs(offset) > 120_000L) {
+            long offset = ServerClockSync.medianOffset(samples);
+            if (offset == Long.MIN_VALUE) {
                 return;
             }
             serverOffsetMs = offset;
             serverOffsetKnown = true;
-            Log.i(TAG, "时钟校准 offset=" + offset + "ms rtt=" + (t1 - t0) + "ms");
+            serverOffsetSyncedAt = System.currentTimeMillis();
+            saveSecKillState();
+            Log.i(TAG, "时钟校准 offset=" + offset + "ms 样本=" + samples.size());
         } catch (Throwable t) {
             Log.err(TAG, "calibrateServerClock err:", t);
         }
@@ -1695,6 +1716,7 @@ public class AntMemberExchange {
     private static void doBurstExchange(int hour, long offsetMs) {
         try {
             boolean finalPass = offsetMs >= SEC_KILL_RETRY_WINDOW_MS;
+            ensureSecKillStateLoaded();
             ensureDeadHour(hour);
             if (secKillCacheHour != hour || secKillCandidates.isEmpty()) {
                 buildSecKillCandidates(hour, false);
@@ -1801,6 +1823,60 @@ public class AntMemberExchange {
         if (secKillDeadHour != hour) {
             secKillDeadHour = hour;
             secKillDeadIds.clear();
+            saveSecKillState();
+        }
+    }
+
+    /**
+     * 读取上次落盘的秒杀状态（每进程一次）。
+     * <p>只在两种情况采用：校时结果还在 TTL 内；无货结论属于同一个整点。
+     * 跨整点或过期的一律丢弃，宁可从零开始，也不拿旧结论误伤本轮。
+     */
+    private static void ensureSecKillStateLoaded() {
+        if (secKillStateLoaded) {
+            return;
+        }
+        secKillStateLoaded = true;
+        try {
+            java.io.File file = new java.io.File(
+                    io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, SEC_KILL_STATE_FILE);
+            if (!file.isFile()) {
+                return;
+            }
+            SecKillStateStore.State state = SecKillStateStore.deserialize(
+                    io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(file));
+            if (state == null) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (state.known && !ServerClockSync.expired(state.syncedAt, now)) {
+                serverOffsetMs = state.offsetMs;
+                serverOffsetKnown = true;
+                serverOffsetSyncedAt = state.syncedAt;
+            }
+            int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+            if (state.hour >= 0 && state.hour == hour && !state.deadIds.isEmpty()) {
+                secKillDeadHour = state.hour;
+                secKillDeadIds.clear();
+                secKillDeadIds.addAll(state.deadIds);
+                Log.i(TAG, "恢复本整点无货记录 " + secKillDeadIds.size() + " 件");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "ensureSecKillStateLoaded err:", t);
+        }
+    }
+
+    /** 落盘当前的无货商品与校时结果，供进程被杀后恢复。 */
+    private static void saveSecKillState() {
+        try {
+            SecKillStateStore.State state = new SecKillStateStore.State(secKillDeadHour,
+                    serverOffsetMs, serverOffsetKnown, serverOffsetSyncedAt,
+                    new java.util.LinkedHashSet<>(secKillDeadIds));
+            io.github.daqinshihuang.sesame.util.FileUtil.write2File(SecKillStateStore.serialize(state),
+                    new java.io.File(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
+                            SEC_KILL_STATE_FILE));
+        } catch (Throwable t) {
+            Log.err(TAG, "saveSecKillState err:", t);
         }
     }
 
@@ -1901,14 +1977,16 @@ public class AntMemberExchange {
         java.util.concurrent.atomic.AtomicInteger ok = new java.util.concurrent.atomic.AtomicInteger();
         java.util.Map<String, Integer> syncCodes = java.util.Collections.synchronizedMap(codes);
         java.util.Set<String> syncAttempted = java.util.Collections.synchronizedSet(attempted);
-        java.util.List<Thread> threads = new java.util.ArrayList<>(n);
+        // 固定 5 线程的 daemon 池：整点后密集连打时不再反复 new Thread；
+        // 语义不变——每件独立 RPC、最多等 2.5 秒、超时后不再等待
+        java.util.List<Runnable> tasks = new java.util.ArrayList<>(n);
         final TodayLedger.Entry ledgerEntry = TodayLedger.current();
         StringBuilder names = new StringBuilder();
         for (int i = 0; i < n; i++) {
             final SecKillCandidate candidate = heads.get(i);
             syncAttempted.add(candidate.benefitId);
             names.append(i == 0 ? "" : "、").append(candidate.name);
-            Thread t = new Thread(() -> {
+            tasks.add(() -> {
                 try (TodayLedger.Scope ignored = TodayLedger.bind(ledgerEntry)) {
                     int used = secKillExchange(hour, candidate, syncCodes);
                     if (used > 0) {
@@ -1916,24 +1994,9 @@ public class AntMemberExchange {
                         secKillPointBalance -= used;
                     }
                 }
-            }, "Sesame-SecKillBurst");
-            t.setDaemon(true);
-            t.start();
-            threads.add(t);
+            });
         }
-        long deadline = System.currentTimeMillis() + 2_500L;
-        for (Thread t : threads) {
-            long left = deadline - System.currentTimeMillis();
-            if (left <= 0) {
-                break;
-            }
-            try {
-                t.join(left);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
+        SecKillExecutor.runAndWait(tasks, SecKillExecutor.DEFAULT_JOIN_TIMEOUT_MS);
         Log.i(TAG, "首枪并发" + n + "件（" + names + "），成功" + ok.get());
         return ok.get();
     }
@@ -2059,6 +2122,7 @@ public class AntMemberExchange {
     /** 记录「本整点不用再抢」的商品，并写一条明确日志。 */
     private static void markDead(SecKillCandidate candidate, JSONObject jo, String code) {
         if (secKillDeadIds.add(candidate.benefitId)) {
+            saveSecKillState();
             TodayLedger.failure("秒杀[" + candidate.name + "]：" + codeText(code)
                     + (jo == null || jo.optString("desc").isEmpty() ? "" : "，" + jo.optString("desc")));
             Log.other("会员积分秒杀[" + candidate.name + "]#本次抢不到（"
