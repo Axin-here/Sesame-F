@@ -478,19 +478,10 @@ public class ApplicationHook {
             return;
         }
         hostCrashRecorderInstalled = true;
+        // 统一收敛：崩溃留证（带环境指纹）+ 主线程阻塞/低内存探针 + 启动计数，
+        // 各子项互不影响，安装失败也不会阻断宿主启动
         try {
-            final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
-            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
-                try {
-                    Log.printStackTrace("宿主进程未捕获异常#线程="
-                            + (thread == null ? "未知" : thread.getName())
-                            + " 进程=" + processName, throwable);
-                } catch (Throwable ignored) {
-                }
-                if (previous != null) {
-                    previous.uncaughtException(thread, throwable);
-                }
-            });
+            StartupSafety.install(null);
         } catch (Throwable t) {
             Log.err(TAG, "安装宿主崩溃记录器失败:", t);
         }
@@ -1041,9 +1032,10 @@ public class ApplicationHook {
         }
         // 宿主崩溃证据捕获：只多写一份 crash 日志，原崩溃处理链保持不变
         try {
-            HostCrashReporter.install();
+            // 此时存储目录已就绪，补装带上下文的探针（ANR 阻塞 / 低内存）
+            StartupSafety.install(context.getApplicationContext());
         } catch (Throwable t) {
-            Log.err(TAG, "HostCrashReporter install err:", t);
+            Log.err(TAG, "StartupSafety install err:", t);
         }
         try {
             alipayVersion = new AlipayVersion(context.getPackageManager()

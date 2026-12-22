@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.data.task;
 import static io.github.daqinshihuang.sesame.model.normal.base.BaseModel.taskRpcRequest;
 
 import io.github.daqinshihuang.sesame.util.FileUtil;
+import io.github.daqinshihuang.sesame.util.HostCrashReporter;
 import io.github.daqinshihuang.sesame.util.ServerGuard;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
@@ -134,6 +135,8 @@ public abstract class ModelTask extends Model {
             NotificationUtil.trackTaskStart(task.getName());
             ModelGroup group = task.getGroup();
             String prevModule = Log.beginModule(group == null ? null : group.getCode());
+            // 崩溃时能知道最后在跑哪个模块：没有这一笔，crash 日志只有堆栈没有上下文
+            HostCrashReporter.noteLastModule(group == null ? null : group.getCode());
             Log.record("执行开始-" + task.getName());
             Log.startModuleLogCount();
             Log.resetUnresolved();
