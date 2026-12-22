@@ -461,7 +461,7 @@ fun FieldItem(
     Column(modifier = Modifier.fillMaxWidth()) {
         FieldItemBody(field, onFieldChanged, onGlobalChanged, refreshKey)
         // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
-        val description = field.description
+        val description = field.description ?: readableTimeDescription(field)
         if (field.type != "BOOLEAN" && !description.isNullOrBlank()) {
             Text(
                 text = description,
@@ -470,6 +470,48 @@ fun FieldItem(
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
             )
         }
+    }
+}
+
+private fun readableTimeDescription(field: ModelField<*>): String? = when (field.code) {
+    "checkInterval" -> "设置两次执行任务之间的等待时间"
+    "execAtTimeList" -> "每天到设定时间自动执行，留空或填写 -1 表示关闭"
+    "wakenAtTimeList" -> "到设定时间自动唤醒设备，留空或填写 -1 表示关闭"
+    "energyTime" -> "只在这个时间段执行任务，留空表示全天运行"
+    "timedTaskModel" -> "选择任务由系统调度还是由程序自行调度"
+    "waitWhenException" -> "遇到异常后等待多久再继续执行，0 表示不等待"
+    else -> null
+}
+
+private fun formatReadableTimeToken(token: String): String {
+    val value = token.trim()
+    if (value.isEmpty() || value == "-1") return "未启用"
+    if (value.contains('-')) {
+        val range = value.split('-', limit = 2)
+        if (range.size == 2) return "${formatReadableTimeToken(range[0])}–${formatReadableTimeToken(range[1])}"
+    }
+    return when (value.length) {
+        2 -> "${value}:00"
+        4 -> "${value.substring(0, 2)}:${value.substring(2, 4)}"
+        6 -> "${value.substring(0, 2)}:${value.substring(2, 4)}:${value.substring(4, 6)}"
+        else -> value
+    }
+}
+
+private fun readableTimeSummary(field: ModelField<*>): String {
+    val raw = field.configValue?.trim()?.takeIf { it.isNotEmpty() }
+        ?: (field.value as? List<*>)?.joinToString(",") { it?.toString().orEmpty() }
+        ?: ""
+    if (raw.isEmpty() || raw == "-1" || raw.split(',').all { it.trim().isEmpty() || it.trim() == "-1" }) {
+        return "未启用"
+    }
+    val values = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "-1" }
+    if (values.isEmpty()) return "未启用"
+    return when (field.code) {
+        "execAtTimeList" -> "每天 ${values.joinToString("、") { formatReadableTimeToken(it) }} 执行"
+        "wakenAtTimeList" -> "每天 ${values.joinToString("、") { formatReadableTimeToken(it) }} 唤醒"
+        "energyTime" -> values.joinToString("、") { formatReadableTimeToken(it) }
+        else -> values.joinToString("、") { formatReadableTimeToken(it) }
     }
 }
 
@@ -571,10 +613,18 @@ private fun FieldItemBody(
             }
             SliderModePreference(
                 title = field.name ?: "",
-                summary = if (lowerLimit != null && lowerLimit < 0) "-1 表示按最大额度" else null,
+                summary = when (field.code) {
+                    "checkInterval" -> "设置两次执行任务之间的等待时间"
+                    "waitWhenException" -> "遇到异常后等待多久再继续执行"
+                    else -> if (lowerLimit != null && lowerLimit < 0) "-1 表示按最大额度" else null
+                },
                 value = sliderValue,
                 valueRange = rangeStart.toFloat()..rangeEnd.toFloat(),
-                valueText = sliderValue.roundToInt().toString(),
+                valueText = when (field.code) {
+                    "checkInterval" -> "每 ${sliderValue.roundToInt()} 分钟运行一次"
+                    "waitWhenException" -> if (sliderValue.roundToInt() == 0) "不等待" else "等待 ${sliderValue.roundToInt()} 分钟"
+                    else -> sliderValue.roundToInt().toString()
+                },
                 onValueChange = { sliderValue = it },
                 onValueChangeFinished = {
                     val value = sliderValue.roundToInt().coerceIn(rangeStart, rangeEnd)
@@ -597,7 +647,9 @@ private fun FieldItemBody(
             ArrowPreference(
                 title = field.name ?: "",
                 // 锁定时段留空代表「不限时段」，直接显示空串会让人以为是没读到配置
-                summary = field.configValue?.takeIf { it.isNotBlank() }
+                summary = if (field.code in setOf("execAtTimeList", "wakenAtTimeList", "energyTime")) {
+                    readableTimeSummary(field)
+                } else field.configValue?.takeIf { it.isNotBlank() }
                     ?: if (field.code == "accountSwitchLockWindow") "未设置（全天可切号）" else "",
                 onClick = {
                     expanded = !expanded
@@ -717,7 +769,9 @@ private fun FieldItemBody(
             }
             ArrowPreference(
                 title = field.name ?: "",
-                summary = list.joinToString(","),
+                summary = if (field.code in setOf("execAtTimeList", "wakenAtTimeList", "energyTime")) {
+                    readableTimeSummary(field)
+                } else list.joinToString(","),
                 onClick = {
                     expanded = !expanded
                     expandedFieldKey = fieldKey
@@ -757,7 +811,9 @@ private fun FieldItemBody(
             }
             ArrowPreference(
                 title = field.name ?: "",
-                summary = choiceArray.getOrNull(current),
+                summary = if (field.code == "timedTaskModel") {
+                    choiceArray.getOrNull(current) ?: "未选择"
+                } else choiceArray.getOrNull(current),
                 onClick = {
                     expanded = !expanded
                     expandedFieldKey = fieldKey

@@ -37,19 +37,25 @@ public class BaseModel extends Model {
      @Getter
     private static final BooleanModelField stayAwake = new BooleanModelField("stayAwake", "保持唤醒", true);
     @Getter
-    private static final IntegerModelField.MultiplyIntegerModelField checkInterval = new IntegerModelField.MultiplyIntegerModelField("checkInterval", "执行间隔(分钟)", 50, 1, 12 * 60, 60_000);
+    private static final IntegerModelField.MultiplyIntegerModelField checkInterval = new IntegerModelField.MultiplyIntegerModelField("checkInterval", "执行间隔", 50, 1, 12 * 60, 60_000)
+            .setDescription("设置两次执行任务之间的等待时间");
     @Getter
-    private static final ListModelField.ListJoinCommaToStringModelField execAtTimeList = new ListModelField.ListJoinCommaToStringModelField("execAtTimeList", "定时执行(关闭:-1)", ListUtil.newArrayList("065530", "2359", "24"));
+    private static final ListModelField.ListJoinCommaToStringModelField execAtTimeList = new ListModelField.ListJoinCommaToStringModelField("execAtTimeList", "定时执行", ListUtil.newArrayList("065530", "2359", "24"))
+            .setDescription("每天到设定时间自动执行，留空或填写 -1 表示关闭");
     @Getter
-    private static final ListModelField.ListJoinCommaToStringModelField wakenAtTimeList = new ListModelField.ListJoinCommaToStringModelField("wakenAtTimeList", "定时唤醒(关闭:-1)", ListUtil.newArrayList("0650", "2350"));
+    private static final ListModelField.ListJoinCommaToStringModelField wakenAtTimeList = new ListModelField.ListJoinCommaToStringModelField("wakenAtTimeList", "定时唤醒", ListUtil.newArrayList("0650", "2350"))
+            .setDescription("到设定时间自动唤醒设备，留空或填写 -1 表示关闭");
     @Getter
-    private static final ListModelField.ListJoinCommaToStringModelField energyTime = new ListModelField.ListJoinCommaToStringModelField("energyTime", "只收能量时间(范围)", ListUtil.newArrayList("0700-0731"));
+    private static final ListModelField.ListJoinCommaToStringModelField energyTime = new ListModelField.ListJoinCommaToStringModelField("energyTime", "允许运行时间", ListUtil.newArrayList("0700-0731"))
+            .setDescription("只在这个时间段执行任务，留空表示全天运行");
     @Getter
-    private static final ChoiceModelField timedTaskModel = new ChoiceModelField("timedTaskModel", "定时任务模式", TimedTaskModel.SYSTEM, TimedTaskModel.nickNames);
+    private static final ChoiceModelField timedTaskModel = new ChoiceModelField("timedTaskModel", "任务调度方式", TimedTaskModel.SYSTEM, TimedTaskModel.nickNames)
+            .setDescription("选择任务由系统调度还是由程序自行调度");
     @Getter
     private static final BooleanModelField timeoutRestart = new BooleanModelField("timeoutRestart", "超时重启", true);
     @Getter
-    private static final IntegerModelField.MultiplyIntegerModelField waitWhenException = new IntegerModelField.MultiplyIntegerModelField("waitWhenException", "异常等待时间(分钟)", 60, 0, 24 * 60, 60_000);
+    private static final IntegerModelField.MultiplyIntegerModelField waitWhenException = new IntegerModelField.MultiplyIntegerModelField("waitWhenException", "异常等待时间", 60, 0, 24 * 60, 60_000)
+            .setDescription("遇到异常后等待多久再继续执行，0 表示不等待");
     @Getter
     public static final IntegerModelField backupConfigDays = new IntegerModelField("backupConfigDays", "备份配置保存数", 5)
             .setDescription("按天和按修改分别保留，超出后滚动覆盖");
