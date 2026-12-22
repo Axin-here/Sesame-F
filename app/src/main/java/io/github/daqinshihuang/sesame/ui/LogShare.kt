@@ -16,10 +16,14 @@ import androidx.activity.ComponentActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import io.github.daqinshihuang.sesame.ui.miuix.LogTab
+import io.github.daqinshihuang.sesame.util.CrashFingerprint
+import io.github.daqinshihuang.sesame.util.FileUtil
 import kotlinx.coroutines.*
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     val dark = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -32,19 +36,35 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     val clock = DateTimeFormatter.ofPattern("HH:mm")
     val name = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
     val pad = (20 * activity.resources.displayMetrics.density).toInt()
+    val density = activity.resources.displayMetrics.density
     val body = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(pad, pad / 3, pad, pad / 2)
         setBackgroundColor(panelColor)
     }
-    body.addView(TextView(activity).apply {
+    val header = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        setPadding(0, 0, 0, pad / 2)
+    }
+    header.addView(TextView(activity).apply {
         text = "分享 · ${tab.label}"
         setTextColor(textColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f * activity.resources.displayMetrics.density)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f * density)
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         includeFontPadding = false
-        setPadding(0, 0, 0, pad / 2)
-    })
+    }, LinearLayout.LayoutParams(0, -2, 1f))
+    val crashButton = TextView(activity).apply {
+        text = "导出崩溃"
+        setTextColor(primaryColor)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * density)
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        includeFontPadding = false
+        setPadding(pad / 2, pad / 3, 0, pad / 3)
+        isClickable = true
+    }
+    header.addView(crashButton, LinearLayout.LayoutParams(-2, -2))
+    body.addView(header)
     fun section(text: String) = TextView(activity).apply {
         this.text = text
         setTextColor(Color.rgb(80, 92, 112))
@@ -204,4 +224,76 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     }
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { share(false) }
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { share(true) }
+    crashButton.setOnClickListener { shareCrashBundle(activity, crashButton, hint, dialog) }
+}
+
+/** 崩溃诊断相关文件前缀；这些文件不进日志分类，只能从这里整包导出。 */
+private val CRASH_PREFIXES = listOf("crash", "hook_error", "anr", "memory", "stability", "metrics")
+
+/**
+ * 导出一份崩溃诊断 zip：崩溃堆栈（含机型/系统/支付宝版本/最后执行模块）、Hook 异常、
+ * 主线程阻塞与低内存记录。用户反馈闪退时直接把这个包发出来即可。
+ */
+private fun shareCrashBundle(activity: ComponentActivity, button: TextView, hint: TextView, dialog: AlertDialog) {
+    if (!button.isEnabled) return
+    button.isEnabled = false
+    hint.text = "正在打包崩溃诊断…"
+    activity.lifecycleScope.launch {
+        var ok = false
+        try {
+            val file = withContext(Dispatchers.IO) { buildCrashBundle(activity) }
+            if (file == null) {
+                hint.text = "暂未发现崩溃或异常记录，无需导出"
+                return@launch
+            }
+            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                clipData = ClipData.newRawUri(file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(send, "分享崩溃诊断"))
+            ok = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            hint.text = "导出失败，请检查可用空间"
+        } finally {
+            button.isEnabled = true
+            if (ok) dialog.dismiss()
+        }
+    }
+}
+
+private fun buildCrashBundle(activity: ComponentActivity): File? {
+    val dir = FileUtil.LOG_DIRECTORY_FILE ?: return null
+    val files = dir.listFiles()
+        ?.filter { it.isFile && it.length() > 0 && CRASH_PREFIXES.any { p -> it.name.startsWith("$p.") } }
+        .orEmpty()
+        .sortedBy { it.name }
+    if (files.isEmpty()) return null
+    val outDir = File(activity.cacheDir, "shared_logs").apply { mkdirs() }
+    outDir.listFiles()
+        ?.filter { it.isFile && it.lastModified() < System.currentTimeMillis() - 86_400_000L }
+        ?.forEach { it.delete() }
+    val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm").format(LocalDateTime.now())
+    val target = File.createTempFile("崩溃诊断-$stamp-", ".zip", outDir)
+    try {
+        ZipOutputStream(target.outputStream().buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("说明.txt"))
+            zip.write((CrashFingerprint.capture() + "\n导出时间: " + LocalDateTime.now() + "\n").toByteArray())
+            zip.closeEntry()
+            files.forEach { source ->
+                zip.putNextEntry(ZipEntry(source.name))
+                source.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        return target
+    } catch (e: Exception) {
+        target.delete()
+        throw e
+    }
 }
