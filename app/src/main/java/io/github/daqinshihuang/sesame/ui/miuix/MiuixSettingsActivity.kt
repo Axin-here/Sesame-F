@@ -181,12 +181,10 @@ private fun showTimePicker(context: Context, initial: String, onPicked: (String)
 
 @Composable
 private fun TimeListEditor(
-    title: String,
     times: List<String>,
     onChange: (List<String>) -> Unit
 ) {
     val context = LocalContext.current
-    ArrowPreference(title = title, summary = times.joinToString(",").ifBlank { "未设置" })
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         times.forEachIndexed { index, time ->
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -653,6 +651,10 @@ private fun FieldItemBody(
             val parts = raw.split('-').map { it.trim() }
             var start by remember(field.code, refreshKey) { mutableStateOf(parts.getOrNull(0).orEmpty()) }
             var end by remember(field.code, refreshKey) { mutableStateOf(parts.getOrNull(1).orEmpty()) }
+            if (expandedFieldKey != fieldKey) {
+                expanded = false
+                expandedFieldKey = null
+            }
             ArrowPreference(
                 title = field.name ?: "",
                 summary = if (start.isNotBlank() && end.isNotBlank()) "$start - $end" else "未设置",
@@ -799,15 +801,28 @@ private fun FieldItemBody(
             val initial = (field.value as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
                 ?: emptyList()
             var times by remember(field.code, refreshKey) { mutableStateOf(initial) }
-            TimeListEditor(
+            if (expandedFieldKey != fieldKey) {
+                expanded = false
+                expandedFieldKey = null
+            }
+            ArrowPreference(
                 title = field.name ?: "",
-                times = times,
-                onChange = { updated ->
-                    times = updated
-                    if (globalField != null) applyGlobal(updated) else field.setObjectValue(updated)
-                    onFieldChanged?.invoke()
+                summary = times.joinToString(",").ifBlank { "未设置" },
+                onClick = {
+                    expanded = !expanded
+                    expandedFieldKey = fieldKey
                 }
             )
+            if (expanded) {
+                TimeListEditor(
+                    times = times,
+                    onChange = { updated ->
+                        times = updated
+                        if (globalField != null) applyGlobal(updated) else field.setObjectValue(updated)
+                        onFieldChanged?.invoke()
+                    }
+                )
+            }
         }
 
         field.type == "LIST" -> {

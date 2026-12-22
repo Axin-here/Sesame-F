@@ -27,6 +27,22 @@ public class MemberGrabRulesTest {
     }
 
     @Test
+    public void onlyBlocksBeforeGrabHour() {
+        // 10 点去兑 20 点的商品：未开抢，必须拦下，否则会拿到「成功」但查不到东西
+        assertTrue(MemberGrabRules.notStartedYet("20", 10));
+        assertTrue(MemberGrabRules.notStartedYet("20", 19));
+        // 到点当场可以兑
+        assertFalse(MemberGrabRules.notStartedYet("20", 20));
+        // 整点之后的补兑放行，避免剩余库存被挡掉
+        assertFalse(MemberGrabRules.notStartedYet("10", 11));
+        // 开抢整点未知或为普通商品时不拦
+        assertFalse(MemberGrabRules.notStartedYet("-1", 10));
+        assertFalse(MemberGrabRules.notStartedYet("", 10));
+        assertFalse(MemberGrabRules.notStartedYet(null, 10));
+        assertFalse(MemberGrabRules.notStartedYet("0", 10));
+    }
+
+    @Test
     public void unknownHourStillListedInBenefitList() {
         // 服务端不再返回 grabHour：未知要按可能限量收录，否则权益列表整库为空
         assertTrue(MemberGrabRules.listInGrabList("-1"));

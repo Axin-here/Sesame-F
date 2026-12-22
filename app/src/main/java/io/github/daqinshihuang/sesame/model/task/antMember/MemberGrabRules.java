@@ -45,6 +45,19 @@ public final class MemberGrabRules {
         return grabHour(grabHour) > 0;
     }
 
+    /**
+     * 开抢整点是否还没到。
+     *
+     * <p>服务端对未到开抢时间的商品也可能回 SUCCESS，但积分不扣、兑换记录里也没有订单，
+     * 用户只看到「兑换成功」却拿不到东西。因此到点前不要发兑换请求。
+     * 只拦「当前小时早于开抢整点」这一种明确情况：整点之后的补兑仍然放行，
+     * 免得剩余库存被一刀切挡掉。
+     */
+    public static boolean notStartedYet(String grabHour, int nowHour) {
+        int hour = grabHour(grabHour);
+        return hour > 0 && nowHour >= 0 && nowHour < hour;
+    }
+
     /** 价格文案：纯积分或「积分+X元」；都解析不出时返回空串。 */
     public static String priceText(String point, String yuan) {
         int points = parsePoint(point);

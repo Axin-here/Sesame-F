@@ -41,7 +41,37 @@ public final class MemberExchangeGuard {
     /** 模块 App 进程的上下文（宿主进程不碰 SharedPreferences） */
     private static volatile Context appContext;
 
+    /** 3.7.4 一次性重置标记：旧版回执误判写下的记录不该继续生效 */
+    private static final String RESET_STAMP = "member-exchange-reset.v374";
+
+    private static volatile boolean resetChecked = false;
+
     private MemberExchangeGuard() {
+    }
+
+    /**
+     * 一次性清理旧版记录。
+     * <p>旧版只要服务端回执 success 就当作兑换成功并记下截止时间，实际商品并未发放时
+     * 用户会白白损失数天参与资格。升级到 3.7.4 后先清空一次历史记录，
+     * 之后仍按新规则（只有核实真实到账才记录）累计。
+     */
+    private static void ensureOneTimeReset() {
+        if (resetChecked) {
+            return;
+        }
+        resetChecked = true;
+        try {
+            File stamp = new File(FileUtil.MAIN_DIRECTORY_FILE, RESET_STAMP);
+            if (stamp.exists()) {
+                return;
+            }
+            writeUntil(0L);
+            clearLegacyItems();
+            FileUtil.write2File(String.valueOf(System.currentTimeMillis()), stamp);
+            Log.record("会员兑换🔇旧版兑换记录已按 3.7.4 规则重置（仅本次）");
+        } catch (Throwable t) {
+            Log.err(TAG, "ensureOneTimeReset err:", t);
+        }
     }
 
     /** 模块 App 启动时调用一次；宿主进程不需要。 */
@@ -171,6 +201,7 @@ public final class MemberExchangeGuard {
 
     /** 静默截止时间：文件与 SharedPreferences 取更晚的一份，旧版按商品记录的取最大值兼容。 */
     private static long silencedUntil() {
+        ensureOneTimeReset();
         long until = 0L;
         try {
             JSONObject file = readFile();

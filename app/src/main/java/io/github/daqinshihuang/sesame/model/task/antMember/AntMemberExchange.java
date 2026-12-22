@@ -715,6 +715,16 @@ public class AntMemberExchange {
                 return 0;
             }
 
+            // 开抢整点还没到就不发请求：服务端对未开抢商品可能回 SUCCESS 但不发货，
+            // 用户会看到「兑换成功」却查不到东西，还白白占用当天的兑换次数
+            int nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            if (MemberGrabRules.notStartedYet(MemberBenefitIdMap.getGrabHour(benefitId), nowHour)) {
+                Log.record("会员兑换[" + name + "]#限定"
+                        + MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(benefitId))
+                        + "点开抢，现在" + nowHour + "点还没开始，已跳过（到点会自动参与）");
+                return 0;
+            }
+
             // 详情缺失时补详情
             if (MemberBenefitIdMap.getItemId(benefitId).isEmpty() || MemberBenefitIdMap.getStrategyType(benefitId).isEmpty()) {
                 parseAndAddBenefit(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
@@ -741,8 +751,12 @@ public class AntMemberExchange {
 
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (!confirmGranted(name, point, pointBalance > 0 ? pointBalance : queryPointBalance(), jo)) {
+                    TodayLedger.failure("兑换[" + name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
+                    return 0;
+                }
                 Status.memberPointExchangeBenefitToday(benefitId);
-            MemberExchangeGuard.startSilence(name);
+                MemberExchangeGuard.startSilence(name);
                 TodayLedger.actual("积分兑换商品", 1, "件", "[" + name + "]纯积分兑换成功，实耗"
                         + point + "积分");
                 TodayLedger.actual("兑换消耗积分", point, "积分", null);
@@ -757,7 +771,8 @@ public class AntMemberExchange {
                 JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(benefitId);
-            MemberExchangeGuard.startSilence(name);
+                    // 混合支付只是下单待付，按「待支付」处理，不当作已兑换成功
+                    MemberExchangeGuard.startPendingPaymentSilence(name);
                     TodayLedger.pending("[" + name + "]已切换混合支付并待付款，需" + point
                             + "积分；未计为实际消耗");
                     Log.other("会员积分兑换[" + name + "]#切换混合支付成功，需人工完成支付");
@@ -778,6 +793,56 @@ public class AntMemberExchange {
     private static boolean isPositiveAmount(String yuan) {
         return yuan != null && !yuan.isEmpty()
                 && !"0".equals(yuan) && !"0.0".equals(yuan) && !"0.00".equals(yuan);
+    }
+
+    /**
+     * 核对兑换是否真的到账。
+     *
+     * <p>服务端对「未到开抢时间 / 已抢光」的商品也可能回 resultCode=SUCCESS，
+     * 但积分不会扣、兑换记录里也不会生成订单。旧逻辑只看回执就把商品算成已兑换，
+     * 用户看到「兑换成功」却查不到东西。这里要求拿到订单号，或者积分确实扣减，
+     * 才继续写今日已兑、发成功通知与后续记录。
+     *
+     * @param point         本单应扣积分；<=0 表示无积分商品
+     * @param beforeBalance 兑换前积分余额；<0 表示未知
+     * @return true 表示确认到账
+     */
+    private static boolean confirmGranted(String label, int point, int beforeBalance, JSONObject jo) {
+        if (hasOrderEvidence(jo)) {
+            return true;
+        }
+        if (point <= 0 || beforeBalance < 0) {
+            Log.record("会员积分兑换[" + label + "]#回执成功但没有订单号且无法核对积分变化，"
+                    + "本次不按成功处理，请到支付宝兑换记录确认");
+            return false;
+        }
+        int after = queryPointBalance();
+        if (after < 0) {
+            Log.record("会员积分兑换[" + label + "]#回执成功但积分查询失败，"
+                    + "本次不按成功处理，请到支付宝兑换记录确认");
+            return false;
+        }
+        if (after <= beforeBalance - point) {
+            return true;
+        }
+        Log.record("会员积分兑换[" + label + "]#回执成功但积分未扣减（" + beforeBalance + "→" + after
+                + "），判定未实际兑换，已跳过后续动作");
+        return false;
+    }
+
+    /** 响应里是否带订单号：有订单号说明服务端确实生成了兑换单。 */
+    private static boolean hasOrderEvidence(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        for (String key : new String[]{"orderId", "bizOrderNo", "tradeNo", "orderNo", "bizNo"}) {
+            String value = jo.optString(key, "");
+            if (!value.isEmpty() && !"0".equals(value)) {
+                return true;
+            }
+        }
+        JSONObject data = jo.optJSONObject("data");
+        return data != null && hasOrderEvidence(data);
     }
 
     /**
@@ -1838,6 +1903,10 @@ public class AntMemberExchange {
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
                     candidate.benefitId, candidate.itemId, candidate.strategyType));
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, jo)) {
+                    TodayLedger.failure("秒杀[" + candidate.name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
+                    return 0;
+                }
                 Status.memberPointExchangeBenefitToday(candidate.benefitId);
                 // 抢到即进入本机全账号静默期，防止连续薅
                 MemberExchangeGuard.startSilence(candidate.name);
@@ -1862,6 +1931,10 @@ public class AntMemberExchange {
                 JSONObject joRetry = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
                         candidate.benefitId, candidate.itemId, candidate.strategyType));
                 if (MessageUtil.checkResultCode(TAG, joRetry)) {
+                    if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, joRetry)) {
+                        TodayLedger.failure("秒杀[" + candidate.name + "]重试回执成功但未核实到账，请在支付宝兑换记录确认");
+                        return 0;
+                    }
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
                     // 抢到即进入本机全账号静默期，防止连续薅
                     MemberExchangeGuard.startSilence(candidate.name);
@@ -1881,8 +1954,8 @@ public class AntMemberExchange {
                         candidate.benefitId, candidate.itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
-                    // 抢到即进入本机全账号静默期，防止连续薅
-                    MemberExchangeGuard.startSilence(candidate.name);
+                    // 混合支付只是下单待付，按「待支付」处理，不当作已兑换成功
+                    MemberExchangeGuard.startPendingPaymentSilence(candidate.name);
                     TodayLedger.pending("秒杀[" + candidate.name + "]已切换混合支付并待付款，需"
                             + candidate.point + "积分；未计为实际消耗");
                     notifySecKillSuccess(candidate, true);
