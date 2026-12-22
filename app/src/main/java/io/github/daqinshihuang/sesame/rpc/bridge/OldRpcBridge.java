@@ -78,11 +78,20 @@ public class OldRpcBridge implements RpcBridge {
 
     @Override
     public RpcEntity requestObject(RpcEntity rpcEntity, int tryCount, int retryInterval) {
+        String method = rpcEntity == null ? null : rpcEntity.getRequestMethod();
+        // 只有该接口失败退避过才会真正等待；正常态零开销
+        ThrottleFeedback.awaitBefore(method);
         long rpcStart = System.currentTimeMillis();
+        RpcEntity result = null;
         try {
-            return doRequestObject(rpcEntity, tryCount, retryInterval);
+            result = doRequestObject(rpcEntity, tryCount, retryInterval);
+            return result;
         } finally {
             RpcStats.onRpc(System.currentTimeMillis() - rpcStart);
+            // 只回报失败：成功复位交给 ServerGuard 的分类，否则会把刚记下的风控退避立刻抹掉
+            if (result == null) {
+                ThrottleFeedback.onRpcFailure(method);
+            }
         }
     }
 

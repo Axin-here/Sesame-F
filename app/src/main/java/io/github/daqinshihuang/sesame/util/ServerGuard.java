@@ -218,6 +218,8 @@ public final class ServerGuard {
      */
     public static void onResponse(String method, String requestData, JSONObject jo) {
         Kind kind = classify(jo);
+        // 把分类结果同步给公共节流器：限流/繁忙等失败翻倍退避，恢复正常即复位
+        ThrottleFeedback.onRiskControl(method, kind);
         if (kind == Kind.NONE) {
             if (isSuccess(jo)) {
                 // 探测请求成功：验证已解除，立刻恢复任务，不用等人
