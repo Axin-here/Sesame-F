@@ -356,14 +356,22 @@ public class AntMemberExchange {
     private static final Set<String> crawlSeen = new LinkedHashSet<>();
     /** 在售快照文件名：App 侧读它给下架商品打标 */
     public static final String ONLINE_FILE = "member-benefit-online.json";
+    /** 连续多久没再翻到才认定下架：拉库每轮只看推荐流的一部分，单轮没得见不等于下架 */
+    private static final long ONLINE_TTL_MS = 7L * 24 * 60 * 60 * 1000;
 
     /**
-     * 落盘「在售快照」并和上一轮比对：
-     * 商品名称/积分基本不变，只有上新与下架，所以只报新增与下架两件事。
+     * 落盘「在售快照」并和上一轮比对。
+     *
+     * <p>一次拉库拿不到全量在售：分类流每类只翻前 2 页、积分区间每段只取 30 件，
+     * 推荐排序每轮还会变，同一个商品这轮翻到、下轮没翻到都属正常。
+     * 旧实现直接拿「本轮看到的」当在售全集，于是每轮都报出上百件假下架
+     * （实机 13:46 出现「新增174件，下架168件」，并不是商品真下架）。
+     * 现在累计在售集合、记录每个商品最后一次翻到的时刻，
+     * 只有连续 {@link #ONLINE_TTL_MS} 没再翻到才算真的下架。
      */
     private static void persistOnlineSnapshot() {
         try {
-            Set<String> old = readOnlineSnapshot();
+            java.util.Map<String, Long> old = readSnapshotSeen();
             // 本轮一件都没拉到（限流/会话失效/宿主重启中）时不能写空快照：
             // 否则一次失败就会把上一批在售商品全判成下架，App 侧权益列表跟着空掉
             // （实机 02:04 曾出现「新增0件，下架441件」）。
@@ -371,57 +379,87 @@ public class AntMemberExchange {
                 Log.record("会员兑换📋本轮未拉到权益，保留上一版在售快照（" + old.size() + "件）");
                 return;
             }
-            JSONArray ids = new JSONArray();
+            long now = System.currentTimeMillis();
+            java.util.Map<String, Long> seen = new java.util.LinkedHashMap<>(old);
+            int added = 0;
             for (String id : crawlSeen) {
-                ids.put(id);
+                if (seen.put(id, now) == null) {
+                    added++;
+                }
+            }
+            int removed = 0;
+            Iterator<java.util.Map.Entry<String, Long>> it = seen.entrySet().iterator();
+            while (it.hasNext()) {
+                java.util.Map.Entry<String, Long> entry = it.next();
+                if (entry.getValue() >= now) {
+                    continue;
+                }
+                if (now - entry.getValue() > ONLINE_TTL_MS) {
+                    it.remove();
+                    removed++;
+                }
+            }
+            JSONObject seenJo = new JSONObject();
+            for (java.util.Map.Entry<String, Long> entry : seen.entrySet()) {
+                seenJo.put(entry.getKey(), entry.getValue());
             }
             JSONObject root = new JSONObject();
-            root.put("time", System.currentTimeMillis());
-            root.put("ids", ids);
+            root.put("time", now);
+            root.put("seen", seenJo);
             FileUtil.write2File(root.toString(), new File(FileUtil.MAIN_DIRECTORY_FILE, ONLINE_FILE));
 
-            if (!old.isEmpty()) {
-                int added = 0;
-                for (String id : crawlSeen) {
-                    if (!old.contains(id)) {
-                        added++;
-                    }
-                }
-                int removed = 0;
-                for (String id : old) {
-                    if (!crawlSeen.contains(id)) {
-                        removed++;
-                    }
-                }
-                if (added > 0 || removed > 0) {
-                    Log.record("会员兑换📋列表比对：新增" + added + "件，下架" + removed + "件");
-                } else {
-                    Log.i(TAG, "列表比对：与上轮一致（" + crawlSeen.size() + "件在售）");
-                }
+            if (added > 0 || removed > 0) {
+                Log.record("会员兑换📋在售快照：新增" + added + "件，确认下架" + removed
+                        + "件（累计" + seen.size() + "件）");
+            } else {
+                Log.i(TAG, "在售快照：与历史一致（累计" + seen.size() + "件）");
             }
         } catch (Throwable t) {
             Log.err(TAG, "persistOnlineSnapshot err:", t);
         }
     }
 
-    /** 读上一轮在售快照；没有或损坏返回空集。 */
-    public static Set<String> readOnlineSnapshot() {
-        Set<String> ids = new LinkedHashSet<>();
+    /** 读上一版在售快照：id → 最后一次翻到的时刻；没有或损坏返回空表。 */
+    private static java.util.Map<String, Long> readSnapshotSeen() {
+        java.util.Map<String, Long> seen = new java.util.LinkedHashMap<>();
         try {
             File f = new File(FileUtil.MAIN_DIRECTORY_FILE, ONLINE_FILE);
             if (!f.exists()) {
-                return ids;
+                return seen;
             }
-            JSONArray arr = new JSONObject(FileUtil.readFromFile(f)).optJSONArray("ids");
+            JSONObject root = new JSONObject(FileUtil.readFromFile(f));
+            JSONObject stored = root.optJSONObject("seen");
+            if (stored != null) {
+                Iterator<String> keys = stored.keys();
+                while (keys.hasNext()) {
+                    String id = keys.next();
+                    long at = stored.optLong(id, 0L);
+                    if (at > 0) {
+                        seen.put(id, at);
+                    }
+                }
+                return seen;
+            }
+            // 旧版只存 id 列表：时间未知，按快照落盘时间兜底，避免升级瞬间整批被判过期
+            long stamp = root.optLong("time", f.lastModified());
+            JSONArray arr = root.optJSONArray("ids");
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
-                    ids.add(arr.optString(i));
+                    String id = arr.optString(i);
+                    if (!id.isEmpty()) {
+                        seen.put(id, stamp);
+                    }
                 }
             }
         } catch (Throwable t) {
-            Log.err(TAG, "readOnlineSnapshot err:", t);
+            Log.err(TAG, "readSnapshotSeen err:", t);
         }
-        return ids;
+        return seen;
+    }
+
+    /** 在售商品 id 集合；没有或损坏返回空集。 */
+    public static Set<String> readOnlineSnapshot() {
+        return new LinkedHashSet<>(readSnapshotSeen().keySet());
     }
 
     /**
