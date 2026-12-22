@@ -498,6 +498,27 @@ private fun formatReadableTimeToken(token: String): String {
     }
 }
 
+private fun parseReadableTimeToken(token: String): String {
+    val value = token.trim().replace('–', '-')
+    if (value.isEmpty() || value == "-1") return value
+    if (value.contains('-')) {
+        val range = value.split('-', limit = 2)
+        return if (range.size == 2) {
+            "${parseReadableTimeToken(range[0])}-${parseReadableTimeToken(range[1])}"
+        } else value
+    }
+    val digits = value.replace(":", "").filter { it.isDigit() }
+    return when (digits.length) {
+        4 -> if (digits == "2400") "24" else digits
+        6 -> digits
+        else -> digits.ifEmpty { value }
+    }
+}
+
+private fun isReadableTimeField(field: ModelField<*>): Boolean = field.code in setOf(
+    "execAtTimeList", "wakenAtTimeList", "energyTime"
+)
+
 private fun readableTimeSummary(field: ModelField<*>): String {
     val raw = field.configValue?.trim()?.takeIf { it.isNotEmpty() }
         ?: (field.value as? List<*>)?.joinToString(",") { it?.toString().orEmpty() }
@@ -524,8 +545,10 @@ private fun FieldItemBody(
 ) {
     // 用字段名唯一标识展开状态，避免 LazyColumn 复用导致错位
     val fieldKey = "${field.type}:${field.name}"
-    var expanded by remember { mutableStateOf(false) }
-    var expandedFieldKey by remember { mutableStateOf<String?>(null) }
+    // LazyColumn 会复用字段行，展开状态必须按字段编码隔离，避免上一个字段的输入框
+    // 被带到定时执行/定时唤醒行下面。
+    var expanded by remember(field.code) { mutableStateOf(false) }
+    var expandedFieldKey by remember(field.code) { mutableStateOf<String?>(null) }
     // 全局字段（切号等）值存在公共配置文件里：改动即时落盘，不进账号配置
     val globalField = field as? GlobalConfigField
     // 全局字段改动：写公共文件 + 通知页面（账号配置的落盘流程看不到这类改动）
@@ -657,17 +680,24 @@ private fun FieldItemBody(
                 }
             )
             if (expanded) {
-                var text by remember { mutableStateOf(field.configValue ?: "") }
+                var text by remember(field.code, refreshKey) {
+                    mutableStateOf(
+                        if (isReadableTimeField(field)) {
+                            (field.value as? List<*>)?.joinToString("\n") {
+                                formatReadableTimeToken(it?.toString().orEmpty())
+                            } ?: field.configValue.orEmpty()
+                        } else field.configValue ?: ""
+                    )
+                }
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).padding(horizontal = 16.dp)) {
                     TextField(
                         value = text,
                         onValueChange = {
                             text = it
-                            if (globalField != null) {
-                                applyGlobal(it)
-                            } else {
-                                field.setObjectValue(it)
-                            }
+                            val stored = if (isReadableTimeField(field)) {
+                                it.lines().map { line -> parseReadableTimeToken(line) }.filter { line -> line.isNotEmpty() }
+                            } else it
+                            if (globalField != null) applyGlobal(stored) else field.setObjectValue(stored)
                             onFieldChanged?.invoke()
                         },
                         label = "",
@@ -778,17 +808,26 @@ private fun FieldItemBody(
                 }
             )
             if (expanded) {
-                var text by remember { mutableStateOf(list.joinToString("\n")) }
+                var text by remember(field.code, refreshKey) {
+                    mutableStateOf(
+                        if (isReadableTimeField(field)) {
+                            list.joinToString("\n") { formatReadableTimeToken(it) }
+                        } else list.joinToString("\n")
+                    )
+                }
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).padding(horizontal = 16.dp)) {
                     TextField(
                         value = text,
                         onValueChange = { input ->
                             text = input
                             val lines = input.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                            val stored = if (isReadableTimeField(field)) {
+                                lines.map { parseReadableTimeToken(it) }
+                            } else lines
                             if (globalField != null) {
-                                applyGlobal(lines)
+                                applyGlobal(stored)
                             } else {
-                                field.setObjectValue(lines)
+                                field.setObjectValue(stored)
                             }
                             onFieldChanged?.invoke()
                         },
