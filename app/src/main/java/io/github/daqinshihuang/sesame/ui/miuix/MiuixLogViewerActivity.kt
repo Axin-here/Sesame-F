@@ -1173,7 +1173,7 @@ private fun logEntryTone(body: String): LogEntryTone = when {
 
 // ── 日志行排版规格 ───────────────────────────────────────────────────────────
 // 每一行是一段话：`时间 + 模块名 + 图标 + 正文`，四段同字号同行高，正文折行回到行首。
-// 时间用等宽数字（tnum），模块名补到固定六列，图标与正文因此永远从同一列开始。
+// 时间用等宽数字（tnum），模块名补到固定四列，图标与正文因此永远从同一列开始。
 private val LOG_TEXT_SIZE = 13.sp
 private val LOG_TEXT_LINE = 18.sp
 
@@ -1191,11 +1191,51 @@ private val LOG_TITLE_ALIAS = mapOf(
     "会员" to "会员任务",
     "运动" to "运动任务",
     "账号级限制" to "账号限制",
-    "账号已限制" to "账号限制"
+    "账号已限制" to "账号限制",
+    "会员积分秒杀" to "积分秒杀"
 )
 
-/** 模块名最多六个汉字宽：够放下「体育乐游记」「芝麻粒乐游记」，再长就整段算正文。 */
+/**
+ * 模块名收敛到四字：命中前缀就把余下的字退给正文，所以「好运卡任务状态」是
+ * 「好运卡 + 任务状态」、「健康岛红包碎片兑换」是「健康岛 + 兑换」。
+ * <p>第三项是要挪到正文开头的字：「已调度库存刷新」显示成「库存刷新 + 已调度」。
+ * <p>只放长名（四字及以上）和明确的短名，避免「森林阅读」这类被误拆成「蚂蚁森林 + 阅读」。
+ */
+private val LOG_TITLE_PREFIX = listOf(
+    Triple("已调度库存刷新", "库存刷新", "已调度"),
+    Triple("已调度整点秒杀", "整点秒杀", "已调度"),
+    Triple("已调度整点校时", "整点校时", "已调度"),
+    Triple("已接收界面推送", "界面推送", "已接收"),
+    Triple("运行中途网络", "运行网络", "中途"),
+    Triple("有效的合约", "有效合约", ""),
+    Triple("执行蹲点收取", "蹲点收取", ""),
+    Triple("添加蹲点投喂", "蹲点投喂", ""),
+    Triple("添加蹲点收取", "蹲点收取", ""),
+    Triple("添加定时睡觉", "定时睡觉", ""),
+    Triple("定时点匹配", "定时匹配", ""),
+    Triple("领奖接口限流", "接口限流", ""),
+    Triple("青春特权道具", "青春道具", ""),
+    Triple("收取PK能量", "PK能量", ""),
+    Triple("农场肥料汇总", "肥料汇总", ""),
+    Triple("金豆芝麻粒换豆", "芝麻换豆", ""),
+    Triple("理财稳当当签到", "理财稳当当", ""),
+    Triple("视频红包钱包", "视频红包", ""),
+    Triple("好运卡任务状态", "好运卡", ""),
+    Triple("健康岛红包碎片", "健康岛", ""),
+    Triple("会员积分秒杀", "积分秒杀", ""),
+    Triple("芝麻粒乐游记", "芝麻乐游记", ""),
+    Triple("助农行动", "助农行动", ""),
+    Triple("农场广告", "农场广告", ""),
+    Triple("限时挑战", "限时挑战", ""),
+    Triple("饲料任务", "饲料任务", ""),
+    Triple("兑换", "碎片兑换", "")
+).sortedByDescending { it.first.length }
+
+/** 模块名最多六个汉字宽：够放下「体育乐游记」，再长就整段算正文。 */
 private const val LOG_TITLE_MAX = 6
+
+/** 显示列宽：名字补齐到四列，四字名因此紧贴图标，不再空两格。 */
+private const val LOG_TITLE_COLUMN = 4
 
 /**
  * 图标被写在名字中间的少数长名。
@@ -1326,13 +1366,20 @@ private fun splitLogLine(body: String, tag: String?): LogLineParts {
     // 模块名：连续的名字字符，最多 LOG_TITLE_MAX 个
     val name = StringBuilder()
     var cursor = 0
-    while (cursor < content.length && name.length < LOG_TITLE_MAX) {
-        val c = content[cursor]
-        if (!isLogTitleChar(c) || (name.isEmpty() && !canStartLogTitle(c))) {
-            break
+    // 长模块名先按前缀收敛（好运卡任务状态 → 好运卡），余下的字自然退回正文
+    val prefixHit = LOG_TITLE_PREFIX.firstOrNull { content.startsWith(it.first) }
+    if (prefixHit != null) {
+        name.append(prefixHit.first)
+        cursor = prefixHit.first.length
+    } else {
+        while (cursor < content.length && name.length < LOG_TITLE_MAX) {
+            val c = content[cursor]
+            if (!isLogTitleChar(c) || (name.isEmpty() && !canStartLogTitle(c))) {
+                break
+            }
+            name.append(c)
+            cursor++
         }
-        name.append(c)
-        cursor++
     }
     var rawTitle = name.toString()
     var innerIcon: String? = null
@@ -1362,19 +1409,24 @@ private fun splitLogLine(body: String, tag: String?): LogLineParts {
     if (statusIcon != null) {
         afterName = trimLogSeparator(afterName.substring(statusIcon.length))
     }
+    // 原名里的定语挪到正文开头：已调度库存刷新 → 库存刷新 + 已调度
+    val moved = prefixHit?.third.orEmpty()
+    if (moved.isNotEmpty()) {
+        afterName = if (afterName.isEmpty()) moved else moved + afterName
+    }
     val icon = innerIcon ?: statusIcon ?: leadingIcon ?: logTagIcon(tag)
-    // 名字太短或整行没有正文时不当模块名，避免把一句话的前两个字当标题
-    if (rawTitle.length < 2 || afterName.isEmpty()) {
+    // 名字太短、或整行只剩名字时不当模块名，避免把一句话的前两个字当标题
+    if (rawTitle.length < 2 || (afterName.isEmpty() && prefixHit == null)) {
         return LogLineParts(icon, null, afterName.ifEmpty { trimLogSeparator(content) }, account)
     }
-    return LogLineParts(icon, LOG_TITLE_ALIAS[rawTitle] ?: rawTitle, afterName, account)
+    return LogLineParts(icon, prefixHit?.second ?: LOG_TITLE_ALIAS[rawTitle] ?: rawTitle, afterName, account)
 }
 
 /**
  * 参照 GR 的记录页：`时间 · 模块名 图标 正文`。
  *
  * <p>整行一个 Text、同一字号：时间用等宽数字（tnum），毫秒位不会左右跳；
- * 模块名补到固定六列，图标与正文因此落在同一竖列；正文折行后回到行首，整行宽度都能用上。
+ * 模块名补到固定四列，图标与正文因此落在同一竖列；正文折行后回到行首，整行宽度都能用上。
  * 级别只由分隔圆点的颜色表达，时间与正文始终保持正常文字色，不做整片飘红。
  */
 @Composable
@@ -1403,17 +1455,17 @@ fun LogTimelineRow(entry: LogEntry) {
                 append('·')
             }
             append(' ')
-            // 模块名一律占满六列：四字名补两格，六字名刚好填满，图标列因此不会左右晃
+            // 模块名一律占满四列：四字名不加空格直接接图标，短名才补，图标列因此不会左右晃
             val title = parts.title
             if (title != null) {
                 withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = bodyColor)) {
                     append(title)
                 }
-                if (title.length < LOG_TITLE_MAX) {
-                    append("\u3000".repeat(LOG_TITLE_MAX - title.length))
+                if (title.length < LOG_TITLE_COLUMN) {
+                    append("\u3000".repeat(LOG_TITLE_COLUMN - title.length))
                 }
             } else {
-                append("\u3000".repeat(LOG_TITLE_MAX))
+                append("\u3000".repeat(LOG_TITLE_COLUMN))
             }
             append(parts.icon)
             if (parts.text.isNotEmpty()) {
