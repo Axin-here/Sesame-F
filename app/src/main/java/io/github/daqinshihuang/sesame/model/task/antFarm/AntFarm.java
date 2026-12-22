@@ -150,7 +150,47 @@ public class AntFarm extends ModelTask {
     private boolean awardTroughFullThisRun = false;
     /** 加饭卡 311 表示小鸡仍在进食：按账号短暂停试，避免每轮都重复使用请求 */
     private static final long BIG_EATER_RETRY_INTERVAL_MS = 30 * 60 * 1000L;
-    private final Map<String, Long> bigEaterRetryAfterByUid = new HashMap<>();
+    /**
+     * 加饭卡冷却（账号 → 冷却截止时刻）。
+     * <p>原来只是进程内的 HashMap，支付宝进程被杀重启后整张表丢失，
+     * 重启后又会立刻对仍在进食的小鸡重发加饭卡；现在落盘到庄园状态文件，重启仍按 30 分钟冷却。
+     */
+    private static volatile FarmRetryStateStore bigEaterState;
+
+    /** 加饭卡冷却表（懒加载：首次使用时才解析目录并读文件）。 */
+    private static FarmRetryStateStore bigEaterState() {
+        if (bigEaterState == null) {
+            synchronized (AntFarm.class) {
+                if (bigEaterState == null) {
+                    bigEaterState = new FarmRetryStateStore(new FarmRetryStateStore.Persister() {
+                        @Override
+                        public String read() {
+                            try {
+                                java.io.File file = new java.io.File(
+                                        io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
+                                        "farm-retry-state.json");
+                                return io.github.daqinshihuang.sesame.util.FileUtil.readFromFile(file);
+                            } catch (Throwable t) {
+                                return null;
+                            }
+                        }
+
+                        @Override
+                        public void write(String json) {
+                            try {
+                                io.github.daqinshihuang.sesame.util.FileUtil.write2File(json, new java.io.File(
+                                        io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE,
+                                        "farm-retry-state.json"));
+                            } catch (Throwable t) {
+                                Log.err(TAG, "保存加饭卡冷却失败:", t);
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        return bigEaterState;
+    }
     private double finalScore = 0d;
     private int foodInTrough = 0;
 
@@ -2621,13 +2661,11 @@ public class AntFarm extends ModelTask {
             return false;
         }
         if (toolType == ToolType.BIG_EATER_TOOL) {
-            Long retryAfter = bigEaterRetryAfterByUid.get(accountKey);
-            if (retryAfter != null) {
-                if (System.currentTimeMillis() < retryAfter) {
-                    return false;
-                }
-                bigEaterRetryAfterByUid.remove(accountKey);
+            String stateKey = FarmRetryStateStore.key(FarmRetryStateStore.KEY_BIG_EATER, accountKey);
+            if (bigEaterState().inCooldown(stateKey, System.currentTimeMillis())) {
+                return false;
             }
+            bigEaterState().clear(stateKey);
         }
         try {
             JSONObject jo = new JSONObject(AntFarmRpcCall.listFarmTool());
@@ -2647,13 +2685,15 @@ public class AntFarm extends ModelTask {
                 String toolId = jo.optString("toolId");
                 jo = new JSONObject(AntFarmRpcCall.useFarmTool(targetFarmId, toolId, toolType.name()));
                 if (toolType == ToolType.BIG_EATER_TOOL && isBigEaterStillEating(jo)) {
-                    bigEaterRetryAfterByUid.put(accountKey,
-                            System.currentTimeMillis() + BIG_EATER_RETRY_INTERVAL_MS);
+                    bigEaterState().markCooldown(
+                            FarmRetryStateStore.key(FarmRetryStateStore.KEY_BIG_EATER, accountKey),
+                            System.currentTimeMillis(), BIG_EATER_RETRY_INTERVAL_MS);
                     Log.record("加饭卡⏭️小鸡仍在进食，30分钟内不再尝试");
                     break;
                 }
                 if (MessageUtil.checkMemo(TAG, jo)) {
-                    bigEaterRetryAfterByUid.remove(accountKey);
+                    bigEaterState().clear(
+                            FarmRetryStateStore.key(FarmRetryStateStore.KEY_BIG_EATER, accountKey));
                     Log.farm("使用道具🎭[" + toolType.nickName() + "]#剩余" + (toolCount - 1) + "张");
                     return true;
                 } else if (Objects.equals("3D16", jo.getString("resultCode"))) {
@@ -5465,7 +5505,8 @@ public class AntFarm extends ModelTask {
                 Status.flagToday("antFarm::familyShareToFriends");
             } else {
                 int failCount = Status.getIntFlagToday(FLAG_FAMILY_SHARE_FAIL_COUNT) + 1;
-                if (failCount >= MAX_FAMILY_SHARE_ATTEMPT) {
+                // 是否继续重试交给统一的退避策略：达到上限才置标记，避免「一次失败整天不试」
+                if (!FarmToolBackoff.shouldRetry(failCount, MAX_FAMILY_SHARE_ATTEMPT)) {
                     Status.flagToday("antFarm::familyShareToFriends");
                     Log.farm("家庭分享🏠邀请已连续失败" + failCount + "次，今日不再尝试");
                 } else {
