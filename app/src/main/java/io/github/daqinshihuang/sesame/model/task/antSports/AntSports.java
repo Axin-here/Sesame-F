@@ -1112,16 +1112,24 @@ public class AntSports extends ModelTask {
 
     private static void parseRewardsByJSONObjectData(JSONObject data) {
         try {
-            JSONArray treasureBoxList = data.getJSONArray("treasureBoxList");
-            openTreasureBox(treasureBoxList);
+            // 多数行走路线没有宝箱，服务端就不返回 treasureBoxList：缺字段属正常，
+            // 用 getJSONArray 会整段抛异常，后面的品牌奖励与连走奖励跟着解析不到
+            JSONArray treasureBoxList = data.optJSONArray("treasureBoxList");
+            if (treasureBoxList != null) {
+                openTreasureBox(treasureBoxList);
+            }
             if (data.has("brandRewardVOs")) {
-                JSONArray brandRewardVOs = data.getJSONArray("brandRewardVOs");
-                parseRewardsByJSONArrayRewards(brandRewardVOs, 1);
+                JSONArray brandRewardVOs = data.optJSONArray("brandRewardVOs");
+                if (brandRewardVOs != null) {
+                    parseRewardsByJSONArrayRewards(brandRewardVOs, 1);
+                }
             }
             if (data.has("completeInfo")) {
-                data = data.getJSONObject("completeInfo");
-                JSONArray completeRewards = data.getJSONArray("completeRewards");
-                parseRewardsByJSONArrayRewards(completeRewards, 2);
+                data = data.optJSONObject("completeInfo");
+                JSONArray completeRewards = data == null ? null : data.optJSONArray("completeRewards");
+                if (completeRewards != null) {
+                    parseRewardsByJSONArrayRewards(completeRewards, 2);
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "parseRewardsByJSONObjectData err:", t);
