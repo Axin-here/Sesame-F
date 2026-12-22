@@ -79,6 +79,7 @@ public final class HostBridge {
     public static void clearToken(Context context) {
         if (context != null) {
             prefs(context).edit().remove(KEY_TOKEN).apply();
+            onStorageStatus(context, false);
         }
     }
 
@@ -167,7 +168,7 @@ public final class HostBridge {
     private static final long CONFIG_PUSH_MIN_INTERVAL_MS = 3000L;
 
     /** 载荷上限：广播 extras 走 Binder，超过 1MB 会抛 TransactionTooLargeException 把模块自己带崩 */
-    private static final int CONFIG_PUSH_MAX_CHARS = 700_000;
+    private static final int CONFIG_PUSH_MAX_CHARS = 192 * 1024;
 
     /**
      * 整包推送的串行锁。
@@ -177,25 +178,84 @@ public final class HostBridge {
      */
     private static final Object CONFIG_PUSH_LOCK = new Object();
 
-    /**
-     * 把共享目录里的配置文件整包推给宿主。
-     * <p>Android 17 上宿主进程可能完全读写不了 {@code Android/media/<宿主>/sesame-F}
-     * （议题 #7），本 App 有「所有文件访问」可以正常读，这里代读后经广播交给宿主，
-     * 由宿主写进自己当前可用的目录，配置不再因为存储受限而丢失。
-     */
-    public static void pushConfig(Context context) {
-        if (context == null) {
+    private static boolean needsConfigPush;
+    private static long nextPushAt;
+    private static final java.util.Map<String,String> confirmed = new java.util.HashMap<>();
+    private static final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private static Runnable pendingPush;
+    private static boolean sending;
+    private static int generation;
+
+    public static synchronized void onStorageStatus(Context context, boolean fallback) {
+        if (needsConfigPush == fallback) return;
+        needsConfigPush = fallback;
+        generation++;
+        confirmed.clear();
+        sending = false;
+        if (pendingPush != null) syncHandler.removeCallbacks(pendingPush);
+        pendingPush = null;
+        if (fallback) pushConfig(context);
+    }
+
+    public static synchronized void pushConfig(Context context) {
+        if (!needsConfigPush || context == null) return;
+        Context app = context.getApplicationContext();
+        String token = getToken(app);
+        if (token == null) return;
+        long delay = nextPushAt - android.os.SystemClock.elapsedRealtime();
+        if (sending || delay > 0) {
+            if (pendingPush == null) {
+                pendingPush = () -> {
+                    synchronized (HostBridge.class) {
+                        pendingPush = null;
+                        pushConfig(app);
+                    }
+                };
+                syncHandler.postDelayed(pendingPush, Math.max(1000L, delay));
+            }
             return;
         }
-        long now = System.currentTimeMillis();
-        if (now - lastConfigPushAt < CONFIG_PUSH_MIN_INTERVAL_MS) {
-            return;
+        sending = true;
+        int sentGeneration = generation;
+        nextPushAt = android.os.SystemClock.elapsedRealtime() + CONFIG_PUSH_MIN_INTERVAL_MS;
+        new Thread(() -> {
+            synchronized (CONFIG_PUSH_LOCK) {
+                sendChangedConfig(app, token, sentGeneration);
+            }
+        }, "Sesame-AutoConfig").start();
+    }
+
+    private static void sendChangedConfig(Context app, String token, int sentGeneration) {
+        try {
+            org.json.JSONObject files = new org.json.JSONObject();
+            collectConfig(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "", files, 0);
+            synchronized (HostBridge.class) {
+                if (generation != sentGeneration || !needsConfigPush) return;
+                java.util.Map<String,String> changes = ConfigPushDiff.changed(files, confirmed);
+                String payload = new org.json.JSONObject().put("files", files).toString();
+                if (changes.isEmpty() || payload.length() > CONFIG_PUSH_MAX_CHARS) {
+                    sending = false;
+                    if (!changes.isEmpty()) android.util.Log.w(TAG, "Automatic config sync exceeds size limit");
+                    return;
+                }
+                Intent request = new Intent(ACTION_CONTROL).setPackage(HOST_PACKAGE)
+                        .putExtra("op", "pushConfig").putExtra("token", token).putExtra("data", payload);
+                app.sendOrderedBroadcast(request, null, new BroadcastReceiver() {
+                    @Override public void onReceive(Context ignored, Intent intent) {
+                        synchronized (HostBridge.class) {
+                            if (sentGeneration != generation) return;
+                            sending = false;
+                            if (getResultCode() == android.app.Activity.RESULT_OK) confirmed.putAll(changes);
+                        }
+                    }
+                }, syncHandler, android.app.Activity.RESULT_CANCELED, null, null);
+            }
+        } catch (Exception e) {
+            synchronized (HostBridge.class) {
+                if (generation == sentGeneration) sending = false;
+            }
+            android.util.Log.w(TAG, "Automatic config sync failed", e);
         }
-        lastConfigPushAt = now;
-        final Context app = context.getApplicationContext();
-        // 收集与发送都放后台：打开账号配置页会让主界面 onPause 触发这里，
-        // 主线程逐个读几十个 json（Android/media 上可能很慢）会卡住界面甚至 ANR。
-        new Thread(() -> pushConfigNow(app), "Sesame-PushConfig").start();
     }
 
     /**
@@ -238,7 +298,7 @@ public final class HostBridge {
                 return false;
             }
             String payload = files.toString();
-            if (payload.length() <= CONFIG_PUSH_MAX_CHARS) {
+            if (payload.length() + 16 <= CONFIG_PUSH_MAX_CHARS) {
                 org.json.JSONObject root = new org.json.JSONObject();
                 root.put("files", files);
                 lastConfigPushAt = System.currentTimeMillis();
@@ -287,7 +347,8 @@ public final class HostBridge {
         while (keys.hasNext()) {
             String rel = keys.next();
             String content = files.optString(rel, "");
-            int cost = rel.length() + content.length() + 8;
+            int cost = org.json.JSONObject.quote(rel).length() + org.json.JSONObject.quote(content).length() + 2;
+            if (cost + 64 > CONFIG_PUSH_MAX_CHARS) throw new IllegalArgumentException("Single config exceeds broadcast budget");
             if (size > 0 && size + cost > limit) {
                 batches.add(current);
                 current = new org.json.JSONObject();
@@ -381,7 +442,7 @@ public final class HostBridge {
                 continue;
             }
             String relativePath = prefix + name;
-            if (!name.endsWith(".json") || !isConfigPushPath(relativePath)) {
+            if (!name.endsWith(".json") || (!isConfigPushPath(relativePath) && !ConfigPushDiff.allowed(relativePath))) {
                 continue;
             }
             long len = f.length();

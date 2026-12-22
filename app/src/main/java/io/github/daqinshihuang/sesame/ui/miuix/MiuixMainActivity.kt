@@ -278,6 +278,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
                             }
                             return
                         }
+                        HostBridge.onStorageStatus(context, intent.getBooleanExtra("needsConfigPush", false))
                         // 模块已被 LSPosed 启用并注入支付宝，标记为已激活
                         ViewAppInfo.setRunTypeByCode(RunType.MODEL.getCode())
                         runTypeProbeTimes = 0
@@ -555,7 +556,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
         super.onPause()
         // 离开前台即停止状态轮询，避免后台无谓广播与泄漏
         handler.removeCallbacks(titleRunner)
-        // 顺手把共享目录里的配置整体推给宿主：Android 17 上宿主可能读不到共享目录
+        // 仅宿主已报告共享存储不可用时，后台推送有改动的配置
         try {
             io.github.daqinshihuang.sesame.ui.HostBridge.pushConfig(this)
         } catch (_: Throwable) {

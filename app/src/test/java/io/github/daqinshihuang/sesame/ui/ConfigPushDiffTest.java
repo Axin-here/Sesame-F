@@ -31,4 +31,28 @@ public class ConfigPushDiffTest {
             assertFalse(ConfigPushDiff.allowed(path));
         }
     }
+
+    @Test public void vivoSizedSnapshotSkipsCachesAndRetriesUnconfirmed() throws Exception {
+        JSONObject full = new JSONObject();
+        full.put("appConfig.json", "a".repeat(1860));
+        full.put("config_v2.json", "b".repeat(41961));
+        for (String account : new String[]{"1", "2"}) {
+            String prefix = "config/" + account + "/";
+            full.put(prefix + "config_v2.json", "c".repeat(42108));
+            full.put(prefix + "memberBenefit.json", "d".repeat(24500));
+            full.put(prefix + "memberBenefitDetail.json", "e".repeat(88310));
+            full.put(prefix + "friendWatch.json", "f".repeat(800));
+        }
+        String raw = full.toString();
+        assertTrue(raw.length() > 350000);
+        Map<String,String> ack = new HashMap<>();
+        Map<String,String> first = ConfigPushDiff.changed(full, ack);
+        assertEquals(4, first.size());
+        assertTrue(new JSONObject().put("files", full).toString().length() < 192 * 1024);
+        assertEquals(first, ConfigPushDiff.changed(new JSONObject(raw), ack));
+        ack.putAll(first);
+        assertTrue(ConfigPushDiff.changed(new JSONObject(raw), ack).isEmpty());
+        JSONObject edit = new JSONObject(raw).put("config/2/config_v2.json", "{}");
+        assertEquals(Collections.singleton("config/2/config_v2.json"), ConfigPushDiff.changed(edit, ack).keySet());
+    }
 }
