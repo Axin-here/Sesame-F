@@ -452,5 +452,3 @@ public final class HostBridge {
         return sb.toString();
     }
 }
-
-

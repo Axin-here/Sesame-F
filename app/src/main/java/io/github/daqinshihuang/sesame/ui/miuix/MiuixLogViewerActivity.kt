@@ -1,11 +1,9 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import java.io.RandomAccessFile
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +95,7 @@ import io.github.daqinshihuang.sesame.util.HostLogSync
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.data.AppConfig
+import io.github.daqinshihuang.sesame.ui.showLogShare
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -252,21 +251,6 @@ private fun mergedLogFiles(prefix: String): List<File> {
     }
     return byName.values.sortedBy { it.name }
 }
-
-/**
- * 准备分享用的缓存副本。
- * 日志分散在共享目录与宿主私有目录镜像两处，FileProvider
- * 只声明了前者，直接分享镜像文件会抛 IllegalArgumentException；统一复制到
- * cache/shared_logs（provider_paths.xml 已声明 cache-path）后再分享。
- */
-private fun copyLogForShare(context: Context, source: File): File? = runCatching {
-    val dir = File(context.cacheDir, "shared_logs").apply { mkdirs() }
-    val target = File(dir, source.name)
-    source.inputStream().use { input ->
-        target.outputStream().use { output -> input.copyTo(output) }
-    }
-    target
-}.getOrNull()
 
 /** 单条日志条目(可能含多行正文) */
 data class LogEntry(    val lineNumber: Int,
@@ -941,31 +925,8 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                 }
                             },
                             onShare = {
-                                // 所有分类都可分享：取该分类下最新的一段日志
-                                val latest = currentTab.types
-                                    .flatMap { it.files }
-                                    .maxByOrNull { it.lastModified() }
-                                if (latest == null) {
-                                    ToastUtil.show(context, "暂无可分享的日志")
-                                } else {
-                                    val target = copyLogForShare(context, latest)
-                                    if (target == null) {
-                                        ToastUtil.show(context, "分享失败")
-                                    } else {
-                                        val uri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            target
-                                        )
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            putExtra(Intent.EXTRA_SUBJECT, target.name)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        activity.startActivity(Intent.createChooser(shareIntent, "分享日志"))
-                                    }
-                                }
+                                // 分享弹窗支持「最新整份」与按时间筛选，选中时段只导出该分类的原始日志
+                                showLogShare(activity, currentTab)
                             }
                         )
                     }

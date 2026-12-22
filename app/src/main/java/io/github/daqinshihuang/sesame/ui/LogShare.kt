@@ -80,14 +80,15 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
             hours[i].text = clock.format(t)
         }
     }
-    fun row(vararg buttons: Button) {
-        body.addView(LinearLayout(activity).apply {
-            setPadding(0, pad / 8, 0, pad / 8)
-            buttons.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = pad / 4 }) }
-        })
+    fun row(vararg buttons: Button): LinearLayout = LinearLayout(activity).apply {
+        setPadding(0, pad / 8, 0, pad / 8)
+        buttons.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = pad / 4 }) }
+        body.addView(this)
     }
     section("快捷范围")
-    row(*listOf("近30分钟", "近1小时", "今天").mapIndexed { index, label ->
+    // 分享期间要禁用整排快捷按钮：这里必须持有这一行的引用，
+    // 按 body 子项下标取会取到标题 TextView，转换失败直接闪退。
+    val quickRow = row(*listOf("近30分钟", "近1小时", "今天").mapIndexed { index, label ->
         Button(activity).apply {
             text = label
             style(this, index == 0)
@@ -153,9 +154,7 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
         }
         hint.text = "正在整理日志…"
         for (i in 0..1) { dates[i].isEnabled = false; hours[i].isEnabled = false }
-        (body.getChildAt(0) as LinearLayout).let { row ->
-            for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = false
-        }
+        for (i in 0 until quickRow.childCount) quickRow.getChildAt(i).isEnabled = false
         job = activity.lifecycleScope.launch {
             try {
                 val file = withContext(Dispatchers.IO) {
@@ -199,14 +198,10 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
                 hint.text = "分享失败，请检查文件权限和可用空间"
             } finally {
                 for (i in 0..1) { dates[i].isEnabled = true; hours[i].isEnabled = true }
-                (body.getChildAt(0) as LinearLayout).let { row ->
-                    for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = true
-                }
+                for (i in 0 until quickRow.childCount) quickRow.getChildAt(i).isEnabled = true
             }
         }
     }
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { share(false) }
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { share(true) }
 }
-
-

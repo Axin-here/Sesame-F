@@ -122,5 +122,3 @@ object AccountListSync {
         }
     }
 }
-
-
