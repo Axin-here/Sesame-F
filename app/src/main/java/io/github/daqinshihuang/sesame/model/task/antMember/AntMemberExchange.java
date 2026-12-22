@@ -75,6 +75,13 @@ public class AntMemberExchange {
     /** 候选为空只提示一次，避免每 200 毫秒刷一行 */
     private static boolean secKillEmptyLogged = false;
     /**
+     * 混合支付商品最近一次调起收银台的时间：调起过就不再重复拉页面，
+     * 但也不当成「已兑换」，订单是否生成以支付宝兑换记录为准。
+     */
+    private static final java.util.Map<String, Long> mixedCheckoutOpened = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 同一次收银台调起的静默窗口：30 分钟内不再重复拉起 */
+    private static final long MIXED_CHECKOUT_REOPEN_MS = 30 * 60_000L;
+    /**
      * 本轮已确认「抢不到且重试无意义」的商品（已抢光 / 已下架 / 超出限购）。
      * <p>整点后的十来次补枪如果还去撞这些商品，只会把 RPC 通道和首枪名额浪费掉，
      * 所以命中这类结果后把 benefitId 记下来，本整点剩余尝试直接跳过。
@@ -892,12 +899,20 @@ public class AntMemberExchange {
     private static int startMixedPayment(String name, String benefitId, String itemId, int point, int pointBalance) {
         try {
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
-            Log.record("会员积分[" + name + "]为混合支付实物商品(需" + point + "积分 + " + yuan + "元)，通过官方LinkMall通道发起下单");
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
                 TodayLedger.failure("混合支付[" + name + "]积分不足：需" + point + "，现有" + pointBalance);
                 Log.i(TAG, "[" + name + "] 积分不足 need=" + point + " have=" + pointBalance);
                 return 0;
             }
+            // 收银台只负责把页面拉起来，订单要用户在支付宝里确认后才生成。
+            // 同一商品短时间内不重复拉页面，否则每补一枪就弹一次。
+            Long openedAt = mixedCheckoutOpened.get(benefitId);
+            long now = System.currentTimeMillis();
+            if (openedAt != null && now - openedAt < MIXED_CHECKOUT_REOPEN_MS) {
+                Log.i(TAG, "[" + name + "] 本场已调起过收银台，等人工确认，不重复拉起");
+                return 0;
+            }
+            Log.record("会员积分[" + name + "]为混合支付实物商品(需" + point + "积分 + " + yuan + "元)，尝试调起官方收银台");
 
             JSONObject jo = new JSONObject(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
             String skuId = pickSkuId(jo);
@@ -909,14 +924,14 @@ public class AntMemberExchange {
                 Log.i(TAG, "[" + name + "] 混合支付收银台调起失败");
                 return 0;
             }
-            Status.memberPointExchangeBenefitToday(benefitId);
-            // 只是下单待支付，不按兑换成功静默 7 天：当天停抢避免重复锁单，明天自动恢复
-            MemberExchangeGuard.startPendingPaymentSilence(name);
-            TodayLedger.pending("[" + name + "]收银台已调起，待支付" + point + "积分"
+            mixedCheckoutOpened.put(benefitId, now);
+            TodayLedger.pending("[" + name + "]收银台已调起，待人工确认支付" + point + "积分"
                     + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "")
-                    + "；支付完成前不计实际消耗");
-            Log.other("会员积分[" + name + "]混合支付下单成功调起! 消耗" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
-            return point;
+                    + "；未确认前不计成功");
+            // 只是拉起收银台：不写今日已兑、不计成功、不进设备级静默
+            Log.record("会员兑换[" + name + "]已调起官方收银台：请在支付宝确认订单并完成支付#"
+                    + "订单以「我的-会员积分-兑换记录」为准，未确认前不算兑换成功");
+            return 0;
         } catch (Throwable t) {
             Log.err(TAG, "startMixedPayment err:", t);
         }
@@ -1133,9 +1148,14 @@ public class AntMemberExchange {
             this.grabHour = grabHour;
         }
 
-        /** 是否属于本次整点：限定整点的商品只在该整点抢，避免 10 点去撞 20 点的商品白耗首枪时间。 */
+        /**
+         * 是否属于本次整点：只抢与当前整点一致的场次。
+         * <p>开抢整点未知（服务端没给）时不能当成「每个整点都能抢」：
+         * 10 点上架的商品会被 20 点的枪打中，服务端回成功却没有订单，白白占掉当天名额。
+         * 这类商品留给用户在权益列表点「立即兑换」，不进入自动枪。
+         */
         boolean belongsTo(int hour) {
-            return grabHour <= 0 || grabHour == hour;
+            return grabHour > 0 && grabHour == hour;
         }
 
         /** 混合支付（需现金）商品：整点连打阶段跳过，放到窗口末次再试。 */
@@ -1622,6 +1642,7 @@ public class AntMemberExchange {
             benefitIds.add(benefitId);
         }
 
+        int unknownHour = 0;
         for (String benefitId : benefitIds) {
             if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
                 continue;
@@ -1643,10 +1664,16 @@ public class AntMemberExchange {
                         + strategyType + "），不参与秒杀");
                 continue;
             }
+            int grabHour = parsePositive(MemberBenefitIdMap.getGrabHour(benefitId));
+            if (grabHour <= 0) {
+                // 场次不明就不上整点的枪：否则 10 点的货会被 20 点的枪打到
+                unknownHour++;
+                continue;
+            }
             secKillCandidates.add(new SecKillCandidate(benefitId, name, itemId, strategyType,
                     parsePositive(MemberBenefitIdMap.getPoint(benefitId)),
                     MemberBenefitIdMap.getYuan(benefitId),
-                    parsePositive(MemberBenefitIdMap.getGrabHour(benefitId))));
+                    grabHour));
         }
         // 候选列表写一条明细：用户能直接对照配置页的勾选顺序，确认到点会按什么顺序抢
         if (!secKillCandidates.isEmpty()) {
@@ -1660,6 +1687,10 @@ public class AntMemberExchange {
                         .append(')');
             }
             Log.record(plan.toString());
+        }
+        if (unknownHour > 0) {
+            Log.record("会员积分秒杀[" + hour + "点]" + unknownHour
+                    + "件未取到开抢整点，不参与自动枪（可在权益列表点立即兑换）");
         }
     }
 
