@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -234,6 +235,23 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
             }
 
             Spacer(Modifier.height(16.dp))
+            SmallTitle(text = "主题包")
+            CardColumn {
+                ArrowPreference(
+                    title = if (busy) "正在处理…" else "导入主题包",
+                    summary = "选择 .sftheme（zip）文件；同 id 主题会先确认再覆盖",
+                    onClick = { if (!busy) importLauncher.launch(arrayOf("*/*")) }
+                )
+                ArrowPreference(
+                    title = "在线主题",
+                    summary = "官方示例与已订阅仓库 / 链接；实时预览后按需下载安装",
+                    onClick = {
+                        context.startActivity(Intent(context, MiuixThemeOnlineActivity::class.java))
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
             SmallTitle(text = "第三方主题")
             if (installedThemes.isEmpty()) {
                 Box(
@@ -244,7 +262,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         .padding(16.dp)
                 ) {
                     Text(
-                        text = "还没有第三方主题包。点下方「导入主题包」，选择 .sftheme 文件即可添加。",
+                        text = "还没有第三方主题包。点上方「导入主题包」选择 .sftheme 文件，或进入「在线主题」安装已订阅的仓库 / 直链主题。",
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 13.sp
                     )
@@ -269,15 +287,6 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            SmallTitle(text = "主题包")
-            CardColumn {
-                ArrowPreference(
-                    title = if (busy) "正在处理…" else "导入主题包",
-                    summary = "选择 .sftheme（zip）文件；同 id 主题会先确认再覆盖",
-                    onClick = { if (!busy) importLauncher.launch(arrayOf("*/*")) }
-                )
-            }
             Spacer(Modifier.height(8.dp))
             Text(
                 text = "每个主题的设置都在自己的「设置」里：字体大小以及它自己声明的设置项；各主题独立保存，互不影响。主题包只提供数据，不执行代码，保存在应用私有目录，不占 APK 体积。",

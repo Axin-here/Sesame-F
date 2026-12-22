@@ -186,6 +186,11 @@
             android:resizeableActivity="true" />
 
         <activity
+            android:name=".ui.miuix.MiuixThemeOnlineActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
             android:name=".ui.miuix.MiuixUpdateLogActivity"
             android:exported="false"
             android:resizeableActivity="true" />

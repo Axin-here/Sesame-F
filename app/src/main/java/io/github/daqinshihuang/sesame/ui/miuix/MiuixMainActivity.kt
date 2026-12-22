@@ -18,7 +18,6 @@ import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
-import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -115,10 +114,8 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import androidx.compose.ui.window.Dialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -1825,37 +1822,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "外观")
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
-    val monetEnabled = LiquidGlass.monetEnabled
-    val floatingNavEnabled = LiquidGlass.floatingNavEnabled
-    val glassLevel = LiquidGlass.level
-    val effectiveGlassLevel = LiquidGlass.effectiveLevel
-    var showGlassLevelDialog by remember { mutableStateOf(false) }
     CardColumn {
-        SwitchPreference(
-            checked = monetEnabled,
-            onCheckedChange = { LiquidGlass.setMonetEnabled(context, it) },
-            title = "动态取色",
-            summary = if (LiquidGlass.monetSupported) {
-                "跟随系统壁纸颜色 (Android 12+)"
-            } else {
-                "当前系统低于 Android 12，不支持动态取色"
-            }
-        )
-        SwitchPreference(
-            checked = floatingNavEnabled,
-            onCheckedChange = { LiquidGlass.setFloatingNavEnabled(context, it) },
-            title = "悬浮底栏",
-            summary = "在主界面使用悬浮底栏；Android 13 以下效果不完整"
-        )
-        ArrowPreference(
-            title = "液态玻璃",
-            summary = when {
-                glassLevel == GlassLevel.ENHANCED && effectiveGlassLevel != glassLevel ->
-                    "当前设备不支持背景模糊，已按「标准」渲染"
-                else -> "${glassLevel.label}：${glassLevel.summary}"
-            },
-            onClick = { showGlassLevelDialog = true }
-        )
         ArrowPreference(
             title = "主题",
             summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}% · UI 比例 ${ThemePrefs.uiPercentFor(ThemePrefs.activeTheme)}%",
@@ -1863,46 +1830,6 @@ fun SettingsTab(activity: MiuixMainActivity) {
         )
     }
     Spacer(Modifier.height(16.dp))
-
-    if (showGlassLevelDialog) {
-        Dialog(onDismissRequest = { showGlassLevelDialog = false }) {
-            GlassDialogCard(contentPadding = PaddingValues(vertical = 10.dp)) {
-                Text(
-                    text = "液态玻璃",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = MiuixTheme.colorScheme.onBackground
-                )
-                GlassLevel.entries.forEach { lv ->
-                    RadioButtonPreference(
-                        title = lv.label,
-                        summary = lv.summary,
-                        selected = glassLevel == lv,
-                        onClick = {
-                            LiquidGlass.setLevel(context, lv)
-                            // 选增强档时保留弹窗，便于接着调下方的玻璃强度；其他档关闭
-                            if (lv != GlassLevel.ENHANCED) showGlassLevelDialog = false
-                        }
-                    )
-                }
-                // 玻璃强度：仅真玻璃（增强档）出现；低版本提示原因并置灰不可选
-                if (glassLevel == GlassLevel.ENHANCED) {
-                    Text(
-                        text = "玻璃强度",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = MiuixTheme.colorScheme.onBackground
-                    )
-                    GlassRefraction.entries.forEach { r ->
-                        RadioButtonPreference(
-                            title = "${r.label}（${r.dp}dp）",
-                            summary = if (GlassSupport.canRefract) "边缘折射强度，越大边缘弯曲越明显" else "需要 Android 13 及以上",
-                            selected = LiquidGlass.refraction == r,
-                            onClick = { if (GlassSupport.canRefract) LiquidGlass.setRefraction(context, r) }
-                        )
-                    }
-                }
-            }
-        }
-    }
 
     SmallTitle(text = "关于")
     CardColumn {
