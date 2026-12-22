@@ -1898,6 +1898,14 @@ public class AntOrchard extends ModelTask {
     private void orchardSpreadManure() {
         try {
             resetSpreadStatIfNewDay();
+            // 旧配置迁移后可能出现施肥开关已开、场景列表为空的情况。
+            // 有可用场景时自动采用主场景，避免任务无声跳过；用户明确勾选的场景仍优先。
+            if (spreadCfgSceneList.isEmpty() && !enableSceneList.isEmpty()) {
+                String fallbackScene = enableSceneList.contains(PlantScene.main.name())
+                        ? PlantScene.main.name() : enableSceneList.get(0);
+                spreadCfgSceneList.add(fallbackScene);
+                Log.record("农场施肥⚙️未选择场景，自动使用[" + fallbackScene + "]");
+            }
             spreadLimitLoggedThisRun = false;
             spreadShortageLoggedThisRun = false;
             spreadNoMainInfoLoggedThisRun = false;
