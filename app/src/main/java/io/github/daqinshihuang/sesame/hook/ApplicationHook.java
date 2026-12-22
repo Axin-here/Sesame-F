@@ -938,7 +938,10 @@ public class ApplicationHook {
                         dayCalendar = Calendar.getInstance();
                         Statistics.load();
                         FriendWatch.load();
-                        if (initHandler(true)) {
+                        // 主线程调用时 initHandler 会把重载丢到后台线程并返回 null，
+                        // 直接拆箱会抛 NullPointerException（日志里 Service.onCreate#after 的 NPE 即此），
+                        // 这里按「已提交」处理：真正的 init 由后台 runInit 自己置位
+                        if (Boolean.TRUE.equals(initHandler(true))) {
                             init = true;
                         }
                     }
