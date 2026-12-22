@@ -40,9 +40,9 @@ public final class AccountSwitchFields {
     @Getter
     private static final AccountSwitchIntervalModelField accountSwitchRoundIntervalMinutes =
             new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes",
-                    "切号轮次间隔(分钟,0按执行间隔)", 0, 0, 24 * 60,
+                    "切号轮次间隔(分钟,0立即开始下一轮)", 0, 0, 24 * 60,
                     AccountSwitchIntervalModelField.KIND_ROUND)
-                    .setDescription("所有账号轮流执行完一整轮后，等待这么久才开始下一轮；0 表示按「执行间隔」计算（默认 50 分钟）");
+                    .setDescription("所有账号轮流执行完一整轮后，等待这么久才开始下一轮；0 表示上一轮完成后立即开始下一轮");
 
     @Getter
     private static final AccountSwitchListModelField accountSwitchAccounts =

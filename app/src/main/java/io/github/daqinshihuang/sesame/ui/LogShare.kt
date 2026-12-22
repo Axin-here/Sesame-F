@@ -28,8 +28,11 @@ import java.util.zip.ZipOutputStream
 internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     val dark = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
     val panelColor = if (dark) Color.rgb(24, 34, 48) else Color.WHITE
-    val primaryColor = Color.rgb(35, 102, 190)
+    val primaryColor = if (dark) Color.rgb(138, 180, 248) else Color.rgb(35, 102, 190)
     val textColor = if (dark) Color.WHITE else Color.rgb(28, 35, 48)
+    val secondaryTextColor = if (dark) Color.rgb(176, 191, 210) else Color.rgb(80, 92, 112)
+    val buttonColor = if (dark) Color.rgb(43, 58, 77) else Color.rgb(244, 246, 249)
+    val selectedButtonColor = if (dark) Color.rgb(35, 75, 122) else Color.rgb(228, 240, 255)
     val now = LocalDateTime.now().withSecond(0).withNano(0)
     val times = arrayOf(now.minusMinutes(29), now)
     val day = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -67,7 +70,7 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
     body.addView(header)
     fun section(text: String) = TextView(activity).apply {
         this.text = text
-        setTextColor(Color.rgb(80, 92, 112))
+        setTextColor(secondaryTextColor)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * activity.resources.displayMetrics.density)
         includeFontPadding = false
         setPadding(0, pad / 2, 0, pad / 4)
@@ -83,12 +86,13 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
         button.setTextColor(if (selected) primaryColor else textColor)
         button.background = GradientDrawable().apply {
             cornerRadius = pad / 2f
-            setColor(if (selected) Color.rgb(228, 240, 255) else Color.rgb(244, 246, 249))
+            setColor(if (selected) selectedButtonColor else buttonColor)
         }
         button.setPadding(pad / 3, 0, pad / 3, 0)
     }
     fun note(text: String) = TextView(activity).apply {
         this.text = text
+        setTextColor(secondaryTextColor)
         setPadding(0, pad / 2, 0, pad / 4)
         body.addView(this)
     }
