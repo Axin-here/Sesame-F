@@ -374,7 +374,7 @@ public class AntFarmRpcCall {
             // 标准的md5加密后的结果
             return buffer.toString();
         } catch (NoSuchAlgorithmException e) {
-            e.printStackTrace();
+            Log.err("AntFarmRpcCall#md5", "MD5 算法不可用:", e);
             return "";
         }
     }

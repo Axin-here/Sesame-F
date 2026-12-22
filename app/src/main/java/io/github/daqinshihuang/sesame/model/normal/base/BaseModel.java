@@ -249,10 +249,9 @@ public class BaseModel extends Model {
                 Log.debug("自主调用🈸RPC["+taskRpcName+"]返回\n数据：" + StringUtil.truncate(taskRpcResult, 200));
             }
             catch (JSONException e) {
-                // 捕获JSON解析异常，打印日志而不是崩溃
-                e.printStackTrace();
-                // 可选：记录错误日志，或跳过当前无效的JSON字符串
-                Log.debug("JSON解析失败，字符串内容：" + StringUtil.truncate(taskRpcRequestMethodAndData, 200));
+                // 统一走 Log 出口（含脱敏与分级），避免裸 printStackTrace 绕过脱敏
+                Log.err("BaseModel#自主RPC", "JSON解析失败，字符串内容："
+                        + StringUtil.truncate(taskRpcRequestMethodAndData, 200), e);
             }
         }
     }
