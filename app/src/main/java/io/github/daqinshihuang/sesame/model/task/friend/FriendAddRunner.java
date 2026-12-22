@@ -589,7 +589,9 @@ public final class FriendAddRunner {
             // 2026-12-10 按用户要求：间隔从「0~N 分钟随机」改成「固定 N 分钟」。
             // 0 表示完全不等待，一直到今日上限/候选耗尽/连续失败为止。
             int intervalMs = Math.max(0, Math.min(1440, options.intervalMaxMin)) * 60_000;
-            String today = TimeUtil.getDateStr();
+            // 日期键统一用 ISO（2026-12-23）：原来取的是本地化格式（如 2026年12月23日），
+            // 而近 7 天去重按 LocalDate.parse 解析，格式不符必抛异常，去重实际一直没生效
+            String today = java.time.LocalDate.now().toString();
 
             JSONObject state = loadState(selfId);
             if (!today.equals(state.optString(STATE_DATE, ""))) {
@@ -2529,15 +2531,39 @@ public final class FriendAddRunner {
     }
 
     private static boolean withinKeepDays(String date, String today) {
-        try {
-            if (StringUtil.isEmpty(date) || StringUtil.isEmpty(today)) {
-                return false;
-            }
-            long d1 = java.time.LocalDate.parse(date.trim()).toEpochDay();
-            long d2 = java.time.LocalDate.parse(today.trim()).toEpochDay();
-            return d2 - d1 >= 0 && d2 - d1 <= TRIED_KEEP_DAYS;
-        } catch (Throwable ignored) {
+        long d1 = toEpochDay(date);
+        long d2 = toEpochDay(today);
+        if (d1 == Long.MIN_VALUE || d2 == Long.MIN_VALUE) {
             return false;
+        }
+        return d2 - d1 >= 0 && d2 - d1 <= TRIED_KEEP_DAYS;
+    }
+
+    /**
+     * 把日期键解析成天序号。
+     * <p>新数据是 ISO 的 {@code 2026-12-23}；旧版本用 {@code DateFormat.getDateInstance()}
+     * 写成 {@code 2026年12月23日} 这类本地化格式，这里一并兼容，避免升级后把历史记录全丢掉。
+     * <p>解析不了返回 {@link Long#MIN_VALUE}，由调用方按「不在保留期内」处理。
+     */
+    private static long toEpochDay(String text) {
+        if (StringUtil.isEmpty(text)) {
+            return Long.MIN_VALUE;
+        }
+        String value = text.trim();
+        try {
+            return java.time.LocalDate.parse(value).toEpochDay();
+        } catch (Throwable ignored) {
+            // 非 ISO，继续按本地化格式尝试
+        }
+        try {
+            java.util.Date parsed = java.text.DateFormat.getDateInstance().parse(value);
+            if (parsed == null) {
+                return Long.MIN_VALUE;
+            }
+            return java.time.Instant.ofEpochMilli(parsed.getTime())
+                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay();
+        } catch (Throwable ignored) {
+            return Long.MIN_VALUE;
         }
     }
 
