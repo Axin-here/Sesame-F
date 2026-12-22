@@ -76,15 +76,35 @@ object ThemeStore {
         context: Context,
         uri: Uri,
         appVersion: String = BuildConfig.VERSION_NAME
+    ): PreparedThemeImport = prepareImportInternal(context, appVersion) { tempDir ->
+        context.contentResolver.openInputStream(uri)?.use { raw ->
+            extractZip(raw, tempDir)
+        } ?: throw ThemeImportException("无法读取所选文件")
+    }
+
+    /** 从本地文件导入（在线主题下载到私有缓存后使用），与 Uri 导入共用同一套校验与覆盖流程。 */
+    fun prepareImport(
+        context: Context,
+        file: File,
+        appVersion: String = BuildConfig.VERSION_NAME
+    ): PreparedThemeImport = prepareImportInternal(context, appVersion) { tempDir ->
+        if (!file.isFile) throw ThemeImportException("主题包文件不存在")
+        file.inputStream().use { raw ->
+            extractZip(raw, tempDir)
+        }
+    }
+
+    private fun prepareImportInternal(
+        context: Context,
+        appVersion: String,
+        fillZip: (File) -> Unit
     ): PreparedThemeImport {
         val root = themesDir(context)
         if (!root.exists() && !root.mkdirs()) throw ThemeImportException("无法创建主题目录")
         val tempDir = File(root, ".tmp-${UUID.randomUUID()}")
         if (!tempDir.mkdirs()) throw ThemeImportException("无法创建临时目录")
         try {
-            context.contentResolver.openInputStream(uri)?.use { raw ->
-                extractZip(raw, tempDir)
-            } ?: throw ThemeImportException("无法读取所选文件")
+            fillZip(tempDir)
 
             val jsonFile = File(tempDir, THEME_JSON_NAME)
             if (!jsonFile.isFile) throw ThemeImportException("主题包缺少 theme.json")
