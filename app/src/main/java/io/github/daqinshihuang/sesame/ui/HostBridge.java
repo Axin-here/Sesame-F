@@ -11,6 +11,7 @@ import android.os.Looper;
 import java.security.SecureRandom;
 
 import androidx.core.content.ContextCompat;
+import io.github.daqinshihuang.sesame.BuildConfig;
 import java.util.Locale;
 
 /**
@@ -22,7 +23,7 @@ public final class HostBridge {
     private static final String TAG = "HostBridge";
     private static final String HOST_PACKAGE = "com.eg.android.AlipayGphone";
     private static final String ACTION_PAIR_REQUEST = HOST_PACKAGE + ".sesame_f.pair.request";
-    private static final String ACTION_PAIR_RESULT = "io.github.daqinshihuang.sesame.pair.result";
+    private static final String ACTION_PAIR_RESULT = BuildConfig.APPLICATION_ID + ".pair.result";
     private static final String ACTION_CONTROL = HOST_PACKAGE + ".sesame_f.control";
     private static final String SP_NAME = "sesame_f_host_bridge";
     private static final String KEY_TOKEN = "token";
@@ -451,3 +452,5 @@ public final class HostBridge {
         return sb.toString();
     }
 }
+
+

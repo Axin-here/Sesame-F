@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
+import io.github.daqinshihuang.sesame.BuildConfig
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.util.Log
@@ -51,7 +52,7 @@ object AccountListSync {
                 replyMessage = intent.getStringExtra("message")
             }
         }
-        val filter = IntentFilter("io.github.daqinshihuang.sesame.accountsync")
+        val filter = IntentFilter(BuildConfig.APPLICATION_ID + ".accountsync")
         var registered = false
         try {
             // 回包来自注入宿主的模块进程 ⇒ EXPORTED；低版本由兼容层忽略该参数
@@ -121,3 +122,5 @@ object AccountListSync {
         }
     }
 }
+
+

@@ -148,7 +148,7 @@ public class ApplicationHook {
     public static volatile int httpPort;
 
     /** 模块 App 自己的包名：须与 app/build.gradle 的 applicationId 一致，用于校验广播发送方 */
-    private static final String MODULE_PACKAGE_NAME = "io.github.daqinshihuang.sesame";
+    private static final String MODULE_PACKAGE_NAME = BuildConfig.APPLICATION_ID;
     /** 宿主包名：配对回包与状态回包必须定向到它，否则第三方也能收到 */
     private static final String HOST_PACKAGE_NAME = "com.eg.android.AlipayGphone";
     /** adb shell 的 uid：`adb shell am broadcast` 以它发送，放行以便命令行调试 */
@@ -4585,3 +4585,5 @@ public class ApplicationHook {
         Log.i("风控/滑块链路在后台询问前后台状态：已如实回答，避免在后台创建滑块界面（界面出不来、切回支付宝卡死）");
     }
 }
+
+
