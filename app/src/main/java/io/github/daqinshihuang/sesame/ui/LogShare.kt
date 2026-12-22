@@ -282,7 +282,8 @@ private fun buildCrashBundle(activity: ComponentActivity): File? {
     val target = File.createTempFile("崩溃诊断-$stamp-", ".zip", outDir)
     try {
         ZipOutputStream(target.outputStream().buffered()).use { zip ->
-            zip.putNextEntry(ZipEntry("说明.txt"))
+            // 条目名用 ASCII：中文名在部分解压工具里会显示成乱码
+            zip.putNextEntry(ZipEntry("README.txt"))
             zip.write((CrashFingerprint.capture() + "\n导出时间: " + LocalDateTime.now() + "\n").toByteArray())
             zip.closeEntry()
             files.forEach { source ->

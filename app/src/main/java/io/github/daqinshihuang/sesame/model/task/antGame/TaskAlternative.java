@@ -17,6 +17,7 @@ import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
+import io.github.daqinshihuang.sesame.util.ResponseBrief;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.MiniGameTaskListMap;
@@ -913,7 +914,7 @@ public final class TaskAlternative {
                     "com.alipay.gamecenteruprod.biz.rpc.channeltask.floatingball.complete",
                     "[" + complete + "]");
             MessageUtil.logByTaskList(listTitle, "游戏任务▶️频道浮动球[" + appId + "]#trafficDriverId=" + trafficDriverId
-                    + "，响应=" + response);
+                    + "，摘要=" + ResponseBrief.brief(response, 300));
         } catch (Throwable t) {
             Log.i(TAG, "channeltask.floatingball err: " + t.getMessage());
         }
@@ -1445,7 +1446,7 @@ public final class TaskAlternative {
                 String response = requestString(rpc, body.toString());
                 MessageUtil.logByTaskList(listTitle, "游戏任务🎁组件领奖[" + appId + "]#"
                         + item.optString("taskName") + " " + prize.optString("prizeName")
-                        + " 响应=" + response);
+                        + " 摘要=" + ResponseBrief.brief(response, 300));
                 claimed++;
             }
         }
