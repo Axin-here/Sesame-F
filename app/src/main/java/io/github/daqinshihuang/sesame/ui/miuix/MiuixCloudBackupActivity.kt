@@ -394,7 +394,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                 }
                 BooleanSwitch(
                     "WebDAV 设置", webdavSettings,
-                    "地址、账号、密码、远端目录、设备名、保留数量与备份设置；⚠ 密码将明文随包上传"
+                    "地址、账号、密码、远端目录、设备名、保留数量与备份设置；⚠️ 密码将明文随包上传"
                 ) {
                     webdavSettings = it
                     writeConfig()

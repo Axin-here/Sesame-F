@@ -1228,8 +1228,30 @@ private val LOG_TITLE_PREFIX = listOf(
     Triple("农场广告", "农场广告", ""),
     Triple("限时挑战", "限时挑战", ""),
     Triple("饲料任务", "饲料任务", ""),
+    Triple("当前为芭芭农场 team 模式（合种/帮帮种已开启）", "芭芭农场", "当前模式"),
+    Triple("已错过小鸡今日睡觉时间", "小鸡睡觉", "今日时间已错过"),
+    Triple("当前为普通单人农场模式", "农场模式", "普通单人"),
+    Triple("好家无忧卡开始执行", "好家无忧卡", "开始执行"),
+    Triple("青春特权执行开始", "青春特权", "执行开始"),
+    Triple("检测到支付宝拒绝访问弹窗", "支付宝", "检测到访问弹窗"),
+    Triple("未加入PK排行榜", "PK排行榜", "未加入"),
+    Triple("清理配置里的废弃键", "清理配置", "废弃键"),
+    Triple("合种列表刷新", "合种列表", "刷新"),
+    Triple("受控通道触发", "受控通道", "触发"),
+    Triple("添加蹲点收摊", "蹲点收摊", ""),
+    Triple("排期被覆盖", "排期覆盖", ""),
+    Triple("实体红包任务：实体红包任务=", "实体红包", "任务="),
+    Triple("自动切号登录", "自动切号", ""),
+    Triple("当日奖励已领取", "当日奖励", ""),
     Triple("兑换", "碎片兑换", "")
 ).sortedByDescending { it.first.length }
+
+/**
+ * 句首不是模块名的固定句式。
+ * <p>这些行如果照常取名，会把「开始处理第」「开始处理子任」当成模块名，
+ * 图标就插到句子中间去了（开始处理第 📃 1 轮…）。命中后整行按正文处理。
+ */
+private val LOG_TITLE_NOT_NAME = listOf("开始处理")
 
 /** 模块名最多六个汉字宽：够放下「体育乐游记」，再长就整段算正文。 */
 private const val LOG_TITLE_MAX = 6
@@ -1414,12 +1436,19 @@ private fun splitLogLine(body: String, tag: String?): LogLineParts {
     if (moved.isNotEmpty()) {
         afterName = if (afterName.isEmpty()) moved else moved + afterName
     }
+    val title = prefixHit?.second ?: LOG_TITLE_ALIAS[rawTitle] ?: rawTitle
     val icon = innerIcon ?: statusIcon ?: leadingIcon ?: logTagIcon(tag)
-    // 名字太短、或整行只剩名字时不当模块名，避免把一句话的前两个字当标题
-    if (rawTitle.length < 2 || (afterName.isEmpty() && prefixHit == null)) {
+    // 固定句式的行整体当正文：否则「开始处理第」「开始处理子任」会被当成模块名，图标插进句子中间
+    if (rawTitle.length < 2 || (afterName.isEmpty() && prefixHit == null) ||
+        LOG_TITLE_NOT_NAME.any { content.startsWith(it) }
+    ) {
+        // PK 森友的能量球日志原文不带模块名，空白列补成「收取能量」，后面不再空一大格
+        if (content.contains("(PK森友)")) {
+            return LogLineParts(icon, "收取能量", content, account)
+        }
         return LogLineParts(icon, null, afterName.ifEmpty { trimLogSeparator(content) }, account)
     }
-    return LogLineParts(icon, prefixHit?.second ?: LOG_TITLE_ALIAS[rawTitle] ?: rawTitle, afterName, account)
+    return LogLineParts(icon, title, afterName, account)
 }
 
 /**

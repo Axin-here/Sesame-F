@@ -183,7 +183,7 @@ public abstract class ModelTask extends Model {
                 Log.record("执行结束-" + task.getName() + "，耗时" + formatCost(System.currentTimeMillis() - startAt));
                 // 耗时埋点：调试日志开启时输出本模块 RPC 次数/累计耗时，供后续优化定位慢模块
                 if (Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog())) {
-                    Log.record("⏱" + task.getName() + "：RPC " + rpcSession.count + "次，累计"
+                    Log.record("⏱️" + task.getName() + "：RPC " + rpcSession.count + "次，累计"
                             + formatCost(rpcSession.costMs)
                             + (rpcSession.count > 0 ? "，均" + (rpcSession.costMs / rpcSession.count) + "ms" : ""));
                 }
@@ -345,12 +345,6 @@ public abstract class ModelTask extends Model {
             if (!waitForIdle(3000L)) {
                 Log.record(getName() + "⏭上一代仍在收尾，强制执行没能接管");
             }
-        }
-        // 静默期被强解：整模块自我停用，避免绕过限制继续刷兑换
-        if (io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.isTampered()) {
-            TodayLedger.skip(getName(), "静默期记录被改，模块已停用");
-            Log.record("⛔静默期完整性校验失败，模块已停用，拒绝执行：" + getName());
-            return false;
         }
         // 整点秒杀爆发窗口：其他模块本轮直接让路，把 RPC 通道和 CPU 全留给秒杀
         if (io.github.daqinshihuang.sesame.model.task.antMember.SecKillBurst.shouldPause(getGroup())) {

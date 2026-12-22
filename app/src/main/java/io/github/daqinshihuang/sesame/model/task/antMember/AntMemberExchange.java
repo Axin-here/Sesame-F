@@ -801,7 +801,6 @@ public class AntMemberExchange {
                     return 0;
                 }
                 Status.memberPointExchangeBenefitToday(benefitId);
-                MemberExchangeGuard.startSilence(name);
                 TodayLedger.actual("积分兑换商品", 1, "件", "[" + name + "]纯积分兑换成功，实耗"
                         + point + "积分");
                 TodayLedger.actual("兑换消耗积分", point, "积分", null);
@@ -816,8 +815,6 @@ public class AntMemberExchange {
                 JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(benefitId);
-                    // 混合支付只是下单待付，按「待支付」处理，不当作已兑换成功
-                    MemberExchangeGuard.startPendingPaymentSilence(name);
                     TodayLedger.pending("[" + name + "]已切换混合支付并待付款，需" + point
                             + "积分；未计为实际消耗");
                     Log.other("会员积分兑换[" + name + "]#切换混合支付成功，需人工完成支付");
@@ -1104,10 +1101,6 @@ public class AntMemberExchange {
     public static void grabNow(String benefitId) {
         try {
             if (benefitId == null || benefitId.isEmpty()) {
-                return;
-            }
-            if (MemberExchangeGuard.isSilenced()) {
-                Log.record("会员兑换🔇设备处于秒杀静默（剩余" + MemberExchangeGuard.remainDays() + "天），立即兑换已跳过");
                 return;
             }
             String name = MemberBenefitIdMap.getRealName(benefitId);
@@ -1703,11 +1696,6 @@ public class AntMemberExchange {
         try {
             boolean finalPass = offsetMs >= SEC_KILL_RETRY_WINDOW_MS;
             ensureDeadHour(hour);
-            if (MemberExchangeGuard.isSilenced()) {
-                Log.record("会员积分秒杀[" + hour + "点]#设备处于秒杀静默（剩余"
-                        + MemberExchangeGuard.remainDays() + "天），本整点不参与");
-                return;
-            }
             if (secKillCacheHour != hour || secKillCandidates.isEmpty()) {
                 buildSecKillCandidates(hour, false);
             }
@@ -1765,9 +1753,6 @@ public class AntMemberExchange {
                     break;
                 }
                 // 已经抢到并进入设备级静默，本整点不再继续占用通道
-                if (MemberExchangeGuard.isSilenced()) {
-                    break;
-                }
                 if (attempted.contains(candidate.benefitId)) {
                     // 首枪已经打过这件，同一枪不再重复占用通道
                     continue;
@@ -1977,8 +1962,6 @@ public class AntMemberExchange {
                     return 0;
                 }
                 Status.memberPointExchangeBenefitToday(candidate.benefitId);
-                // 抢到即进入本机全账号静默期，防止连续薅
-                MemberExchangeGuard.startSilence(candidate.name);
                 TodayLedger.actual("积分兑换商品", 1, "件", "秒杀[" + candidate.name + "]纯积分兑换成功，实耗"
                         + candidate.point + "积分，耗时" + (System.currentTimeMillis() - startedAt) + "ms");
                 TodayLedger.actual("兑换消耗积分", candidate.point, "积分", null);
@@ -2005,8 +1988,6 @@ public class AntMemberExchange {
                         return 0;
                     }
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
-                    // 抢到即进入本机全账号静默期，防止连续薅
-                    MemberExchangeGuard.startSilence(candidate.name);
                     TodayLedger.actual("积分兑换商品", 1, "件", "秒杀[" + candidate.name + "]重试兑换成功，实耗"
                             + candidate.point + "积分");
                     TodayLedger.actual("兑换消耗积分", candidate.point, "积分", null);
@@ -2023,8 +2004,6 @@ public class AntMemberExchange {
                         candidate.benefitId, candidate.itemId, "POINT_CASH_PAY"));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
-                    // 混合支付只是下单待付，按「待支付」处理，不当作已兑换成功
-                    MemberExchangeGuard.startPendingPaymentSilence(candidate.name);
                     TodayLedger.pending("秒杀[" + candidate.name + "]已切换混合支付并待付款，需"
                             + candidate.point + "积分；未计为实际消耗");
                     notifySecKillSuccess(candidate, true);

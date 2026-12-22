@@ -549,55 +549,6 @@ private fun FieldItemBody(
         onFieldChanged?.invoke()
     }
     when {
-        // 秒杀静默：状态由静默记录驱动，开关不接受手动切换
-        field.type == "BOOLEAN" && field.code == "memberSecKillSilence" -> {
-            val context = LocalContext.current
-            // 以静默记录为准：记录过期（7 天已过）时开关自动回到关闭
-            var silent by remember(field.code, refreshKey) {
-                mutableStateOf(io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.isSilenced())
-            }
-            var taps by remember(field.code) { mutableStateOf(0) }
-            var lastTapAt by remember(field.code) { mutableStateOf(0L) }
-            var showCode by remember(field.code) { mutableStateOf(false) }
-            SwitchPreference(
-                title = field.name ?: "",
-                summary = if (silent)
-                    "已静默：" + io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard.remainDays() + " 天内暂停积分秒杀"
-                else "未静默：秒杀成功后自动开启",
-                checked = silent,
-                onCheckedChange = {
-                    // 开关本身不接受手动切换，点击只累计次数；间隔超过 5 秒重新计数
-                    val now = System.currentTimeMillis()
-                    taps = if (now - lastTapAt > 5_000L) 1 else taps + 1
-                    lastTapAt = now
-                    if (taps >= 10) {
-                        taps = 0
-                        showCode = true
-                    }
-                }
-            )
-            if (showCode) {
-                InputCodeDialog(
-                    title = "解除秒杀静默",
-                    hint = "授权码",
-                    onDismiss = { showCode = false },
-                    onConfirm = { code ->
-                        if (io.github.daqinshihuang.sesame.model.task.antMember.MemberExchangeGuard
-                                .unlockWithCode(code)
-                        ) {
-                            silent = false
-                            field.setObjectValue(false)
-                            onFieldChanged?.invoke()
-                            ToastUtil.show(context, "已解除秒杀静默")
-                        } else {
-                            ToastUtil.show(context, "授权码不正确")
-                        }
-                        showCode = false
-                    }
-                )
-            }
-        }
-
         field.type == "BOOLEAN" -> {
             // 以字段编码为 key：行被复用/重排时不要沿用上一个字段的勾选状态
             var checked by remember(field.code) { mutableStateOf(field.value as? Boolean ?: false) }

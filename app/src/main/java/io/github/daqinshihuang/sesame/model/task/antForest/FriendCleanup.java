@@ -347,7 +347,7 @@ public final class FriendCleanup {
                 if (ok) {
                     success++;
                     FriendOperationBus.onRealDeletion(selfId, c.userId);
-                    Log.forest("好友清理🗑已删除[" + c.name + "]#" + String.join("；", c.reasons));
+                    Log.forest("好友清理🗑️已删除[" + c.name + "]#" + String.join("；", c.reasons));
                 } else {
                     failed++;
                     failedToday.add(c.userId);
