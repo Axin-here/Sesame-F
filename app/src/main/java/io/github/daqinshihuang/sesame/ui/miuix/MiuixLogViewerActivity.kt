@@ -84,6 +84,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -1169,13 +1172,12 @@ private fun logEntryTone(body: String): LogEntryTone = when {
 }
 
 // ── 日志行排版规格 ───────────────────────────────────────────────────────────
-// 每一行是一段话：`时间·模块名图标正文`，各段同字号同行高。
-// 模块名统一补成四字（森林→蚂蚁森林），长度一致，图标就自然对齐在同一竖列；
-// 不带竖线，正文折行后直接回到行首（时间之下），整行宽度都能用上。
-private val LOG_TEXT_SIZE = 11.sp
-private val LOG_TEXT_LINE = 13.sp
+// 每一行是一段话：`时间 + 模块名 + 图标 + 正文`，四段同字号同行高，正文折行回到行首。
+// 时间用等宽数字（tnum），模块名补到固定六列，图标与正文因此永远从同一列开始。
+private val LOG_TEXT_SIZE = 13.sp
+private val LOG_TEXT_LINE = 18.sp
 
-/** 短模块名补回四字全名（GR 日志的名字规格）；不认识的保持原样。 */
+/** 短模块名补回完整名字（同一模块在日志里有多种写法）；不认识的保持原样。 */
 private val LOG_TITLE_ALIAS = mapOf(
     "森林" to "蚂蚁森林",
     "海洋" to "神奇海洋",
@@ -1184,7 +1186,29 @@ private val LOG_TITLE_ALIAS = mapOf(
     "新村" to "蚂蚁新村",
     "农场" to "芭芭农场",
     "金豆" to "金豆乐园",
-    "收能量" to "收取能量"
+    "收能量" to "收取能量",
+    "经营" to "绿色经营",
+    "会员" to "会员任务",
+    "运动" to "运动任务",
+    "账号级限制" to "账号限制",
+    "账号已限制" to "账号限制"
+)
+
+/** 模块名最多六个汉字宽：够放下「体育乐游记」「芝麻粒乐游记」，再长就整段算正文。 */
+private const val LOG_TITLE_MAX = 6
+
+/**
+ * 图标被写在名字中间的少数长名。
+ * <p>只有拼起来落在这张表里才把图标挪到名字之后，其余行一律按「模块名 + 状态图标 + 正文」切分，
+ * 免得把「其他任务✅本轮完成」错并成「其他任务本轮」。
+ */
+private val LOG_TITLE_WITH_ICON = setOf(
+    "种花大作战",
+    "体育乐游记",
+    "芝麻粒乐游记",
+    "会员积分秒杀",
+    "添加蹲点收取",
+    "添加蹲点收摊"
 )
 
 /** 一行拆出来的排版单元：图标、模块名（可空）、正文、所属账号。 */
@@ -1240,71 +1264,119 @@ private val LOG_ACCOUNT_PREFIX = Regex("^\\[(账号\\d+)]")
 private fun logAccountOf(body: String): String? =
     LOG_ACCOUNT_PREFIX.find(body)?.groupValues?.getOrNull(1)
 
+/** 从 [from] 起取一个完整图标（含变体选择符、零宽连接符与肤色修饰）；不是图标返回 null。 */
+private fun logEmojiAt(text: String, from: Int): IntRange? {
+    if (from >= text.length) return null
+    val cp = Character.codePointAt(text, from)
+    if (!isLogEmoji(cp)) return null
+    var end = from + Character.charCount(cp)
+    while (end < text.length) {
+        val next = Character.codePointAt(text, end)
+        val joined = next == 0xFE0F || next == 0xFE0E || next == 0x200D ||
+                next in 0x1F3FB..0x1F3FF
+        if (!joined) break
+        end += Character.charCount(next)
+        if (next == 0x200D && end < text.length) {
+            end += Character.charCount(Character.codePointAt(text, end))
+        }
+    }
+    return from until end
+}
+
+/** 模块名允许的字符：汉字与全角字母数字，英文字母数字也算（AI、NPC 这类名字）。 */
+private fun isLogTitleChar(c: Char): Boolean =
+    c in '\u4e00'..'\u9fff' || (c.isLetterOrDigit() && c.code < 0x2E80)
+
+/** 模块名首字必须是汉字或大写字母：避免把「147胜」「1v1赛」这类比分行当成模块名。 */
+private fun canStartLogTitle(c: Char): Boolean =
+    c in '\u4e00'..'\u9fff' || c in 'A'..'Z'
+
+/** 去掉正文开头的分隔符与残留图标，正文不再以符号开头。 */
+private fun trimLogSeparator(text: String): String =
+    text.dropWhile {
+        it.isWhitespace() || it == '\uFE0F' || it == '|' || it == '，' || it == ',' ||
+                it == '、' || it == ':' || it == '：' || it == '-' || it == '—' ||
+                it == '#' || it == '·'
+    }
+
 /**
- * 按统一规格拆行：`模块名 + 图标 + 正文`。
- * <p>图标交给模块名后面的固定图标列渲染，模块名占固定四字宽，短名（三字、二字）补空即可，
- * 所以同一屏里模块名、图标、正文各自成列。图标本身取自该条日志（写日志时按语义选的），
- * 没有图标的行再按分组补一个固定图标；行首的 [账号N] 抽出来交给分组标题。
+ * 按固定列拆行：`模块名 + 图标 + 正文`。
+ *
+ * <p>模块名不再「取前四个字」：那样会把「种花大作战」「体育乐游记」切成
+ * 「种花大作💐战」「体育乐游✅记」。现在整段取连续的汉字/字母/数字，
+ * 中间夹一个图标也算进名字（种花大作💐战 → 种花大作战），
+ * 只有超过 [LOG_TITLE_MAX] 个字才把多出来的部分退回正文。
+ * <p>行首图标（⛔账号级限制）一并摘下来放到模块名之后，
+ * 因此图标永远在名字右边，正文起点固定在同一列。
  */
 private fun splitLogLine(body: String, tag: String?): LogLineParts {
     val accountMatch = LOG_ACCOUNT_PREFIX.find(body)
     val account = accountMatch?.groupValues?.getOrNull(1)
-    val content = if (accountMatch == null) body else body.substring(accountMatch.range.last + 1).trimStart()
+    var content = if (accountMatch == null) body else body.substring(accountMatch.range.last + 1).trimStart()
     // 固定句式单独排版：开始执行全部任务 → 全部任务 ⭐ 开始执行
     if (content == "开始执行全部任务") {
         return LogLineParts("⭐️", "全部任务", "开始执行", account)
     }
-    var start = -1
-    var end = -1
-    var i = 0
-    while (i < content.length) {
-        val cp = Character.codePointAt(content, i)
-        if (isLogEmoji(cp)) {
-            start = i
-            end = i + Character.charCount(cp)
-            // 把变体选择符、零宽连接符与肤色修饰并进同一个图标，避免渲染成两个残缺字形
-            while (end < content.length) {
-                val next = Character.codePointAt(content, end)
-                val joined = next == 0xFE0F || next == 0xFE0E || next == 0x200D ||
-                        next in 0x1F3FB..0x1F3FF
-                if (!joined) break
-                end += Character.charCount(next)
-                if (next == 0x200D && end < content.length) {
-                    end += Character.charCount(Character.codePointAt(content, end))
-                }
-            }
+    // 行首图标属于图标列，不属于正文
+    var leadingIcon: String? = null
+    logEmojiAt(content, 0)?.let { range ->
+        leadingIcon = content.substring(range.first, range.last + 1)
+        content = trimLogSeparator(content.substring(range.last + 1))
+    }
+    // 模块名：连续的名字字符，最多 LOG_TITLE_MAX 个
+    val name = StringBuilder()
+    var cursor = 0
+    while (cursor < content.length && name.length < LOG_TITLE_MAX) {
+        val c = content[cursor]
+        if (!isLogTitleChar(c) || (name.isEmpty() && !canStartLogTitle(c))) {
             break
         }
-        i += Character.charCount(cp)
+        name.append(c)
+        cursor++
     }
-    if (start < 0) return LogLineParts(logTagIcon(tag), null, content, account)
-    val icon = content.substring(start, end)
-    val head = content.substring(0, start).trim()
-    // 图标后面常跟变体选择符、空格、竖线或逗号，一并收掉，正文不再以符号开头
-    val rest = content.substring(end).dropWhile {
-        it.isWhitespace() || it == '\uFE0F' || it == '|' || it == '，' || it == ',' ||
-                it == '、' || it == ':' || it == '：' || it == '-' || it == '—'
+    var rawTitle = name.toString()
+    var innerIcon: String? = null
+    // 只有「图标写在名字中间」且拼起来正好是已知长名时才合并（种花大作💐战 → 种花大作战）；
+    // 否则图标一律算状态图标（其他任务✅本轮完成 → 模块名「其他任务」+ ✅ + 本轮完成）
+    if (cursor < content.length && rawTitle.isNotEmpty()) {
+        val emoji = logEmojiAt(content, cursor)
+        if (emoji != null) {
+            var next = emoji.last + 1
+            val tail = StringBuilder()
+            while (next < content.length && rawTitle.length + tail.length < LOG_TITLE_MAX &&
+                isLogTitleChar(content[next])
+            ) {
+                tail.append(content[next])
+                next++
+            }
+            val merged = rawTitle + tail
+            if (tail.isNotEmpty() && merged in LOG_TITLE_WITH_ICON) {
+                rawTitle = merged
+                innerIcon = content.substring(emoji.first, emoji.last + 1)
+                cursor = next
+            }
+        }
     }
-    // 模块名统一取四字：前四个字单独成模块名，多出来的字并入正文（「青春特权道具」→「青春特权💫道具」）；
-    // 不足四字的短名补全角空格占位，图标因此始终对齐在同一竖列
-    val isTitle = head.isNotEmpty() && !head.any { it.isWhitespace() } &&
-            head.none { it in "，。；：！？、()（）[]【】" }
-    val name = when {
-        !isTitle -> null
-        head.length <= 4 -> LOG_TITLE_ALIAS[head] ?: head
-        else -> head.take(4)
+    var afterName = trimLogSeparator(content.substring(cursor))
+    val statusIcon = logEmojiAt(afterName, 0)?.let { afterName.substring(it.first, it.last + 1) }
+    if (statusIcon != null) {
+        afterName = trimLogSeparator(afterName.substring(statusIcon.length))
     }
-    val title = name?.let { if (it.length >= 4) it.take(4) else it + "\u3000".repeat(4 - it.length) }
-    val leftover = if (isTitle && head.length > 4) head.substring(4).trimStart() else ""
-    val text = when {
-        leftover.isEmpty() -> rest
-        rest.isEmpty() -> leftover
-        else -> leftover + rest
+    val icon = innerIcon ?: statusIcon ?: leadingIcon ?: logTagIcon(tag)
+    // 名字太短或整行没有正文时不当模块名，避免把一句话的前两个字当标题
+    if (rawTitle.length < 2 || afterName.isEmpty()) {
+        return LogLineParts(icon, null, afterName.ifEmpty { trimLogSeparator(content) }, account)
     }
-    return LogLineParts(icon, title, text, account)
+    return LogLineParts(icon, LOG_TITLE_ALIAS[rawTitle] ?: rawTitle, afterName, account)
 }
 
-/** 参照 GR 的记录页：时间 + 圆点竖线 + 图标列 + 模块名 + 正文；级别只由圆点表达。 */
+/**
+ * 参照 GR 的记录页：`时间 · 模块名 图标 正文`。
+ *
+ * <p>整行一个 Text、同一字号：时间用等宽数字（tnum），毫秒位不会左右跳；
+ * 模块名补到固定六列，图标与正文因此落在同一竖列；正文折行后回到行首，整行宽度都能用上。
+ * 级别只由分隔圆点的颜色表达，时间与正文始终保持正常文字色，不做整片飘红。
+ */
 @Composable
 fun LogTimelineRow(entry: LogEntry) {
     val tone = logEntryTone(entry.body)
@@ -1318,13 +1390,36 @@ fun LogTimelineRow(entry: LogEntry) {
     val parts = remember(entry.body, entry.tag) { splitLogLine(entry.body, entry.tag) }
     val line = remember(entry.body, entry.tag, dotColor, timeColor, bodyColor) {
         buildAnnotatedString {
-            withStyle(SpanStyle(color = timeColor)) { append(entry.time ?: "") }
-            withStyle(SpanStyle(color = dotColor, fontWeight = FontWeight.Bold)) { append("·") }
-            parts.title?.let {
-                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = bodyColor)) { append(it) }
+            withStyle(SpanStyle(color = timeColor, fontFeatureSettings = "tnum")) {
+                append(entry.time ?: "")
+                append(' ')
+            }
+            // 圆点比分隔符再大一号：颜色就是级别（绿=正常、灰=中性、红=错误），文字不染色
+            withStyle(SpanStyle(
+                color = dotColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = LOG_TEXT_SIZE * 1.4f
+            )) {
+                append('·')
+            }
+            append(' ')
+            // 模块名一律占满六列：四字名补两格，六字名刚好填满，图标列因此不会左右晃
+            val title = parts.title
+            if (title != null) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = bodyColor)) {
+                    append(title)
+                }
+                if (title.length < LOG_TITLE_MAX) {
+                    append("\u3000".repeat(LOG_TITLE_MAX - title.length))
+                }
+            } else {
+                append("\u3000".repeat(LOG_TITLE_MAX))
             }
             append(parts.icon)
-            if (parts.text.isNotEmpty()) append(parts.text)
+            if (parts.text.isNotEmpty()) {
+                append(' ')
+                append(parts.text)
+            }
         }
     }
     Text(

@@ -630,7 +630,37 @@ public class Log {
         return v != null && v;
     }
 
+    /** 收尾汇总的模块名统一：短名补齐成配置页里的名字，同一模块在日志里只留一种写法。 */
+    private static final java.util.Map<String, String> MODULE_SUMMARY_ALIAS = new java.util.HashMap<>();
+
+    static {
+        MODULE_SUMMARY_ALIAS.put("会员", "会员任务");
+        MODULE_SUMMARY_ALIAS.put("运动", "运动任务");
+        MODULE_SUMMARY_ALIAS.put("经营", "绿色经营");
+    }
+
+    /** 把收尾汇总开头的短模块名换成统一写法；不是这些短名原样返回。 */
+    private static String normalizeSummaryName(String s) {
+        if (s == null) {
+            return "";
+        }
+        for (java.util.Map.Entry<String, String> entry : MODULE_SUMMARY_ALIAS.entrySet()) {
+            String shortName = entry.getKey();
+            if (!s.startsWith(shortName) || s.length() <= shortName.length()) {
+                continue;
+            }
+            char next = s.charAt(shortName.length());
+            // 只有短名后面直接接图标/标点时才算独立模块名，避免误改「会员积分」这类更长名字
+            if (Character.isLetterOrDigit(next) || next > 0x2E80 && next < 0x9FFF) {
+                continue;
+            }
+            return entry.getValue() + s.substring(shortName.length());
+        }
+        return s;
+    }
+
     public static void moduleSummary(String s) {
+        s = normalizeSummaryName(s);
         String tag = MODULE_TAG.get();
         if ("FOREST".equals(tag) || "SPECIES".equals(tag) || "PROTECT".equals(tag) || "OCEAN".equals(tag)) {
             forest(s);
