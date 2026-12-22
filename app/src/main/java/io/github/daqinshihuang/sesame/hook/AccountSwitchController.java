@@ -733,13 +733,15 @@ public final class AccountSwitchController {
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#解析下一轮起点账号失败", t);
         }
-        long waitRemainMillis = roundFinishedAt + roundIntervalMinutes * 60_000L
-                - System.currentTimeMillis();
-        if (waitRemainMillis <= 0 || startAccount == null) {
-            // 轮次间隔算下来已经用完（或没有可用账号）：不等待，直接进下一轮
+        if (startAccount == null) {
+            // 没有可用账号，保留当前账号运行，避免切号调度停死。
             persistRoundProgress();
             return;
         }
+        // 轮次间隔为 0 表示上一轮结束后直接开始下一轮，不再回落到执行间隔。
+        // 仍经过一次 tick 进入下一轮，避免在切号线程里递归切换。
+        long waitRemainMillis = Math.max(0L, roundFinishedAt + Math.max(0L, roundIntervalMinutes) * 60_000L
+                - System.currentTimeMillis());
         awaitingResume = true;
         pendingSwitchUid = startAccount.getUid();
         pendingSwitchResolved = true;
@@ -1383,15 +1385,11 @@ public final class AccountSwitchController {
              * <p>计时起点是「本轮走完的那一刻」，不是切入第一个账号时 ——
              * 否则各账号自己跑任务的时间会被白白吃掉，轮次间隔形同虚设。
              *
-             * <p>轮次间隔为 0 时回落到「执行间隔」（基础设置里的执行间隔，默认 50 分钟）：
-             * 一轮走完就该歇一会儿再开始下一轮，否则只剩两次切号之间的硬性最小间隔（3 分钟），
-             * 表现就是「切号 → 跑一轮 → 切号」的三分钟无限循环。
+             * <p>轮次间隔为 0 时直接开始下一轮。执行间隔只控制单轮任务调度，
+             * 不再被错误地当作轮次等待时间。
              */
             long roundIntervalMinutes = config.getAccountSwitchRoundIntervalMinutes();
-            if (roundIntervalMinutes <= 0) {
-                // checkInterval 的值是毫秒（MultiplyIntegerModelField 带 60000 倍率），换算成分钟
-                roundIntervalMinutes = Math.max(BaseModel.getCheckInterval().getValue() / 60_000L, 1L);
-            }
+
             /*
              * 本轮走完：立刻切回**常态保持账号**，然后等轮次间隔再开始下一轮。
              *
@@ -1668,10 +1666,7 @@ public final class AccountSwitchController {
                 if (next == null) {
                     // 没有更多账号可切，本轮收尾
                     long roundIntervalMinutes = freshConfig.getAccountSwitchRoundIntervalMinutes();
-                    if (roundIntervalMinutes <= 0) {
-                        roundIntervalMinutes = Math.max(
-                                BaseModel.getCheckInterval().getValue() / 60_000L, 1L);
-                    }
+
                     roundFinishedAt = System.currentTimeMillis();
                     clearRoundVisited();
                     enterRoundWait(true, roundIntervalMinutes);
@@ -1754,10 +1749,6 @@ public final class AccountSwitchController {
                     } else if (resumeNetworkRetryCount >= NETWORK_MAX_RETRY) {
                         AccountSwitchConfig.Snapshot fresh = AccountSwitchConfig.readFresh();
                         long roundIntervalMinutes = fresh.getAccountSwitchRoundIntervalMinutes();
-                        if (roundIntervalMinutes <= 0) {
-                            roundIntervalMinutes = Math.max(
-                                    BaseModel.getCheckInterval().getValue() / 60_000L, 1L);
-                        }
                         roundFinishedAt = System.currentTimeMillis();
                         clearRoundVisited();
                         enterRoundWait(true, roundIntervalMinutes);
