@@ -3295,7 +3295,8 @@ public class ApplicationHook {
                 java.io.File target = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, rel);
                 // 内容一致就不重写：主界面每次 onPause 都会整包推送，重复写盘点会成倍放大 IO
                 String existing = target.isFile() ? FileUtil.readFromFile(target) : null;
-                if (!content.equals(existing) && FileUtil.write2File(content, target)) {
+                if (!content.equals(existing)) {
+                    if (!FileUtil.write2File(content, target)) return "write failed";
                     written++;
                     if (target.getName().endsWith("config_v2.json")) {
                         accountConfigChanged = true;
@@ -3737,6 +3738,7 @@ public class ApplicationHook {
             Intent reply = new Intent(ACTION_STATUS_REPLY);
             reply.setPackage(MODULE_PACKAGE_NAME);
             reply.putExtra("token", token);
+            reply.putExtra("needsConfigPush", !FileUtil.isSharedStorageUsable());
             reply.putExtra("frameworkInfoKnown", runtimeFrameworkName != null);
             if (runtimeFrameworkName != null) {
                 reply.putExtra("frameworkName", runtimeFrameworkName);
@@ -4042,6 +4044,18 @@ public class ApplicationHook {
                     // 探活不会挤掉动作，动作之间也互不影响
                     if (controlRateLimited(op)) {
                         Log.record("受控通道触发过于频繁，已忽略#" + op);
+                        return;
+                    }
+                    if ("pushConfig".equals(op) && isOrderedBroadcast() && !intent.getBooleanExtra("exec", false)) {
+                        String payload = intent.getStringExtra("data");
+                        PendingResult result = goAsync();
+                        new Thread(() -> {
+                            try {
+                                if (applyPushedConfig(payload) == null) result.setResultCode(android.app.Activity.RESULT_OK);
+                            } finally {
+                                result.finish();
+                            }
+                        }, "Sesame-AutoConfig").start();
                         return;
                     }
                     String rejected = dispatchControl(op,
