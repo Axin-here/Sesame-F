@@ -526,7 +526,11 @@ public class ApplicationHook {
             isolateMainProcessWebViewData();
             // 持锁标记「宿主主进程在运行」：模块 App 删账号前靠它判断，
             // 宿主活着的时候不能删（注入进程会把账号目录立刻写回来）
-            FileUtil.acquireHostLock();
+            if (!FileUtil.acquireHostLock()) {
+                // 同一宿主进程出现另一份模块类加载器时，不能重复挂 Hook、启动 HTTP 服务。
+                Log.i(TAG, "重复注入已跳过#进程内已有完整实例");
+                return;
+            }
             // 兜底：若 onModuleLoaded 未先行打印（理论上不会），这里补上加载起点标记，
             // 保证每个主进程加载周期有且仅有一条"模块初始化开始"
             if (!initStartLogged) {

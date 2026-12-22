@@ -244,9 +244,12 @@ public class FileUtil {
      * 注入进程侧调用：抢占 host.lock 并持有到进程结束，供模块 App 判断宿主是否在运行。
      * <p>只在宿主主进程调用（写账号数据的也只有主进程）。
      */
-    public static synchronized void acquireHostLock() {
-        if (hostLock != null || hostLockHeldByProcess) {
-            return;
+    public static synchronized boolean acquireHostLock() {
+        if (hostLock != null) {
+            return true;
+        }
+        if (hostLockHeldByProcess) {
+            return false;
         }
         // 模块 App 恰好在这一瞬间做探测时会短暂占锁，重试几次即可
         for (int i = 0; i < 3 && hostLock == null; i++) {
@@ -262,7 +265,7 @@ public class FileUtil {
                 if (lock != null) {
                     hostLockRaf = raf;
                     hostLock = lock;
-                    return;
+                    return true;
                 }
             } catch (OverlappingFileLockException e) {
                 // 本进程已持有（模块被重复注入或新旧类加载器并存）：按已持锁处理，不重试、不打堆栈
@@ -273,7 +276,7 @@ public class FileUtil {
                     } catch (Throwable ignored) {
                     }
                 }
-                return;
+                return false;
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }
@@ -287,9 +290,11 @@ public class FileUtil {
                 Thread.sleep(30);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
-                return;
+                return true;
             }
         }
+        // 新宿主进程即使短暂无法取得锁也继续加载，避免正常功能被阻断。
+        return true;
     }
     
     /**
