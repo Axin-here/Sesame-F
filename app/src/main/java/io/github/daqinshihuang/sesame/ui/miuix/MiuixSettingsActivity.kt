@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Context
 import android.content.Intent
+import android.app.TimePickerDialog
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +71,7 @@ import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.Calendar
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -160,6 +162,62 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
                 }
             )
         }
+    }
+}
+
+private val TIME_LIST_CODES = setOf("execAtTimeList", "wakenAtTimeList", "accountSwitchScheduleTimes")
+private val TIME_WINDOW_CODES = setOf("accountSwitchLockWindow", "allowRunTime", "runTimeWindow")
+
+private fun showTimePicker(context: Context, initial: String, onPicked: (String) -> Unit) {
+    val digits = initial.filter(Char::isDigit)
+    val hour = digits.take(2).toIntOrNull()?.coerceIn(0, 23)
+        ?: Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    val minute = digits.drop(2).take(2).toIntOrNull()?.coerceIn(0, 59)
+        ?: Calendar.getInstance().get(Calendar.MINUTE)
+    TimePickerDialog(context, { _, pickedHour, pickedMinute ->
+        onPicked("%02d%02d".format(Locale.US, pickedHour, pickedMinute))
+    }, hour, minute, true).show()
+}
+
+@Composable
+private fun TimeListEditor(
+    title: String,
+    times: List<String>,
+    onChange: (List<String>) -> Unit
+) {
+    val context = LocalContext.current
+    ArrowPreference(title = title, summary = times.joinToString(",").ifBlank { "未设置" })
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        times.forEachIndexed { index, time ->
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(text = time, modifier = Modifier.weight(1f), color = MiuixTheme.colorScheme.onBackground)
+                TextButton(text = "删除", onClick = {
+                    onChange(times.toMutableList().also { it.removeAt(index) })
+                })
+            }
+        }
+        TextButton(text = "添加时间", onClick = {
+            showTimePicker(context, times.lastOrNull().orEmpty()) { picked ->
+                if (picked !in times) onChange((times + picked).sorted())
+            }
+        })
+    }
+}
+
+@Composable
+private fun TimeWindowEditor(
+    context: Context,
+    start: String,
+    end: String,
+    onChange: (String, String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        TextButton(text = "开始时间：${start.ifBlank { "请选择" }}", onClick = {
+            showTimePicker(context, start) { picked -> onChange(picked, end) }
+        })
+        TextButton(text = "结束时间：${end.ifBlank { "请选择" }}", onClick = {
+            showTimePicker(context, end) { picked -> onChange(start, picked) }
+        })
     }
 }
 
@@ -589,6 +647,33 @@ private fun FieldItemBody(
             )
         }
 
+        field.type in listOf("STRING", "TEXT") && field.code in TIME_WINDOW_CODES -> {
+            val context = LocalContext.current
+            val raw = field.configValue.orEmpty()
+            val parts = raw.split('-').map { it.trim() }
+            var start by remember(field.code, refreshKey) { mutableStateOf(parts.getOrNull(0).orEmpty()) }
+            var end by remember(field.code, refreshKey) { mutableStateOf(parts.getOrNull(1).orEmpty()) }
+            ArrowPreference(
+                title = field.name ?: "",
+                summary = if (start.isNotBlank() && end.isNotBlank()) "$start - $end" else "未设置",
+                onClick = { expanded = !expanded; expandedFieldKey = fieldKey }
+            )
+            if (expanded) {
+                TimeWindowEditor(
+                    context = context,
+                    start = start,
+                    end = end,
+                    onChange = { newStart, newEnd ->
+                        start = newStart
+                        end = newEnd
+                        val value = if (newStart.isNotBlank() && newEnd.isNotBlank()) "$newStart-$newEnd" else ""
+                        if (globalField != null) applyGlobal(value) else field.setObjectValue(value)
+                        onFieldChanged?.invoke()
+                    }
+                )
+            }
+        }
+
         field.type in listOf("STRING", "TEXT") -> {
             if (expandedFieldKey != fieldKey) {
                 expanded = false
@@ -707,6 +792,22 @@ private fun FieldItemBody(
                     }
                 }
             }
+        }
+
+        field.type == "LIST" && field.code in TIME_LIST_CODES -> {
+            val context = LocalContext.current
+            val initial = (field.value as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                ?: emptyList()
+            var times by remember(field.code, refreshKey) { mutableStateOf(initial) }
+            TimeListEditor(
+                title = field.name ?: "",
+                times = times,
+                onChange = { updated ->
+                    times = updated
+                    if (globalField != null) applyGlobal(updated) else field.setObjectValue(updated)
+                    onFieldChanged?.invoke()
+                }
+            )
         }
 
         field.type == "LIST" -> {
