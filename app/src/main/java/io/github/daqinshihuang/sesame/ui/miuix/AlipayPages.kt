@@ -92,17 +92,15 @@ internal fun alipayPageForModel(modelCode: String?): String? {
         "DailyCash" ->
             "alipays://platformapi/startapp?appId=2060090000407009&url=" +
                 Uri.encode("https://render.alipay.com/p/yuyan/180020010001297409/index.html?caprMode=sync")
-        // 好家无忧卡（其他分组）：appId 取自 HaoJiaRpcCall 里的 independent_component_program 标识
-        "OtherTask" -> alipayApp("2023082800847098")
         // 消费金：吱口令分享解析出的小程序首页
         "ConsumeGold" -> alipayApp("2019112669453030") + "&page=pages/index/index"
         // 包裹游历：吱口令解析出的 H5 活动页；只保留 caprMode，去掉分享人/时间戳等参数
         "ParcelJourney" -> alipayH5Page(
             "https://render.alipay.com/p/yuyan/180020010001284805/index.html?caprMode=sync"
         )
-        // 好运卡：吱口令解析出的 H5 活动页，去掉口令里的分享人昵称/头像等个人参数
+        // 好运卡：新吱口令解析出的活动页；旧地址活动 ID 多写了一个 0，导致 404
         "LuckCardStatus" -> alipayH5Page(
-            "https://render.alipay.com/p/c/1800202100000003734/index.html"
+            "https://render.alipay.com/p/c/180020210000003734/index.html"
         )
         else -> null
     }
