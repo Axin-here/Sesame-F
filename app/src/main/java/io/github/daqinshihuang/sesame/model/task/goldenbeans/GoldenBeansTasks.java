@@ -121,7 +121,7 @@ public final class GoldenBeansTasks {
 
     private JSONObject doSign(JSONObject indexJo, GoldenBeansEntry entry, int interval) {
         signFailed = false;
-        if (Status.hasFlagToday(signFlag(entry))) {
+        if (GoldenBeansSupport.hasFlagToday(signFlag(entry))) {
             return null;
         }
         try {
@@ -168,7 +168,7 @@ public final class GoldenBeansTasks {
                     String dayInfo = continuousDays > 0 ? "[第" + continuousDays + "天]" : "";
                     String awardText = awardCount > 0 ? "#获得[" + awardCount + "豆]" : "";
                     // 服务端回读已确认今日签到：落当日标记，后续运行不再查询/提交该入口签到
-                    Status.flagToday(signFlag(entry));
+                    GoldenBeansSupport.flagToday(signFlag(entry));
                     Log.goldenBeans("金豆[" + entry.alias + "]签到📅" + dayInfo + awardText);
                 } else {
                     // 已提交签到但服务端未确认：视为未完成，下轮重试（重试只会得到"已签到"，无副作用）
@@ -181,7 +181,7 @@ public final class GoldenBeansTasks {
                 JSONObject sign = signList.optJSONObject(i);
                 if (sign != null && sign.optBoolean("today", false) && sign.optBoolean("signed", false)) {
                     // 本轮主页 signInfo 里今日项已 signed=true：服务端回读确认，落当日标记
-                    Status.flagToday(signFlag(entry));
+                    GoldenBeansSupport.flagToday(signFlag(entry));
                     break;
                 }
             }
@@ -445,17 +445,21 @@ public final class GoldenBeansTasks {
     private void visitFromAppHome(GoldenBeansEntry entry, String taskName) {
         try {
             String flag = "goldenBeans::changYongFangWen::" + entry.alias;
-            if (Status.hasFlagToday(flag)) {
+            if (GoldenBeansSupport.hasFlagToday(flag)) {
                 return;
             }
-            Status.flagToday(flag);
             JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.homeFromAppHome());
-            if (GoldenBeansSupport.ok(jo)) {
-                int awardCount = jo.optInt("receptionAwardCount", 0);
-                if (awardCount > 0) {
-                    Log.goldenBeans("金豆[" + entry.alias + "]任务🏠常用来访[" + taskName
-                            + "]#获得[" + awardCount + "金豆]");
-                }
+            if (!GoldenBeansSupport.ok(jo)) {
+                // 请求失败不写标记：原实现先 flag 再请求，一次网络失败当天就不再尝试
+                Log.goldenBeans("金豆[" + entry.alias + "]任务⚠️常用来访失败["
+                        + GoldenBeansSupport.describe(jo) + "]#下轮重试");
+                return;
+            }
+            GoldenBeansSupport.flagToday(flag);
+            int awardCount = jo.optInt("receptionAwardCount", 0);
+            if (awardCount > 0) {
+                Log.goldenBeans("金豆[" + entry.alias + "]任务🏠常用来访[" + taskName
+                        + "]#获得[" + awardCount + "金豆]");
             }
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "visitFromAppHome err:");
@@ -497,10 +501,10 @@ public final class GoldenBeansTasks {
                 return true;
             }
             String manualFlag = "goldenBeans::manual::" + taskId;
-            if (!Status.hasFlagToday(manualFlag)) {
+            if (!GoldenBeansSupport.hasFlagToday(manualFlag)) {
                 Log.goldenBeans("金豆[" + entry.alias + "]任务🎮[" + taskName
                         + "]#需真人玩一次（客户端没有该游戏的上报通道），玩完后模块会自动领奖");
-                Status.flagToday(manualFlag);
+                GoldenBeansSupport.flagToday(manualFlag);
             }
             // 上报通道都没有：交回常规完成流程（走兜底申报方案）
             return false;
@@ -530,7 +534,7 @@ public final class GoldenBeansTasks {
     private boolean handleKnownGameByReport(GoldenBeansEntry entry, String taskId, String title) {
         try {
             String flag = "goldenBeans::game::" + taskId;
-            if (Status.hasFlagToday(flag)) {
+            if (GoldenBeansSupport.hasFlagToday(flag)) {
                 return true;
             }
             GameTask game;
@@ -554,7 +558,7 @@ public final class GoldenBeansTasks {
             int successes = game.reportSync("金豆任务:" + title, eggCount,
                     reportChannel(entry));
             if (successes > 0) {
-                Status.flagToday(flag);
+                GoldenBeansSupport.flagToday(flag);
                 return true;
             }
             return false;
@@ -580,7 +584,7 @@ public final class GoldenBeansTasks {
                 return false;
             }
             String flag = "goldenBeans::gc::" + taskId;
-            if (Status.hasFlagToday(flag)) {
+            if (GoldenBeansSupport.hasFlagToday(flag)) {
                 return true;
             }
             int needGc = Math.max(1, limit - done);
@@ -590,13 +594,13 @@ public final class GoldenBeansTasks {
             int okGc = GameCenterMiniGameReporter.report(gcSpec, needGc);
             GameCenterMiniGameReporter.setChannelOverride(null);
             if (okGc > 0) {
-                Status.flagToday(flag);
+                GoldenBeansSupport.flagToday(flag);
                 return true;
             }
             return false;
         }
         String flag = "goldenBeans::vendor::" + taskId;
-        if (Status.hasFlagToday(flag)) {
+        if (GoldenBeansSupport.hasFlagToday(flag)) {
             return true;
         }
         String action = MiniGameVendorReporter.resolveAction(appId, title);
@@ -608,10 +612,15 @@ public final class GoldenBeansTasks {
         int need = Math.max(1, limit - done);
         Log.goldenBeans("金豆[" + entry.alias + "]任务🎮[" + title + "]走厂商上报："
                 + MiniGameVendorReporter.sdkName(appId) + " action=" + action + " 次数=" + need);
-        MiniGameVendorReporter.report(appId, title, reportChannel(entry), action, need,
+        boolean vendorOk = MiniGameVendorReporter.report(appId, title, reportChannel(entry), action, need,
                 "GoldenBeansTaskList");
-        Status.flagToday(flag);
-        return true;
+        if (vendorOk) {
+            GoldenBeansSupport.flagToday(flag);
+            return true;
+        }
+        // 上报失败不写当日标记、不当成已处理：交回常规完成流程，下轮还能重试
+        Log.goldenBeans("金豆[" + entry.alias + "]任务🎮[" + title + "]厂商上报未成功#不写当日标记");
+        return false;
     }
 
     /** 从 targetUrl 里取 appId（形如 appId=2060170000362587） */
@@ -799,7 +808,7 @@ public final class GoldenBeansTasks {
     }
 
     /** 把两个入口的任务列表同步到本地 idMap（供配置界面选择），并写入默认黑名单 */
-    public void initTaskListMap() {
+    public boolean initTaskListMap() {
         try {
             GoldenBeansTaskListMap.load();
             // 默认黑名单：重试也不会有不同结果的任务（键=服务端taskId，值=展示名）
@@ -845,24 +854,26 @@ public final class GoldenBeansTasks {
             Log.record("同步任务🉑金豆夺宝任务列表");
 
             if (!autoBlacklist) {
-                return;
+                return true;
             }
             ConfigV2 config = ConfigV2.INSTANCE;
             ModelFields modelFields = config.getModelFieldsMap().get("goldenbeans");
             if (modelFields == null) {
-                return;
+                return true;
             }
             SelectModelField taskListField = (SelectModelField) modelFields.get("GoldenBeansTaskList");
             if (taskListField == null) {
-                return;
+                return true;
             }
 
             // 2~4. 批量写回黑/白名单并保存（与其它模块统一走同一执行器；本模块没有预置白名单）
             Set<String> whiteList = new LinkedHashSet<>();
             MessageUtil.syncTaskBlackList("金豆夺宝任务", "GoldenBeansTaskList", defaultKeys, whiteList, taskListField);
+            return true;
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "initTaskListMap err:");
             Log.printStackTrace(GoldenBeansSupport.TAG, th);
         }
+        return false;
     }
 }

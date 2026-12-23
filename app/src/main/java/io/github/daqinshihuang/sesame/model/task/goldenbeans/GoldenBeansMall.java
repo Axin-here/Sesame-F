@@ -34,6 +34,11 @@ public final class GoldenBeansMall {
     /** 同步候选并兑换已勾选的商品；列表无条件同步，兑换受开关控制 */
     public static boolean run(int interval, Map<String, Integer> selected, boolean exchangeEnabled) {
         try {
+            // 当日已同步过候选且本轮不兑换：无需再拉商城列表（原 FLAG_CATALOGUE 只写不读）
+            if (!exchangeEnabled && GoldenBeansSupport.hasFlagToday(FLAG_CATALOGUE)) {
+                Log.i(GoldenBeansSupport.TAG, "金豆商城⏭️当日可兑列表已同步#跳过拉取");
+                return true;
+            }
             JSONArray items = fetchItems(interval);
             if (items == null) {
                 return false;
@@ -113,6 +118,9 @@ public final class GoldenBeansMall {
 
     /** 登记可兑商品为配置候选；用 spuName 作键，避免每日次数变化导致勾选失效 */
     private static int syncCatalogue(JSONArray items) {
+        if (GoldenBeansSupport.hasFlagToday(FLAG_CATALOGUE)) {
+            return 0; // 当日已同步过：不重复 load/add/save
+        }
         GoldenBeansMallItemMap.load();
         int added = 0;
         for (int i = 0; i < items.length(); i++) {
@@ -127,10 +135,13 @@ public final class GoldenBeansMall {
             GoldenBeansMallItemMap.add(name, name);
             added++;
         }
-        if (added > 0 && GoldenBeansMallItemMap.save()) {
-            AlipayGoldenBeansMallItem.clear();
-            Status.flagToday(FLAG_CATALOGUE);
-            Log.goldenBeans("同步权益🉑金豆商城可兑列表[新增" + added + "]");
+        boolean saved = added == 0 || GoldenBeansMallItemMap.save();
+        if (saved) {
+            if (added > 0) {
+                AlipayGoldenBeansMallItem.clear();
+                Log.goldenBeans("同步权益🉑金豆商城可兑列表[新增" + added + "]");
+            }
+            GoldenBeansSupport.flagToday(FLAG_CATALOGUE);
         }
         return added;
     }
@@ -158,7 +169,7 @@ public final class GoldenBeansMall {
             return false;
         }
         if (dailyLimit > 0) {
-            int done = Status.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name);
+            int done = GoldenBeansSupport.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name);
             if (done >= dailyLimit) {
                 Log.goldenBeans("金豆商城⏭️已达每日兑换次数[" + name + "#" + done + "/" + dailyLimit + "]");
                 return false;
@@ -214,7 +225,7 @@ public final class GoldenBeansMall {
                 TodayLedger.actual("商城消耗金豆罐", cost, "罐", null);
             }
             Log.goldenBeans("金豆商城🎁兑换[" + name + "]#花费[" + cost + "罐]#订单[" + orderNo + "]");
-            Status.setIntFlagToday(FLAG_EXCHANGE_PREFIX + name, Status.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name) + 1);
+            GoldenBeansSupport.setIntFlagToday(FLAG_EXCHANGE_PREFIX + name, GoldenBeansSupport.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name) + 1);
             return true;
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "mall exchange err:");

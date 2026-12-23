@@ -165,4 +165,31 @@ public final class GoldenBeansSupport {
             Thread.currentThread().interrupt();
         }
     }
+
+    // ===== 每日标记：统一按北京时间业务日隔离 =====
+    /** 读取当日标记（tag 自动加北京业务日后缀） */
+    public static boolean hasFlagToday(String tag) {
+        return io.github.daqinshihuang.sesame.util.Status.hasFlagToday(
+                GoldenBeansClock.dayScoped(tag, System.currentTimeMillis()));
+    }
+
+    /** 写入当日标记（tag 自动加北京业务日后缀） */
+    public static void flagToday(String tag) {
+        io.github.daqinshihuang.sesame.util.Status.flagToday(
+                GoldenBeansClock.dayScoped(tag, System.currentTimeMillis()));
+    }
+
+    /** 读取当日整型额度（tag 自动加北京业务日后缀） */
+    public static int getIntFlagToday(String tag) {
+        String scoped = GoldenBeansClock.dayScoped(tag, System.currentTimeMillis());
+        // 先按当前账号对齐一次：Status.getIntFlagToday 读取前不会 ensureLoadedForCurrentUid
+        io.github.daqinshihuang.sesame.util.Status.hasFlagToday(scoped);
+        return io.github.daqinshihuang.sesame.util.Status.getIntFlagToday(scoped);
+    }
+
+    /** 写入当日整型额度（tag 自动加北京业务日后缀） */
+    public static void setIntFlagToday(String tag, int value) {
+        io.github.daqinshihuang.sesame.util.Status.setIntFlagToday(
+                GoldenBeansClock.dayScoped(tag, System.currentTimeMillis()), value);
+    }
 }

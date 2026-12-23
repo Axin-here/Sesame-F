@@ -60,7 +60,7 @@ public final class GoldenBeansExchange {
                 return;
             }
 
-            int exchangedToday = Status.getIntFlagToday(FLAG_MANURE_AMOUNT);
+            int exchangedToday = GoldenBeansSupport.getIntFlagToday(FLAG_MANURE_AMOUNT);
             // 服务端可兑换金豆：(当前肥料 / 有效可兑换量) × beanReward / 剩余额度 三者最小值，再按用户上限收敛
             // beanReward=1(1:1)，此处显式乘入以与芝麻粒路径对齐，后续汇率变化时无需改调用方
             long serverLimitLong = Math.min((long) remainQuota,
@@ -101,7 +101,7 @@ public final class GoldenBeansExchange {
             }
             Log.goldenBeans("金豆换豆🌱请求[" + reserved + "豆]消耗["
                     + manureCost + "肥料]#获得[" + beanDelta + "豆]");
-            Status.setIntFlagToday(FLAG_MANURE_AMOUNT, exchangedToday + beanDelta);
+            GoldenBeansSupport.setIntFlagToday(FLAG_MANURE_AMOUNT, exchangedToday + beanDelta);
             GoldenBeansSupport.pause(interval);
             goldenbeansRpcCall.pull("JAR_INFO", "EXCHANGE_MANURE", "TASK_LIST");
         } catch (Throwable th) {
@@ -135,7 +135,7 @@ public final class GoldenBeansExchange {
             int effectiveExchangeManure = info.optInt("effectiveExchangeManure", 0);
             int minExchangeAmount = info.optInt("minExchangeAmount", 0);
             int remainQuota = info.optInt("remainQuota", 0);
-            int exchangedToday = Status.getIntFlagToday(FLAG_SESAME_BEAN_AMOUNT);
+            int exchangedToday = GoldenBeansSupport.getIntFlagToday(FLAG_SESAME_BEAN_AMOUNT);
             TodayLedger.snapshot("炼金芝麻粒余额", currentManure + "粒");
             TodayLedger.snapshot("炼金换豆剩余额度", remainQuota + "豆");
 
@@ -179,7 +179,7 @@ public final class GoldenBeansExchange {
                 return;
             }
             // 豆已换出：先记当日额度再回查。原先放在回查之后，回查失败即不记额度 → 会重复换豆/超单日上限
-            Status.setIntFlagToday(FLAG_SESAME_BEAN_AMOUNT, exchangedToday + beanDelta);
+            GoldenBeansSupport.setIntFlagToday(FLAG_SESAME_BEAN_AMOUNT, exchangedToday + beanDelta);
             int sesameCost = exchangeResponse.optInt("manureCost", -1);
             TodayLedger.actual("炼金获得金豆", beanDelta, "豆", "芝麻粒兑换：请求" + exchangeBeanAmount
                     + "豆，实际到账" + beanDelta + "豆，"

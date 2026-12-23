@@ -116,9 +116,11 @@ public class goldenbeans extends ModelTask {
                     GoldenBeansSupport.enabled(AutoGoldenBeansTaskList));
 
             // 每日初始化任务黑白名单
-            if (!Status.hasFlagToday(FLAG_BLACKLIST_INIT)) {
-                tasks.initTaskListMap();
-                Status.flagToday(FLAG_BLACKLIST_INIT);
+            if (!GoldenBeansSupport.hasFlagToday(FLAG_BLACKLIST_INIT)) {
+                // 只有真正同步成功才写当日标记：原实现无条件置位，首轮网络失败后当天不再同步黑名单候选
+                if (tasks.initTaskListMap()) {
+                    GoldenBeansSupport.flagToday(FLAG_BLACKLIST_INIT);
+                }
             }
 
             // 两个入口分别执行：主页查询 → 签到 → 营销弹窗 → 任务列表

@@ -83,7 +83,7 @@ public final class GoldenBeansGameCenter {
                 // 真正抽中时下面的「金豆乐园🎰抽奖[第N次]#获得…」才是结果
                 GameCandidate candidate = null;
                 for (GameCandidate item : candidates.values()) {
-                    if (Status.hasFlagToday(skipFlag(item))) {
+                    if (GoldenBeansSupport.hasFlagToday(skipFlag(item))) {
                         continue;
                     }
                     if ((item.hasPendingReward() || remainingDraws > 0)
@@ -150,7 +150,7 @@ public final class GoldenBeansGameCenter {
                             + "]#抽奖次数[" + quotaCanUse + "→" + afterQuota + "]");
                     continue;
                 }
-                Status.flagToday(skipFlag(candidate));
+                GoldenBeansSupport.flagToday(skipFlag(candidate));
                 Log.record("金豆乐园⚠️[" + gameTitle + "]状态未推进#今日不再尝试该游戏");
                 continue;
             }
