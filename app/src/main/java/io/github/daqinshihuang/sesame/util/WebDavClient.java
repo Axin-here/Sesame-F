@@ -138,7 +138,7 @@ public final class WebDavClient {
     /** 目录是否可用：对目标目录发一次 Depth:0 的 PROPFIND，不存在会得到 404 */
     private void verifyDirectory(String relative) throws IOException {
         Request request = new Request.Builder()
-                .url(urlFor(relative))
+                .url(directoryUrl(relative))
                 .method("PROPFIND", RequestBody.create(PROPFIND_BODY, XML))
                 .header("Depth", "0")
                 .header("Authorization", authorizationOrEmpty())
@@ -160,7 +160,7 @@ public final class WebDavClient {
 
     private void mkcol(String relative) throws IOException {
         Request request = new Request.Builder()
-                .url(urlFor(relative))
+                .url(directoryUrl(relative))
                 .method("MKCOL", RequestBody.create(new byte[0], null))
                 .header("Authorization", authorizationOrEmpty())
                 .build();
@@ -180,13 +180,24 @@ public final class WebDavClient {
 
     /** 上传文件（覆盖同名文件） */
     public void put(String relativePath, byte[] data) throws IOException {
+        upload(relativePath, RequestBody.create(data, OCTET));
+    }
+
+    public void putFile(String relativePath, java.io.File zip) throws IOException {
+        upload(relativePath, RequestBody.create(zip, OCTET));
+    }
+
+    private void upload(String relativePath, RequestBody body) throws IOException {
         Request request = new Request.Builder()
                 .url(urlFor(relativePath))
-                .put(RequestBody.create(data, OCTET))
+                .put(body)
                 .header("Authorization", authorizationOrEmpty())
                 .build();
         try (Response response = client.newCall(request).execute()) {
             checkAuth(response);
+            if (!"PUT".equals(response.request().method())) {
+                throw new IOException("上传被重定向到其他页面，请填写最终 WebDAV 地址");
+            }
             if (!response.isSuccessful()) {
                 throw new IOException(CloudBackupPolicy.uploadFailedMessage(response.code()));
             }
@@ -227,7 +238,7 @@ public final class WebDavClient {
     public List<Entry> listEntries(String relativeDir) {
         Map<String, Entry> result = new LinkedHashMap<>();
         Request request = new Request.Builder()
-                .url(urlFor(relativeDir))
+                .url(directoryUrl(relativeDir))
                 .method("PROPFIND", RequestBody.create(PROPFIND_BODY, XML))
                 .header("Depth", "1")
                 .header("Authorization", authorizationOrEmpty())
@@ -351,6 +362,11 @@ public final class WebDavClient {
                 throw new IOException("删除失败：" + code);
             }
         }
+    }
+
+    private HttpUrl directoryUrl(String path) {
+        HttpUrl url = urlFor(path);
+        return url.encodedPath().endsWith("/") ? url : url.newBuilder().addPathSegment("").build();
     }
 
     private HttpUrl urlFor(String relative) {

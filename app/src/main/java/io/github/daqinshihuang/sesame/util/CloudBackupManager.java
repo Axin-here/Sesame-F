@@ -241,7 +241,7 @@ public final class CloudBackupManager {
                     config.getCloudBackupUsername(), config.getCloudBackupPassword());
             client.ensureDirectory(remoteDir);
             String remotePath = remoteDir.isEmpty() ? name : remoteDir + "/" + name;
-            client.put(remotePath, readAll(zip));
+            client.putFile(remotePath, zip);
             prune(client, remoteDir, config);
 
             String message = "备份成功 · " + formatSize(zip.length()) + " · " + reason;
@@ -1761,20 +1761,7 @@ public final class CloudBackupManager {
         return uid != null && !uid.isEmpty() && USER_ID_PATTERN.matcher(uid).matches();
     }
 
-    private static byte[] readAll(File file) throws IOException {
-        try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
-            byte[] data = new byte[(int) file.length()];
-            int offset = 0;
-            while (offset < data.length) {
-                int read = in.read(data, offset, data.length - offset);
-                if (read < 0) {
-                    break;
-                }
-                offset += read;
-            }
-            return data;
-        }
-    }
+
 
     private static String formatSize(long bytes) {
         if (bytes < 1024) {
