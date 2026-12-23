@@ -98,6 +98,9 @@ import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.data.AppConfig
+import io.github.daqinshihuang.sesame.ui.settings.LogActionPolicy
+import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
+import android.content.Context
 import java.io.File
 
 /** 单条日志条目(可能含多行正文) */
@@ -311,6 +314,8 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     }
     // 开关或顺序变化都触发分类条重组；当前 tab 被取消勾选则切到第一个可用分类。
     var tabsVersion by remember { mutableIntStateOf(0) }
+    // 拖动是否真的换过位置：没移动过就不写盘，避免轻触标签也保存
+    var orderDirty by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         var last = LogTab.orderedEntries.joinToString(",") { "${it.name}:${it.enabled}" }
         while (true) {
@@ -689,39 +694,51 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                 // 导出当前能看到的全部分段（总量受读取预算约束），分段后仍是若干小文件
                                 val targets = currentTab.types.flatMap { recentLogFiles(it.files, tailReadBytes()) }
                                 if (targets.isEmpty()) {
-                                    ToastUtil.show(context, "暂无可导出的日志")
+                                    ToastUtil.show(context, LogActionPolicy.exportEmptyText())
                                 } else {
-                                    val exported = targets.mapNotNull { FileUtil.exportFile(it) }
-                                    if (exported.size == targets.size) {
-                                        val tip = if (exported.size == 1) "已导出: " + exported.first().path
-                                        else "已导出 " + exported.size + " 个文件"
-                                        ToastUtil.show(context, tip)
-                                    } else {
-                                        ToastUtil.show(context, "导出失败")
+                                    scope.launch {
+                                        // 导出要读本地日志并写共享目录，放到 IO 线程避免大日志卡主线程
+                                        val exported = withContext(Dispatchers.IO) {
+                                            targets.mapNotNull { FileUtil.exportFile(it) }
+                                        }
+                                        if (exported.size == targets.size) {
+                                            ToastUtil.show(
+                                                context,
+                                                LogActionPolicy.exportedText(exported.size, exported.first().path)
+                                            )
+                                        } else {
+                                            ToastUtil.show(context, LogActionPolicy.exportFailedText())
+                                        }
                                     }
                                 }
                             },
                             onClear = {
                                 scope.launch {
-                                    var ok = true
                                     val types = currentTab.types
                                     val targets = types.flatMap { it.files }
-                                    targets.forEach { if (!FileUtil.clearFile(it)) ok = false }
-                                    // 宿主私有目录里的正本也要清：只清本地镜像的话，下一轮增量拉取
-                                    // 会按「远端更长」把内容再补回来，看起来像清空失败
-                                    withContext(Dispatchers.IO) {
+                                    // 清空本地镜像 + 宿主私有目录正本都在 IO 线程完成：只清本地镜像的话，
+                                    // 下一轮增量拉取会按「远端更长」把内容再补回来，看起来像清空失败
+                                    val ok = withContext(Dispatchers.IO) {
+                                        var allCleared = true
+                                        targets.forEach { if (!FileUtil.clearFile(it)) allCleared = false }
                                         HostLogSync.clear(types.map { it.prefix })
+                                        allCleared
                                     }
-                                    if (ok) {
-                                        entries = mergeLogParts(
+                                    // 部分删除失败也刷新列表并明确提示，不再静默跳过
+                                    entries = withContext(Dispatchers.IO) {
+                                        mergeLogParts(
                                             types.map {
                                                 readers.getValue(it).reload(it.files)
                                             }
                                         )
-                                        searchQuery = ""
-                                        selectedTag = null
-                                        ToastUtil.show(context, "已清空")
                                     }
+                                    searchQuery = ""
+                                    selectedTag = null
+                                    ToastUtil.show(
+                                        context,
+                                        if (ok) LogActionPolicy.clearDoneText()
+                                        else LogActionPolicy.clearFailedText()
+                                    )
                                 }
                             },
                             onShare = {
@@ -752,6 +769,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             val reordered = tabs.toMutableList()
                             reordered.add(target.index, reordered.removeAt(from))
                             LogTab.updateOrder(reordered)
+                            orderDirty = true
                             tabsVersion++
                         }
                     }
@@ -840,11 +858,17 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                         },
                                         onDragEnd = {
                                             draggingTab = null
-                                            AppConfig.save()
+                                            if (LogActionPolicy.shouldSaveOrder(orderDirty)) {
+                                                orderDirty = false
+                                                saveLogTabOrder(context)
+                                            }
                                         },
                                         onDragCancel = {
                                             draggingTab = null
-                                            AppConfig.save()
+                                            if (LogActionPolicy.shouldSaveOrder(orderDirty)) {
+                                                orderDirty = false
+                                                saveLogTabOrder(context)
+                                            }
                                         }
                                     )
                                 }
@@ -1649,5 +1673,12 @@ private class LogTailReader(private val compact: Boolean = false) {
                 entries.removeFirst()
             }
         }
+    }
+}
+
+/** 标签顺序保存统一入口：仅真正拖动过才写盘，写盘失败时提示 */
+private fun saveLogTabOrder(context: Context) {
+    if (!AppConfig.save()) {
+        ToastUtil.show(context, MainSavePolicy.failureToast(LogActionPolicy.orderSaveItem()))
     }
 }
