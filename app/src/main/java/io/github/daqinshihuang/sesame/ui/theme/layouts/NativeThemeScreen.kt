@@ -139,7 +139,11 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
     val openThemes = { context.startActivity(Intent(context, io.github.daqinshihuang.sesame.ui.miuix.MiuixThemeActivity::class.java)) }
     val activeTheme = ThemePrefs.activeTheme
     val themeName = activeTheme.name
-    LaunchedEffect(activity.statisticsVersion) { recordDay(activity, snapshot(activity)) }
+    LaunchedEffect(activity.statisticsVersion) {
+        activity.statisticsPages.forEachIndexed { index, page ->
+            recordDay(activity, page.userId, snapshot(activity, index))
+        }
+    }
     val appDark = LocalHostThemeStyle.current?.dark ?: isAppInDarkMode(context)
     val lightPalette = remember(activeTheme) { resolveThemePalette(activeTheme.tokens, false) }
     val currentPalette = remember(activeTheme, appDark) { resolveThemePalette(activeTheme.tokens, appDark) }
@@ -346,7 +350,7 @@ fun StatusRow(label: String, value: String, valueColor: Color? = null) {
         }
     }
 }
-/** 首页「数据统计」的一块：标签 + 该账号的数据；列表首项是全部账号合计 */
+/** 首页「数据统计」的一块：标签 + 该账号的数据；userId 为空表示全部账号合计 */
 data class StatisticsPage(val userId: String?, val label: String, val statistics: Statistics)
 
 @Composable
@@ -357,16 +361,16 @@ fun StatisticsTable(activity: MiuixMainActivity) {
     if (pages.isEmpty()) {
         return
     }
-    // 左右滑动切换账号，默认停在首项（全部账号合计）。
+    // 左右滑动切换账号，默认停在当前登录账号。
     // 循环滑动：页数取超大值、真实下标取模，滑到最后一页继续滑就回到第一页（两个方向都能一直滑）。
-    // 起始页对齐到 0（合计），并放在中间，使左右两侧都有足够页可滑。
+    // 起始页对齐到 0，并放在中间，使左右两侧都有足够页可滑。
     val initialPage = remember(pages.size) {
         val base = Int.MAX_VALUE / 2
         base - base % pages.size
     }
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { Int.MAX_VALUE })
-    // 每次进入首页都回到首项（合计）：pagerState 自身会记住上次页码，不归位就不算「默认显示合计」
-    LaunchedEffect(pages.size) {
+    // 登录账号变化时归位，同账号刷新数值保留手动翻页。
+    LaunchedEffect(pages.map { it.userId }) {
         pagerState.scrollToPage(initialPage)
     }
     val current = pagerState.currentPage % pages.size

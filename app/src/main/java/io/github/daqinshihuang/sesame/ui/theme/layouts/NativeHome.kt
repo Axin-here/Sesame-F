@@ -4,6 +4,8 @@ import io.github.daqinshihuang.sesame.ui.miuix.*
 
 import android.content.Intent
 import androidx.compose.foundation.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
@@ -87,9 +89,25 @@ private fun Modifier.round(color:Color,r:Int=18)=clip(RoundedCornerShape(r.dp)).
 @Composable internal fun NativeHome(a:MiuixMainActivity,state:String,themes:()->Unit,select:(Int)->Unit) {
     val style=LocalHomeStyle.current
     val version=a.statisticsVersion
-    val recorded=remember(version) { history(a) }
-    val today=LocalDate.now()
-    val v=snapshot(a)
+    val pages = a.statisticsPages
+    val pager = rememberPagerState { pages.size }
+    LaunchedEffect(pages.map { it.userId }) {
+        if (pages.isNotEmpty()) pager.scrollToPage(0)
+    }
+    if (pages.size > 1) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { index ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(pages[index].label, Modifier.weight(1f), fontSize = 14.sp, fontWeight = bold)
+                Hint("${index + 1}/${pages.size}  左右滑动")
+            }
+        }
+    }
+    val selected = pager.currentPage.takeIf { it in pages.indices } ?: 0
+    val uid = pages.getOrNull(selected)?.userId
+    val recorded=remember(version, uid) { history(a, uid) }
+    val today=LocalDate.now(ZoneId.of("Asia/Shanghai"))
+    val v=snapshot(a, selected)
     val days=if (v == null) recorded else recorded + (today to v)
     val go:(Int)->Unit={ i ->
         when(i) {

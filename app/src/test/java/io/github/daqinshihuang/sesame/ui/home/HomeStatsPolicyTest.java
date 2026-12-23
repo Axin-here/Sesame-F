@@ -14,6 +14,22 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public class HomeStatsPolicyTest {
+    @Test public void loginFirstThenSummary() {
+        List<String> ids = Arrays.asList("11", "22", "33");
+        assertEquals(Arrays.asList("22", null, "11", "33"), HomeStatsPolicy.pageOrder(ids, "22"));
+        assertEquals(Arrays.asList("33", null, "11", "22"), HomeStatsPolicy.pageOrder(ids, "33"));
+    }
+
+    @Test public void accountWithoutStatsGetsOwnPage() {
+        assertEquals(Arrays.asList("44", null), HomeStatsPolicy.pageOrder(Collections.emptyList(), "44"));
+    }
+
+    @Test public void unknownLoginFallsBackToSummary() {
+        for (String id : Arrays.asList(null, "", "../bad")) {
+            assertEquals(Arrays.asList(null, "11"), HomeStatsPolicy.pageOrder(Collections.singletonList("11"), id));
+        }
+    }
+
 
     @Test
     public void saturatingAddNormal() {

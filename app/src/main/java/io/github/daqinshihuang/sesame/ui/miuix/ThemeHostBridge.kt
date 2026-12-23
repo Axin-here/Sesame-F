@@ -112,10 +112,13 @@ fun ThemeDeclarativePageHost(
         }
     }
     // 会员积分流水/余额由模块后台同步到共享目录，定时轻量读取让首页自动刷新
-    val memberData by produceState<Map<Int, MemberPointSnapshot>>(emptyMap(), statisticsPages, statisticsVersion) {
+    var memberData by remember(statisticsPages.map { it.userId }) {
+        mutableStateOf<Map<Int, MemberPointSnapshot>>(emptyMap())
+    }
+    LaunchedEffect(statisticsPages, statisticsVersion) {
         while (true) {
             val snapshot = statisticsPages
-            value = withContext(Dispatchers.IO) { buildMemberPointSnapshots(snapshot) }
+            memberData = withContext(Dispatchers.IO) { buildMemberPointSnapshots(snapshot) }
             delay(3_000L)
         }
     }

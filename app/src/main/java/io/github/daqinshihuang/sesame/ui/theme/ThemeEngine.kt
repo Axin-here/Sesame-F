@@ -675,7 +675,7 @@ private fun TopStatsSection(
     palette: ThemePalette,
     onRequestPermission: () -> Unit
 ) {
-    var topPage by remember { mutableIntStateOf(0) }
+    var topPage by remember(pages.map { it.uid }) { mutableIntStateOf(0) }
     val topIndex = topPage.coerceIn(0, pages.lastIndex)
     val page = pages[topIndex]
     val canSwipe = pages.size > 1
@@ -703,7 +703,7 @@ private fun TopStatsSection(
                 )
             )
             .then(
-                if (canSwipe) Modifier.pointerInput(pages.size) {
+                if (canSwipe) Modifier.pointerInput(pages.map { it.uid }) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccum = 0f },
                         onDragCancel = { dragAccum = 0f },
@@ -1089,8 +1089,8 @@ private fun AccountStatsCard(
     today: LocalDate
 ) {
     val context = LocalContext.current
-    var pickedIndex by remember { mutableIntStateOf(-1) }
-    // 默认与顶部「今年数据」一致显示「全部账号合计」，避免两处默认账号不一致
+    var pickedIndex by remember(pages.map { it.uid }) { mutableIntStateOf(-1) }
+    // 与顶部使用相同的登录账号优先顺序。
     val defaultAccountIndex = 0
     val pageIndex = if (pickedIndex in pages.indices) pickedIndex else defaultAccountIndex.coerceIn(0, pages.lastIndex)
     val page = pages[pageIndex]
