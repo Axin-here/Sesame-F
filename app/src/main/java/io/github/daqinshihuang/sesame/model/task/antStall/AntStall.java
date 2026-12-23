@@ -38,6 +38,18 @@ public class AntStall extends ModelTask {
 
     /** 未注册新村的用户：当天记住，避免每轮重复请求 friend.home */
     private static final String FLAG_UNREGISTER_PREFIX = "antstall::unreg::";
+
+    /** 轮内快照：自家主页/摊位列表/邀请排行各只拉一次（TTL 30s，写操作后按 key 失效） */
+    private static final StallHomeCache HOME_CACHE = new StallHomeCache();
+
+    /** 每日标记按北京时间业务日隔离：改手机时区不会提前/延后重置 */
+    private static boolean stallFlagToday(String tag) {
+        return Status.hasFlagToday(StallClock.dayScoped(tag, System.currentTimeMillis()));
+    }
+
+    private static void flagStallToday(String tag) {
+        Status.flagToday(StallClock.dayScoped(tag, System.currentTimeMillis()));
+    }
     
     private static class Seat {
         public String userId;
@@ -145,6 +157,8 @@ public class AntStall extends ModelTask {
     @Override
     public void run() {
         try {
+            // 快照只在轮内复用，跨轮一律重新拉取
+            HOME_CACHE.invalidateAll();
             // 服务器提示“暂时无法使用蚂蚁新村”或本模块连续命中风控时，本轮整体跳过
             if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipModuleIfUnavailable(TAG, "本轮蚂蚁新村任务")) {
                 return;
@@ -195,12 +209,33 @@ public class AntStall extends ModelTask {
     
     private static JSONObject querySelfHome() {
         try {
+            String raw = HOME_CACHE.get(StallHomeCache.KEY_SELF_HOME,
+                    AntStall::querySelfHomeRemote, System.currentTimeMillis());
+            if (raw == null) {
+                return null;
+            }
+            JSONObject jo = new JSONObject(raw);
+            if (!jo.optBoolean("hasRegister", false) || jo.optBoolean("hasQuit", false)) {
+                Log.i("蚂蚁新村⛪请先开启蚂蚁新村");
+                HOME_CACHE.invalidate(StallHomeCache.KEY_SELF_HOME);
+                return null;
+            }
+            return jo;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "querySelfHome err:", t);
+        }
+        return null;
+    }
+
+    /** 真正拉取自家主页；跨村时用接口返回的村类型重查，结果交给 StallHomeCache 缓存 */
+    private static String querySelfHomeRemote() {
+        try {
             JSONObject jo = new JSONObject(AntStallRpcCall.selfHome(""));
             if (!MessageUtil.checkSuccess(TAG, jo)) {
                 return null;
             }
             if (!jo.getBoolean("hasRegister") || jo.getBoolean("hasQuit")) {
-                Log.i("蚂蚁新村⛪请先开启蚂蚁新村");
                 return null;
             }
             String currentVillageType = jo.getJSONObject("userInfo").getString("currentVillageType");
@@ -212,12 +247,38 @@ public class AntStall extends ModelTask {
                     return null;
                 }
             }
-            return jo;
+            return jo.toString();
         }
         catch (Throwable t) {
             Log.err(TAG, "querySelfHome err:", t);
         }
         return null;
+    }
+
+    /** 摊位列表：轮内快照；收摊/摆摊写操作后失效 */
+    private static JSONObject stallShopList() {
+        String raw = HOME_CACHE.get(StallHomeCache.KEY_SHOP_LIST,
+                AntStallRpcCall::shopList, System.currentTimeMillis());
+        try {
+            return raw == null ? null : new JSONObject(raw);
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "stallShopList err:", t);
+            return null;
+        }
+    }
+
+    /** 邀请摆摊排行：轮内快照；成功邀请后失效 */
+    private static JSONObject stallRankInviteOpen() {
+        String raw = HOME_CACHE.get(StallHomeCache.KEY_RANK_INVITE_OPEN,
+                AntStallRpcCall::rankInviteOpen, System.currentTimeMillis());
+        try {
+            return raw == null ? null : new JSONObject(raw);
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "stallRankInviteOpen err:", t);
+            return null;
+        }
     }
     
     private void selfHomeHandler(JSONObject selfHome) {
@@ -316,6 +377,7 @@ public class AntStall extends ModelTask {
             double amount = astReceivableCoinVO.getJSONObject("receivableCoin").getDouble("amount");
             JSONObject jo = new JSONObject(AntStallRpcCall.settleReceivable());
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                HOME_CACHE.invalidate(StallHomeCache.KEY_SELF_HOME);
                 Log.farm("蚂蚁新村⛪收取小摊结余#获得[" + amount + "木兰币]");
             }
         }
@@ -349,8 +411,8 @@ public class AntStall extends ModelTask {
             return;
         }
         try {
-            JSONObject jo = new JSONObject(AntStallRpcCall.rankInviteOpen());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            JSONObject jo = stallRankInviteOpen();
+            if (jo == null || !MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
             
@@ -368,6 +430,7 @@ public class AntStall extends ModelTask {
                 if (friend.getBoolean("canOneKeyInviteOpenShop")) {
                     jo = new JSONObject(AntStallRpcCall.oneKeyInviteOpenShop(friendUserId, seatId));
                     if (MessageUtil.checkResultCode(TAG, jo)) {
+                        HOME_CACHE.invalidate(StallHomeCache.KEY_RANK_INVITE_OPEN);
                         Log.farm("蚂蚁新村⛪邀请[" + UserIdMap.getMaskName(friendUserId) + "]来新村摆摊");
                         return;
                     }
@@ -448,6 +511,7 @@ public class AntStall extends ModelTask {
                 if (fullShow || settleCoin > 100) {
                     JSONObject jo = new JSONObject(AntStallRpcCall.settle(assetId, settleCoin));
                     if (MessageUtil.checkResultCode(TAG, jo)) {
+                        HOME_CACHE.invalidate(StallHomeCache.KEY_SELF_HOME);
                         Log.farm("蚂蚁新村⛪收取经营所得#获得[" + settleCoin + "木兰币]");
                     }
                 }
@@ -461,8 +525,8 @@ public class AntStall extends ModelTask {
     
     private void closeShop() {
         try {
-            JSONObject jo = new JSONObject(AntStallRpcCall.shopList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            JSONObject jo = stallShopList();
+            if (jo == null || !MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
             JSONArray astUserShopList = jo.getJSONArray("astUserShopList");
@@ -507,8 +571,8 @@ public class AntStall extends ModelTask {
     
     private synchronized void openShop() {
         try {
-            JSONObject jo = new JSONObject(AntStallRpcCall.shopList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            JSONObject jo = stallShopList();
+            if (jo == null || !MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
             JSONArray astUserShopList = jo.getJSONArray("astUserShopList");
@@ -560,6 +624,8 @@ public class AntStall extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntStallRpcCall.shopOpen(seatId, userId, shopId));
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                HOME_CACHE.invalidate(StallHomeCache.KEY_SHOP_LIST);
+                HOME_CACHE.invalidate(StallHomeCache.KEY_SELF_HOME);
                 Log.farm("蚂蚁新村⛪在[" + UserIdMap.getMaskName(userId) + "]的新村摆摊");
                 return true;
             }
@@ -583,14 +649,14 @@ public class AntStall extends ModelTask {
             }
             String userId = seat.userId;
             String unregFlag = FLAG_UNREGISTER_PREFIX + userId;
-            if (Status.hasFlagToday(unregFlag)) {
+            if (stallFlagToday(unregFlag)) {
                 continue;
             }
             try {
                 JSONObject jo = new JSONObject(AntStallRpcCall.friendHome(userId));
                 // 先识别未注册：部分版本该响应不带 success，若先走 checkResultCode 会漏掉缓存
                 if ("UNREGISTER".equals(jo.optString("userStatus", ""))) {
-                    Status.flagToday(unregFlag);
+                    flagStallToday(unregFlag);
                     continue;
                 }
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -649,6 +715,8 @@ public class AntStall extends ModelTask {
             JSONObject income = jo.getJSONObject("astPreviewShopSettleVO").getJSONObject("income");
             jo = new JSONObject(AntStallRpcCall.shopClose(shopId));
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                HOME_CACHE.invalidate(StallHomeCache.KEY_SHOP_LIST);
+                HOME_CACHE.invalidate(StallHomeCache.KEY_SELF_HOME);
                 double amount = income.getDouble("amount");
                 Log.farm("蚂蚁新村⛪在[" + UserIdMap.getMaskName(userId) + "]的新村收摊#获得[" + amount + "木兰币]");
             }
@@ -666,20 +734,20 @@ public class AntStall extends ModelTask {
             }
             JSONObject jo = new JSONObject(jostr);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
-                if (jo.has("errorMessage")) {
-                    String errorMessage = jo.optString("errorMessage");
-                    //如果出错今天停止兑换
-                    if (errorMessage.equals("系统繁忙，请稍后再试。")) {
-                        Status.flagToday("antstall::blockTask");
-                    }
+                StallResultPolicy.Outcome outcome = StallResultPolicy.classify(jo);
+                if (outcome == StallResultPolicy.Outcome.SERVER_BUSY) {
+                    // 临时繁忙只停本轮，不再整日封禁任务列表
+                    Log.i(TAG, "taskList 服务端繁忙，本轮跳过，下轮再拉");
+                } else if (StallResultPolicy.shouldStopDay(outcome)) {
+                    flagStallToday("antstall::blockTask");
                 }
                 return;
             }
             JSONObject signListModel = jo.getJSONObject("signListModel");
             if (signListModel.getBoolean("currentKeySigned")) {
                 // 服务端回读 currentKeySigned=true：今日确实已签 → 落当日标记
-                Status.flagToday("antstall::signToday");
-            } else if (!Status.hasFlagToday("antstall::signToday")) {
+                flagStallToday("antstall::signToday");
+            } else if (!stallFlagToday("antstall::signToday")) {
                 signToday();
             }
             
@@ -728,7 +796,7 @@ public class AntStall extends ModelTask {
             }
             //为了防止异常，新村任务只做一次
             if (doTaskOnce.getValue()) {
-                Status.flagToday("antstall::blockTask");
+                flagStallToday("antstall::blockTask");
             }
         }
         catch (Throwable t) {
@@ -837,7 +905,7 @@ public class AntStall extends ModelTask {
     }
     
     private void signToday() {
-        if (Status.hasFlagToday("antstall::signToday")) {
+        if (stallFlagToday("antstall::signToday")) {
             return;
         }
         try {
@@ -994,7 +1062,7 @@ public class AntStall extends ModelTask {
      */
     private void assistFriend() {
         try {
-            if (Status.hasFlagToday("stall::shareP2PLimit")) {
+            if (stallFlagToday("stall::shareP2PLimit")) {
                 return;
             }
             Set<String> friendSet = assistFriendList.getValue();
@@ -1004,33 +1072,24 @@ public class AntStall extends ModelTask {
                 }
                 JSONObject jo = new JSONObject(AntStallRpcCall.achieveBeShareP2P(friendUserId));
                 TimeUtil.sleep(5000);
-                if (MessageUtil.checkSuccess(TAG, jo)) {
+                StallResultPolicy.Outcome outcome = StallResultPolicy.classify(jo);
+                if (StallResultPolicy.isSuccessLike(outcome)) {
                     Log.farm("新村助力🧾助力[" + UserIdMap.getMaskName(friendUserId) + "]成功");
                     Status.stallShareP2PToday(friendUserId);
+                    continue;
                 }
-                else if (Objects.equals("600000027", jo.getString("code"))) {
-                    Status.flagToday("stall::shareP2PLimit");
+                if (outcome == StallResultPolicy.Outcome.QUOTA_LIMIT) {
+                    // 600000027 今日助力他人次数上限 / 600000028 被助力次数上限 /
+                    // 600000029 一对一邀请受限 / 600000031 邀请过于频繁：均为当日终态
+                    flagStallToday("stall::shareP2PLimit");
+                    String desc = StallResultPolicy.descOf(jo);
+                    Log.farm("新村助力🛑" + (desc.isEmpty() ? "助力受限" : desc) + "，今日不再继续助力");
                     return;
                 }
-                else {
-                    String code = jo.optString("code");
-                    // 600000028 被助力次数上限 / 600000029 一对一邀请受限 / 600000031 邀请过于频繁：
-                    // 对当前账号已是终态，继续给剩余好友逐个发请求只会连刷失败。
-                    if (Objects.equals("600000028", code)
-                            || Objects.equals("600000029", code)
-                            || Objects.equals("600000031", code)) {
-                        Status.flagToday("stall::shareP2PLimit::" + friendUserId);
-                        Log.farm("新村助力🛑" + jo.optString("desc", "助力受限") + "，本轮停止继续助力");
-                        return;
-                    }
-                    Status.flagToday("stall::shareP2PLimit::" + friendUserId);
+                flagStallToday("stall::shareP2PLimit::" + friendUserId);
+                if (StallResultPolicy.shouldStopLoop(outcome)) {
+                    return;
                 }
-                // 600000010 人传人邀请关系不存在
-                // 600000015 人传人完成邀请，非法用户
-                // 600000031 人传人完成邀请过于频繁
-                // 600000027 今日助力他人次数上限
-                // 600000028 被助力次数上限
-                // 600000029 人传人分享一对一接受邀请达到限制
             }
         }
         catch (Throwable t) {
@@ -1054,11 +1113,14 @@ public class AntStall extends ModelTask {
                 jo = astProjectVOS.getJSONObject(i);
                 // status: ONLINE FINISH
                 if (!Objects.equals("ONLINE", jo.getString("status"))) {
-                    break;
+                    continue;
                 }
                 if (!projectDetail(jo.getString("projectId"))) {
                     break;
                 }
+                // 捐成功一次即达当日上限：停止遍历，避免一轮连捐多个项目
+                flagStallToday("stall::donate");
+                break;
             }
         }
         catch (Throwable t) {
@@ -1089,6 +1151,7 @@ public class AntStall extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntStallRpcCall.projectDonate(projectId));
             if (MessageUtil.checkResultCode(TAG, jo)) {
+                HOME_CACHE.invalidate(StallHomeCache.KEY_SELF_HOME);
                 JSONObject donateBillVO = jo.getJSONObject("donateBillVO");
                 String projectTitle = donateBillVO.getString("projectTitle");
                 int donateAmount = donateBillVO.getInt("donateAmount");
@@ -1110,7 +1173,7 @@ public class AntStall extends ModelTask {
     }
     
     private Boolean canDonateToday() {
-        if (Status.hasFlagToday("stall::donate")) {
+        if (stallFlagToday("stall::donate")) {
             return false;
         }
         try {
@@ -1127,7 +1190,7 @@ public class AntStall extends ModelTask {
             if (TimeUtil.isLessThanNowOfDays(gmtBiz)) {
                 return true;
             }
-            Status.flagToday("stall::donate");
+            flagStallToday("stall::donate");
         }
         catch (Throwable t) {
             Log.err(TAG, "canDonateToday err:", t);
@@ -1141,6 +1204,8 @@ public class AntStall extends ModelTask {
             if (!nextVillage()) {
                 return false;
             }
+            // 已换村：必须丢弃旧主页快照，否则下面读到的还是旧村信息
+            HOME_CACHE.invalidate(StallHomeCache.KEY_SELF_HOME);
             JSONObject jo = querySelfHome();
             if (jo == null) {
                 return false;
@@ -1182,16 +1247,20 @@ public class AntStall extends ModelTask {
     
     private void collectManure() {
         try {
-            if (Status.hasFlagToday("stall::queryManureInfo")) {
+            if (stallFlagToday("stall::queryManureInfo")) {
                     return;
             }
             JSONObject jo = new JSONObject(AntStallRpcCall.queryManureInfo());
-            if(jo.optString("errorMessage").equals("系统繁忙，请稍后再试。"))
-            {
-                Log.record("新村queryManureInfo有点黑了，今天不再尝试");
-                Status.flagToday("stall::queryManureInfo");
+            StallResultPolicy.Outcome outcome = StallResultPolicy.classify(jo);
+            if (outcome == StallResultPolicy.Outcome.SERVER_BUSY) {
+                // 临时繁忙只停本轮，不再整天不收肥料
+                Log.i(TAG, "queryManureInfo 服务端繁忙，本轮跳过，下轮再试");
+                return;
             }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (outcome == StallResultPolicy.Outcome.RISK_CONTROL) {
+                    flagStallToday("stall::queryManureInfo");
+                }
                 return;
             }
             JSONObject astManureInfoVO = jo.getJSONObject("astManureInfoVO");
@@ -1217,8 +1286,8 @@ public class AntStall extends ModelTask {
                 Log.farm("蚂蚁新村⛪一键丢肥料#讨回[" + income + "木兰币]");
                 return true;
             }
-            else if (Objects.equals("B_OVER_LIMIT_COUNT_OF_THROW_FROM", jo.optString("resultCode"))) {
-                Status.flagToday("stall::throwManureLimit");
+            else if (StallResultPolicy.shouldStopDay(StallResultPolicy.classify(jo))) {
+                flagStallToday("stall::throwManureLimit");
             }
         }
         catch (Throwable th) {
@@ -1231,7 +1300,7 @@ public class AntStall extends ModelTask {
     }
     
     private void throwManure() {
-        if (Status.hasFlagToday("stall::throwManureLimit")) {
+        if (stallFlagToday("stall::throwManureLimit")) {
             return;
         }
         try {
@@ -1278,7 +1347,7 @@ public class AntStall extends ModelTask {
      * 贴罚单
      */
     private void pasteTicket() {
-        if (Status.hasFlagToday("stall::pasteTicketLimit")) {
+        if (stallFlagToday("stall::pasteTicketLimit")) {
             return;
         }
         try {
@@ -1291,7 +1360,7 @@ public class AntStall extends ModelTask {
                 }
                 if (jo.getInt("canPasteTicketCount") == 0) {
                     Log.farm("蚂蚁新村👍今日罚单已贴完");
-                    Status.flagToday("stall::pasteTicketLimit");
+                    flagStallToday("stall::pasteTicketLimit");
                     return;
                 }
                 if (!jo.has("friendUserId")) {
@@ -1315,13 +1384,13 @@ public class AntStall extends ModelTask {
             return;
         }
         String unregFlag = FLAG_UNREGISTER_PREFIX + friendUserId;
-        if (Status.hasFlagToday(unregFlag)) {
+        if (stallFlagToday(unregFlag)) {
             return;
         }
         try {
             JSONObject jo = new JSONObject(AntStallRpcCall.friendHome(friendUserId));
             if ("UNREGISTER".equals(jo.optString("userStatus", ""))) {
-                Status.flagToday(unregFlag);
+                flagStallToday(unregFlag);
                 return;
             }
             if (!MessageUtil.checkResultCode(TAG, jo)) {

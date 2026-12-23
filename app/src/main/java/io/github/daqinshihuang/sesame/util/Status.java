@@ -718,7 +718,14 @@ public class Status {
     }
     
     public static synchronized Boolean canStallShareP2PToday(String friendUserId) {
-        return !hasFlagToday("stall::shareP2PLimit") && !hasFlagToday("stall::shareP2PLimit::" + friendUserId) && !INSTANCE.stallShareP2PLogList.contains(friendUserId);
+        // 新村助力开关已改为北京业务日命名空间（tag@yyyy-MM-dd）：这里两种写法都认，
+        // 避免写入端与读取端 key 不一致导致同一好友每轮重复助力
+        long now = System.currentTimeMillis();
+        return !hasFlagToday("stall::shareP2PLimit")
+                && !hasFlagToday(io.github.daqinshihuang.sesame.model.task.antStall.StallClock.dayScoped("stall::shareP2PLimit", now))
+                && !hasFlagToday("stall::shareP2PLimit::" + friendUserId)
+                && !hasFlagToday(io.github.daqinshihuang.sesame.model.task.antStall.StallClock.dayScoped("stall::shareP2PLimit::" + friendUserId, now))
+                && !INSTANCE.stallShareP2PLogList.contains(friendUserId);
     }
     
     public static synchronized void stallShareP2PToday(String friendUserId) {

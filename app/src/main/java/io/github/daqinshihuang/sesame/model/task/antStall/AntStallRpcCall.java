@@ -29,7 +29,7 @@ public class AntStallRpcCall {
         if (villageType.isEmpty()) {
             return home();
         }
-        String args = "[{\"source\":\"ANTFARM\",\"villageType\":\"HAIYANG\"}]";
+        String args = "[{\"source\":\"ANTFARM\",\"villageType\":\"" + villageType + "\"}]";
         return ApplicationHook.requestString("com.alipay.antstall.self.home", args);
     }
 
@@ -94,7 +94,7 @@ public class AntStallRpcCall {
 
 
     public static String taskList() {
-        if (Status.hasFlagToday("antstall::blockTask")){return null;}
+        if (Status.hasFlagToday(StallClock.dayScoped("antstall::blockTask", System.currentTimeMillis()))){return null;}
         return ApplicationHook.requestString("com.alipay.antstall.task.list",
                 "[{\"source\":\"ch_appcenter__chsub_9patch\",\"systemType\":\"android\",\"version\":\"" +
                         VERSION + "\"}]");
