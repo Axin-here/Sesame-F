@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.util;
 
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -106,7 +107,9 @@ public final class FarmFertilizerStats {
             JSONObject root = new JSONObject();
             root.put("day", dayKey);
             root.put("gains", gains);
-            FileUtil.write2File(root.toString(), statsFile());
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(root.toString(), statsFile()))) {
+                Log.err(TAG, WriteResultPolicy.failedText("农场化肥统计"));
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }

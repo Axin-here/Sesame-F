@@ -6,6 +6,7 @@ import lombok.Data;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 import java.io.File;
 import java.util.Calendar;
@@ -492,7 +493,9 @@ public class AppConfig {
                     String lastMark = markFile.exists() ? FileUtil.readFromFile(markFile) : null;
                     if (!mark.equals(lastMark)) {
                         Log.i("加载APP配置");
-                        FileUtil.write2File(mark, markFile);
+                        if (!WriteResultPolicy.isSaved(FileUtil.write2File(mark, markFile))) {
+                            Log.err(TAG, WriteResultPolicy.failedText("APP配置加载标记"));
+                        }
                     }
                 }
                 // load 只读：写回会触发子进程 FileObserver 的 MOVED_TO/CLOSE_WRITE，
@@ -500,7 +503,9 @@ public class AppConfig {
             } else {
                 unload();
                 Log.i(TAG, "初始APP配置");
-                FileUtil.write2File(toSaveStr(), appConfigFile);
+                if (!WriteResultPolicy.isSaved(FileUtil.write2File(toSaveStr(), appConfigFile))) {
+                    Log.err(TAG, WriteResultPolicy.failedText("初始APP配置"));
+                }
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);

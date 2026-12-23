@@ -11,6 +11,7 @@ import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelField;
 
@@ -855,7 +856,9 @@ public class Status {
                     // 回写只允许改格式、不许改数据
                     if (JsonUtil.isRewriteLossless(json, formatted)) {
                         Log.i(TAG, "重新格式化 status.json");
-                        FileUtil.write2File(formatted, FileUtil.getStatusFile(currentUid));
+                        if (!WriteResultPolicy.isSaved(FileUtil.write2File(formatted, FileUtil.getStatusFile(currentUid)))) {
+                            Log.err(TAG, WriteResultPolicy.failedText("重新格式化状态"));
+                        }
                     } else {
                         Log.i(TAG, "status.json 加载结果与磁盘数据不一致，已跳过重新格式化");
                     }
@@ -864,7 +867,9 @@ public class Status {
             else {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new Status());
                 Log.i(TAG, "初始化 status.json");
-                FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), FileUtil.getStatusFile(currentUid));
+                if (!WriteResultPolicy.isSaved(FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), FileUtil.getStatusFile(currentUid)))) {
+                    Log.err(TAG, WriteResultPolicy.failedText("初始化状态"));
+                }
             }
         }
         catch (Throwable t) {

@@ -48,6 +48,7 @@ import io.github.daqinshihuang.sesame.util.compat.XC_MethodReplacement;
 import io.github.daqinshihuang.sesame.BuildConfig;
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.ui.settings.BlacklistResetPolicy;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.data.Model;
@@ -3639,7 +3640,9 @@ public class ApplicationHook {
             for (Long stamp : stamps) {
                 builder.append(stamp).append('\n');
             }
-            FileUtil.write2File(builder.toString(), file);
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(builder.toString(), file))) {
+                Log.err(TAG, WriteResultPolicy.failedText("启动风暴记录"));
+            }
             bootStormCount = stamps.size();
             bootStormDetected = stamps.size() >= BOOT_STORM_THRESHOLD;
         } catch (Throwable t) {

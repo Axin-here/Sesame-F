@@ -25,6 +25,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import lombok.Data;
 
 @Data
@@ -216,12 +217,16 @@ public class TokenConfig {
                 String formatted = toSaveStr();
                 if (formatted != null && !formatted.equals(json)) {
                     Log.i(TAG, "格式化Token配置");
-                    FileUtil.write2File(formatted, tokenConfigFile);
+                    if (!WriteResultPolicy.isSaved(FileUtil.write2File(formatted, tokenConfigFile))) {
+                        Log.err(TAG, WriteResultPolicy.failedText("格式化Token配置"));
+                    }
                 }
             } else {
                 unload();
                 Log.i(TAG, "初始Token配置");
-                FileUtil.write2File(toSaveStr(), tokenConfigFile);
+                if (!WriteResultPolicy.isSaved(FileUtil.write2File(toSaveStr(), tokenConfigFile))) {
+                    Log.err(TAG, WriteResultPolicy.failedText("初始Token配置"));
+                }
             }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);

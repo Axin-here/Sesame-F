@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.hook;
 import dalvik.system.DexFile;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 import java.io.File;
 import java.lang.reflect.Method;
@@ -125,8 +126,10 @@ public class AlipayMiniMarkHelper {
             for (String name : names) {
                 builder.append(name).append('\n');
             }
-            io.github.daqinshihuang.sesame.util.FileUtil.write2File(builder.toString(),
-                    new File(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, CACHE_FILE));
+            if (!WriteResultPolicy.isSaved(io.github.daqinshihuang.sesame.util.FileUtil.write2File(builder.toString(),
+                    new File(io.github.daqinshihuang.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, CACHE_FILE)))) {
+                Log.err("AlipayMiniMarkHelper", WriteResultPolicy.failedText("支付宝迷你应用标记缓存"));
+            }
         } catch (Throwable ignored) {
         }
     }

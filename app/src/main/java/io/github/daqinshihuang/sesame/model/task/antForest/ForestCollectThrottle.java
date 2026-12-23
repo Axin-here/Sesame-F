@@ -10,6 +10,7 @@ import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /**
  * 森林收能量的「按账号降档」状态机。
@@ -319,7 +320,9 @@ public final class ForestCollectThrottle {
                 item.put("expireAt", state.expireAt);
                 json.put(entry.getKey(), item);
             }
-            FileUtil.write2File(json.toString(2), file);
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(json.toString(2), file))) {
+                Log.err(TAG, WriteResultPolicy.failedText("森林降档状态"));
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#保存降档状态失败", t);
         }

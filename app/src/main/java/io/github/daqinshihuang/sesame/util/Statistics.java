@@ -13,6 +13,7 @@ import io.github.daqinshihuang.sesame.ui.home.HomeClock;
 import io.github.daqinshihuang.sesame.ui.home.HomeStatsCache;
 import io.github.daqinshihuang.sesame.ui.home.HomeStatsPolicy;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import androidx.annotation.Keep;
 import lombok.Data;
 
@@ -232,7 +233,9 @@ public class Statistics {
                     // 回写只允许改格式、不许改数据
                     if (JsonUtil.isRewriteLossless(json, formatted)) {
                         Log.i(TAG, "重新格式化 statistics.json");
-                        FileUtil.write2File(formatted, statisticsFile);
+                        if (!WriteResultPolicy.isSaved(FileUtil.write2File(formatted, statisticsFile))) {
+                            Log.err(TAG, WriteResultPolicy.failedText("重新格式化统计"));
+                        }
                     } else {
                         Log.i(TAG, "statistics.json 加载结果与磁盘数据不一致，已跳过重新格式化");
                     }
@@ -241,7 +244,9 @@ public class Statistics {
             else {
                 JsonUtil.copyMapper().updateValue(INSTANCE, new Statistics());
                 Log.i(TAG, "初始化 statistics.json");
-                FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), statisticsFile);
+                if (!WriteResultPolicy.isSaved(FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), statisticsFile))) {
+                    Log.err(TAG, WriteResultPolicy.failedText("初始化统计"));
+                }
             }
         }
         catch (Throwable t) {
@@ -386,7 +391,9 @@ public class Statistics {
             // 每次落盘都记一行会淹没有效日志（实测约 75 行/天），降为由「抓包记录」开关控制的调试日志
             Log.debug(TAG + ", 保存 statistics.json");
         }
-        FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), FileUtil.getStatisticsFile(uid));
+        if (!WriteResultPolicy.isSaved(FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), FileUtil.getStatisticsFile(uid)))) {
+            Log.err(TAG, WriteResultPolicy.failedText("保存统计"));
+        }
         // 写盘后主动失效：同一毫秒内写入、且长度未变时 mtime 判据可能失灵
         HomeStatsCache.invalidate("stats:" + uid);
     }

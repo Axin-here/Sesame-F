@@ -10,6 +10,7 @@ import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /** 按账号保存抓包学习到的游戏协议模板。 */
 public final class GameSpecStore {
@@ -111,7 +112,9 @@ public final class GameSpecStore {
             }
             JSONObject root = new JSONObject();
             root.put("specs", array);
-            FileUtil.write2File(root.toString(), FileUtil.getGameSpecsFile(uid));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(root.toString(), FileUtil.getGameSpecsFile(uid)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("游戏规格"));
+            }
         } catch (Throwable t) {
             Log.err(TAG, "save err:", t);
         }

@@ -12,6 +12,7 @@ import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.entity.FriendWatch;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 import java.lang.reflect.Field;
 import java.util.*;
@@ -90,7 +91,9 @@ public class UserIdMap {
         }
         accountIndexMap.put(userId, next);
         try {
-            FileUtil.write2File(JsonUtil.toJsonString(accountIndexMap), FileUtil.getAccountIndexFile());
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(JsonUtil.toJsonString(accountIndexMap), FileUtil.getAccountIndexFile()))) {
+                Log.err("UserIdMap", WriteResultPolicy.failedText("账号序号索引"));
+            }
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
@@ -114,7 +117,9 @@ public class UserIdMap {
         }
         if (changed) {
             try {
-                FileUtil.write2File(JsonUtil.toJsonString(accountIndexMap), FileUtil.getAccountIndexFile());
+                if (!WriteResultPolicy.isSaved(FileUtil.write2File(JsonUtil.toJsonString(accountIndexMap), FileUtil.getAccountIndexFile()))) {
+                    Log.err("UserIdMap", WriteResultPolicy.failedText("账号序号索引"));
+                }
             } catch (Exception e) {
                 Log.printStackTrace(e);
             }
@@ -227,8 +232,10 @@ public class UserIdMap {
                         if (selfSnapshot != null) {
                             saveSelf(selfSnapshot);
                         }
-                        FileUtil.write2File(JsonUtil.toJsonString(snapshot),
-                                FileUtil.getFriendIdMapFile(selfUid));
+                        if (!WriteResultPolicy.isSaved(FileUtil.write2File(JsonUtil.toJsonString(snapshot),
+                                FileUtil.getFriendIdMapFile(selfUid)))) {
+                            Log.err("UserIdMap", WriteResultPolicy.failedText("好友ID索引快照"));
+                        }
                     } catch (Throwable t) {
                         Log.printStackTrace(t);
                     }

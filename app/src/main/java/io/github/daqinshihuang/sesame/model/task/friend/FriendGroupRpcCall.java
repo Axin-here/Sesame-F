@@ -16,6 +16,7 @@ import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.XHelpers;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /**
  * 支付宝群好友数据源：读取本机的群列表与群成员，供「自动加好友 - 群好友来源」使用。
@@ -103,7 +104,9 @@ public final class FriendGroupRpcCall {
             root.put("time", now);
             root.put("count", array.length());
             root.put("groups", array);
-            FileUtil.write2File(root.toString(), FileUtil.getFriendGroupListFile(uid));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(root.toString(), FileUtil.getFriendGroupListFile(uid)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("好友群列表"));
+            }
             Log.record("自动加好友📚已抓取群列表 " + array.length() + " 个");
             return array.length();
         } catch (Throwable t) {

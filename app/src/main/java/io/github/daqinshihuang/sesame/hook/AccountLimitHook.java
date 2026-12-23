@@ -30,6 +30,7 @@ import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.FeatureFlagStore;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /**
  * 账号限制 Hook 实现：
@@ -435,7 +436,9 @@ public final class AccountLimitHook {
             for (String name : names) {
                 builder.append(name).append('\n');
             }
-            FileUtil.write2File(builder.toString(), scanCacheFile());
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(builder.toString(), scanCacheFile()))) {
+                Log.err(TAG, WriteResultPolicy.failedText("账号类扫描缓存"));
+            }
         } catch (Throwable t) {
             Log.i(TAG, "写账号类扫描缓存失败: " + t.getMessage());
         }

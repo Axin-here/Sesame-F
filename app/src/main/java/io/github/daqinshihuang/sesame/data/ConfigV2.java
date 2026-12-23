@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.daqinshihuang.sesame.entity.KVNode;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 @Data
 public class ConfigV2 {
@@ -414,7 +415,9 @@ public class ConfigV2 {
                     } else {
                         Log.i(TAG, "格式化配置: " + userName);
                         FileUtil.backupConfigV2WithRolling(userId);
-                        FileUtil.write2File(formatted, configV2File);
+                        if (!WriteResultPolicy.isSaved(FileUtil.write2File(formatted, configV2File))) {
+                            Log.err(TAG, WriteResultPolicy.failedText("格式化配置"));
+                        }
                         List<String> removedKeys = JsonUtil.removedKeys(json, formatted);
                         if (!removedKeys.isEmpty()) {
                             Log.record("清理配置里的废弃键: " + userName + " " + removedKeys);
@@ -428,12 +431,16 @@ public class ConfigV2 {
                     String migratedJson = migrateModelConfigJson(json);
                     JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migratedJson);
                     Log.i(TAG, "复制新配置: " + userName);
-                    FileUtil.write2File(migratedJson, configV2File);
+                    if (!WriteResultPolicy.isSaved(FileUtil.write2File(migratedJson, configV2File))) {
+                        Log.err(TAG, WriteResultPolicy.failedText("复制新配置"));
+                    }
                 } else {
                     INSTANCE.setModelFieldsMap(null);
                     unload();
                     Log.i(TAG, "初始新配置: " + userName);
-                    FileUtil.write2File(INSTANCE.toSaveStr(), configV2File);
+                    if (!WriteResultPolicy.isSaved(FileUtil.write2File(INSTANCE.toSaveStr(), configV2File))) {
+                        Log.err(TAG, WriteResultPolicy.failedText("初始新配置"));
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -457,7 +464,9 @@ public class ConfigV2 {
                 INSTANCE.setModelFieldsMap(null);
                 unload();
                 if (configV2File != null) {
-                    FileUtil.write2File(INSTANCE.toSaveStr(), configV2File);
+                    if (!WriteResultPolicy.isSaved(FileUtil.write2File(INSTANCE.toSaveStr(), configV2File))) {
+                        Log.err(TAG, WriteResultPolicy.failedText("重置配置"));
+                    }
                 }
             } else {
                 // 备份已恢复出用户配置，总开关以备份为准，不要用其它账号的意图覆盖它
@@ -476,7 +485,9 @@ public class ConfigV2 {
             if (baseModel != null && !Boolean.TRUE.equals(baseModel.getEnableField().getValue())) {
                 baseModel.getEnableField().setValue(true);
                 String json = INSTANCE.toSaveStr();
-                FileUtil.write2File(json, configV2File);
+                if (!WriteResultPolicy.isSaved(FileUtil.write2File(json, configV2File))) {
+                    Log.err(TAG, WriteResultPolicy.failedText("沿用模块总开关"));
+                }
                 captureBaseline();
                 Log.record("新配置沿用模块总开关: 已启用 " + userName);
             }
@@ -1037,7 +1048,9 @@ public class ConfigV2 {
             unload();
             JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(migrateModelConfigJson(json));
             if (configV2File != null) {
-                FileUtil.write2File(INSTANCE.toSaveStr(), configV2File);
+                if (!WriteResultPolicy.isSaved(FileUtil.write2File(INSTANCE.toSaveStr(), configV2File))) {
+                    Log.err(TAG, WriteResultPolicy.failedText("备份恢复配置"));
+                }
             }
             Log.record("配置解析失败，已从备份恢复: " + backupFile.getName());
             return true;

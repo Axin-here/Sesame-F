@@ -25,6 +25,7 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /**
  * 好友清理：按保护罩剩余时间、周偷取能量、好友总能量三个条件删除好友。
@@ -653,7 +654,9 @@ public final class FriendCleanup {
         try {
             File file = FileUtil.getFriendCleanupFile(
                     state.optString(STATE_UID, FileUtil.getCurrentDataUserId()));
-            FileUtil.write2File(state.toString(), file);
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(state.toString(), file))) {
+                Log.err(TAG, WriteResultPolicy.failedText("好友清理状态"));
+            }
         } catch (Throwable t) {
             Log.err(TAG, "saveState err:", t);
         }

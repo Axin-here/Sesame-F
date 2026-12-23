@@ -5,6 +5,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.util.*;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -234,7 +235,9 @@ public class FriendWatch extends IdAndName {
             }
             JSONObject jo = new JSONObject(body);
             Log.i(TAG, "统计文件损坏, 已用备份恢复: " + userId);
-            FileUtil.write2File(jo.toString(), FileUtil.getFriendWatchFile(userId));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(jo.toString(), FileUtil.getFriendWatchFile(userId)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("好友关注统计备份恢复"));
+            }
             return jo;
         } catch (Throwable th) {
             Log.printStackTrace(TAG, th);

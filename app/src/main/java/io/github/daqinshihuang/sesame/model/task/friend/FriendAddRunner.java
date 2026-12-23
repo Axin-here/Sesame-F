@@ -25,6 +25,7 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /**
  * 自动加好友执行器：按来源抓取候选 ID，过滤后逐个发送好友申请，并把当日状态落盘。
@@ -539,7 +540,9 @@ public final class FriendAddRunner {
         Log.debug("通讯录服务探测:\n" + text);
         try {
             java.io.File dir = FileUtil.getFriendAddStateFile(selfId).getParentFile();
-            FileUtil.write2File(text, new java.io.File(dir, "contactServiceProbe.txt"));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(text, new java.io.File(dir, "contactServiceProbe.txt")))) {
+                Log.err(TAG, WriteResultPolicy.failedText("通讯录服务探测"));
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -1652,7 +1655,9 @@ public final class FriendAddRunner {
 
     private static void savePool(String accountUid, JSONObject pool) {
         try {
-            FileUtil.write2File(pool.toString(), poolFile(accountUid));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(pool.toString(), poolFile(accountUid)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("好友备用池"));
+            }
         } catch (Throwable t) {
             Log.err(TAG, "savePool err:", t);
         }
@@ -1828,7 +1833,9 @@ public final class FriendAddRunner {
             for (String n : all) {
                 sb.append(n).append('\n');
             }
-            FileUtil.write2File(sb.toString(), dest);
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(sb.toString(), dest))) {
+                Log.err(TAG, WriteResultPolicy.failedText("导入通讯录"));
+            }
             Log.record("自动加好友📇导入通讯录：共 " + all.size() + " 个号码（新增 " + (all.size() - before) + "）");
             return "导入完成：通讯录共 " + all.size() + " 个号码（新增 " + (all.size() - before) + "）";
         } catch (Throwable t) {
@@ -1849,7 +1856,9 @@ public final class FriendAddRunner {
             for (int i = 0; i < 1000; i++) {
                 sb.append(p).append(String.format(java.util.Locale.ROOT, "%03d", i)).append('\n');
             }
-            FileUtil.write2File(sb.toString(), new java.io.File(dir, CONTACTS_GEN_FILE));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(sb.toString(), new java.io.File(dir, CONTACTS_GEN_FILE)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("生成通讯录"));
+            }
             Log.record("自动加好友📇生成通讯录：" + p + "000 ~ " + p + "999 共 1000 个号码");
             return "已生成 " + p + "000 ~ " + p + "999 共 1000 个号码";
         } catch (Throwable t) {
@@ -1863,8 +1872,12 @@ public final class FriendAddRunner {
         try {
             java.io.File dir = FileUtil.getFriendAddStateFile().getParentFile();
             int keep = poolSize();
-            FileUtil.write2File("", new java.io.File(dir, CONTACTS_IMPORT_FILE));
-            FileUtil.write2File("", new java.io.File(dir, CONTACTS_GEN_FILE));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File("", new java.io.File(dir, CONTACTS_IMPORT_FILE)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("清空导入通讯录"));
+            }
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File("", new java.io.File(dir, CONTACTS_GEN_FILE)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("清空生成通讯录"));
+            }
             Log.record("自动加好友📇通讯录已清空（导入 + 生成），备用池保留 " + keep + " 人");
             return "通讯录已清空（导入 + 生成两份号码），备用池保留 " + keep + " 人";
         } catch (Throwable t) {
@@ -2418,8 +2431,10 @@ public final class FriendAddRunner {
 
     private static void saveState(JSONObject state) {
         try {
-            FileUtil.write2File(state.toString(),
-                    FileUtil.getFriendAddStateFile(state.optString(STATE_UID, FileUtil.getCurrentDataUserId())));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(state.toString(),
+                    FileUtil.getFriendAddStateFile(state.optString(STATE_UID, FileUtil.getCurrentDataUserId()))))) {
+                Log.err(TAG, WriteResultPolicy.failedText("加好友状态"));
+            }
         } catch (Throwable t) {
             Log.err(TAG, "saveState err:", t);
         }
@@ -2465,7 +2480,9 @@ public final class FriendAddRunner {
             root.put("count", candidates.size());
             root.put(STATE_ADDED, array);
             File file = FileUtil.getFriendAddCandidatesFile(selfId);
-            FileUtil.write2File(root.toString(), file);
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(root.toString(), file))) {
+                Log.err(TAG, WriteResultPolicy.failedText("加好友候选列表"));
+            }
         } catch (Throwable t) {
             Log.err(TAG, "saveCandidates err:", t);
         }

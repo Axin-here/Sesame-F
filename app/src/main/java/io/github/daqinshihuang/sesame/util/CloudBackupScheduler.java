@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.TreeSet;
 
 import io.github.daqinshihuang.sesame.data.AppConfig;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /**
  * 每日云备份的定时排期。
@@ -215,7 +216,9 @@ public final class CloudBackupScheduler {
         }
         String token = randomHex(16);
         try {
-            FileUtil.write2File(token, sharedTokenFile());
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(token, sharedTokenFile()))) {
+                Log.err("CloudBackupScheduler", WriteResultPolicy.failedText("云备份共享令牌"));
+            }
             return token;
         } catch (Throwable t) {
             Log.printStackTrace("CloudBackup#写令牌失败", t);

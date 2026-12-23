@@ -22,6 +22,7 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.TodayLedger;
 import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 import android.content.Context;
 import android.content.Intent;
@@ -423,7 +424,9 @@ public class AntMemberExchange {
             JSONObject root = new JSONObject();
             root.put("time", now);
             root.put("seen", seenJo);
-            FileUtil.write2File(root.toString(), new File(FileUtil.MAIN_DIRECTORY_FILE, ONLINE_FILE));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(root.toString(), new File(FileUtil.MAIN_DIRECTORY_FILE, ONLINE_FILE)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("会员兑换在售快照"));
+            }
 
             if (added > 0 || removed > 0) {
                 Log.record("会员兑换📋在售快照：新增" + added + "件，确认下架" + removed

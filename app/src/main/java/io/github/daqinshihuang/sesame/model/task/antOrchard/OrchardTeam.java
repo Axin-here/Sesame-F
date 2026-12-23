@@ -16,6 +16,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 
 /**
  * 芭芭农场合种组队（普通合种 - 亲情树/家庭树）。
@@ -940,7 +941,9 @@ public final class OrchardTeam {
     private static void saveState(String uid, JSONObject state) {
         try {
             state.put("updatedAt", System.currentTimeMillis());
-            FileUtil.write2File(state.toString(), stateFile(uid));
+            if (!WriteResultPolicy.isSaved(FileUtil.write2File(state.toString(), stateFile(uid)))) {
+                Log.err(TAG, WriteResultPolicy.failedText("庄园组队状态"));
+            }
         } catch (Throwable t) {
             Log.i(TAG, "saveState err: " + t);
         }

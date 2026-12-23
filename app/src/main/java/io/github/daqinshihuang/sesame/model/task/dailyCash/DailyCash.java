@@ -11,6 +11,7 @@ import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.model.task.rewardSupport.IsolatedRewardTask;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import java.math.BigDecimal;
 import java.util.Calendar;
 import java.util.TimeZone;
@@ -134,9 +135,11 @@ public final class DailyCash extends IsolatedRewardTask {
                 // 任务列表响应体太大，日志会截断，单独落一份原文件供分析
                 if ("queryTaskList".equals(method) && raw != null && raw.length() > 0) {
                     try {
-                        io.github.daqinshihuang.sesame.util.FileUtil.write2File(raw, new java.io.File(
+                        if (!WriteResultPolicy.isSaved(io.github.daqinshihuang.sesame.util.FileUtil.write2File(raw, new java.io.File(
                                 io.github.daqinshihuang.sesame.util.FileUtil.LOG_DIRECTORY_FILE,
-                                "tasklist_dump.json"));
+                                "tasklist_dump.json")))) {
+                            Log.err(TAG, WriteResultPolicy.failedText("任务列表原始响应转储"));
+                        }
                     } catch (Throwable ignored) {
                     }
                     try {

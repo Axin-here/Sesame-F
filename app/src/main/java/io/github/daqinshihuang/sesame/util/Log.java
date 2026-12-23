@@ -850,6 +850,11 @@ public class Log {
         writeError(tag + ", " + msg + "\n" + android.util.Log.getStackTraceString(t));
     }
 
+    /** 无异常堆栈的纯错误留痕（如写盘返回 false 的场景）。 */
+    public static void err(String tag, String msg) {
+        writeError(tag + ", " + msg);
+    }
+
     public static String getFormatDateTime() {
         SimpleDateFormat simpleDateFormat = DATE_TIME_FORMAT_THREAD_LOCAL.get();
         if (simpleDateFormat == null) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -471,7 +472,9 @@ public final class MiniGameTaskTable {
         for (Game g : games) {
             rows.add(toRowMap(g));
         }
-        FileUtil.write2File(JsonUtil.toFormatJsonString(rows), file);
+        if (!WriteResultPolicy.isSaved(FileUtil.write2File(JsonUtil.toFormatJsonString(rows), file))) {
+            Log.err("MiniGameTaskTable", WriteResultPolicy.failedText("小游戏任务表"));
+        }
     }
 
     /** 解析磁盘 JSON：优先对象数组，旧版字符串数组也兼容。 */
