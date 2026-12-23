@@ -18,22 +18,50 @@ public final class NativeTabPolicy {
         return s == null ? "" : s.trim();
     }
 
-    /** 账号行标题：昵称 → 账号 → userId（依次回退，避免出现字面 "null"）。 */
-    public static String displayLabel(String showName, String account, String userId) {
-        String name = trim(showName);
-        if (!name.isEmpty()) return name;
-        String acc = trim(account);
-        if (!acc.isEmpty()) return acc;
-        return userId == null ? "" : userId;
+    /** 只显示昵称。旧版切号资料可能把脱敏登录名拼在昵称后面。 */
+    public static String displayLabel(String nickname, String savedLabel, String uid) {
+        String saved = trim(savedLabel).replaceFirst("\\([^()]*\\*[^()]*\\)$", "");
+        for (String candidate : new String[]{trim(nickname), saved.trim()}) {
+            if (candidate.isEmpty() || candidate.equals(uid) || candidate.equalsIgnoreCase("null")
+                    || candidate.contains("@") || candidate.contains("***")
+                    || candidate.matches("账号\\s*\\d+") || candidate.matches("[+()0-9 -]{7,}")) continue;
+            return candidate;
+        }
+        return "昵称未同步";
     }
 
-    /** 账号行副标题：「昵称: 账号」；昵称缺失退回账号，再退回 userId。 */
-    public static String accountSummary(String showName, String account, String userId) {
-        String name = trim(showName);
-        String acc = trim(account);
-        String fallback = userId == null ? "" : userId;
-        if (!name.isEmpty()) return name + ": " + (acc.isEmpty() ? fallback : acc);
-        return acc.isEmpty() ? fallback : acc;
+    private static String maskLogin(String raw) {
+        String login = trim(raw);
+        int at = login.indexOf('@');
+        if (at > 0 && login.substring(at + 1).matches("[a-zA-Z0-9.-]+")) {
+            String local = login.substring(0, at);
+            int n = local.length();
+            int keep = n >= 6 ? 2 : n >= 3 ? 1 : 0;
+            return local.substring(0, keep) + "****" + local.substring(n - keep) + login.substring(at);
+        }
+        String phone = login.replaceAll("[() -]", "").replaceFirst("^(?:\\+86|0086)", "");
+        if (phone.matches("1[0-9*]{10}")) {
+            return phone.substring(0, 3) + "****" + phone.substring(7);
+        }
+        if (phone.matches("\\+?[0-9]{7,15}")) return "****" + phone.substring(phone.length() - 4);
+        return "";
+    }
+
+    public static String accountSummary(int number, String loginId, String selfAccount) {
+        return number + "：" + maskedLogin(loginId, selfAccount);
+    }
+
+    public static String maskedLogin(String loginId, String selfAccount) {
+        String masked = maskLogin(loginId);
+        if (masked.isEmpty()) masked = maskLogin(selfAccount);
+        return masked.isEmpty() ? "登录账号未同步" : masked;
+    }
+
+    /** 编号和角色仅用于展示，主号按 UID 绑定，避免账号重排后错位。 */
+    public static String displaySummary(String numbered, boolean showNumber, String uid, String primaryUid) {
+        String text = showNumber ? numbered : numbered.replaceFirst("^[0-9]+：", "");
+        if (trim(primaryUid).isEmpty()) return text;
+        return (primaryUid.equals(uid) ? "主号 · " : "小号 · ") + text;
     }
 
     public static String accountCountLabel(int count) {

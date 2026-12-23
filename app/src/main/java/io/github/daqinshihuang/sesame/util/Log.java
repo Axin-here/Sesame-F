@@ -79,8 +79,17 @@ public class Log {
             if (FileUtil.LOG_DIRECTORY_FILE == null) {
                 return null;
             }
-            return new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
-                    .fileNameGenerator(new CustomDateFileNameGenerator(fileName))
+            return filePrinter(FileUtil.LOG_DIRECTORY_FILE, fileName, flattenerFormat);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Printer filePrinter(File dir, String fileName, String flattenerFormat) {
+        try {
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) return null;
+            return new FilePrinter.Builder(dir.getPath())
+                    .fileNameGenerator(new CustomDateFileNameGenerator(fileName, dir))
                     .backupStrategy(new NeverBackupStrategy())
                     .cleanStrategy(new NeverCleanStrategy())
                     .flattener(new PatternFlattener(flattenerFormat))
@@ -101,7 +110,20 @@ public class Log {
                 return printer;
             }
             try {
-                printer = newFilePrinter("runtime", "{d HH:mm:ss.SSS} {t}: {m}");
+                Map<File, Printer> writers = new ConcurrentHashMap<>();
+                printer = (level, tag, message) -> {
+                    try {
+                        File root = FileUtil.LOG_DIRECTORY_FILE;
+                        if (root == null) return;
+                        String key = RuntimeLogs.key(currentAccountLabel());
+                        File folder = RuntimeLogs.directory(root, key);
+                        Printer writer = writers.computeIfAbsent(folder, dir -> filePrinter(dir,
+                                key.isEmpty() ? "runtime" : "runtime." + key, "{d HH:mm:ss.SSS} {t}: {m}"));
+                        if (writer != null) writer.println(level, tag, message);
+                    } catch (Throwable ignored) {
+                        // 日志存储异常不能影响任务线程
+                    }
+                };
                 if (printer == null) {
                     return null;
                 }
@@ -906,7 +928,14 @@ public class Log {
         private String currentName;
         private long lastProbeAt;
 
+        private final File directory;
+
         public CustomDateFileNameGenerator(String name) {
+            this(name, FileUtil.LOG_DIRECTORY_FILE);
+        }
+
+        private CustomDateFileNameGenerator(String name, File dir) {
+            directory = dir;
             this.name = name;
             adoptLatestSegment();
         }
@@ -917,7 +946,7 @@ public class Log {
          */
         private void adoptLatestSegment() {
             try {
-                File dir = FileUtil.LOG_DIRECTORY_FILE;
+                File dir = directory;
                 if (dir == null) {
                     return;
                 }
@@ -964,7 +993,7 @@ public class Log {
         public synchronized String generateFileName(int logLevel, long timestamp) {
             // 目录可能在运行期被重置（切存储/清数据）：取一次局部变量并判空，
             // 否则 new File(null, name) 会 NPE 并把异常抛进 XLog 的后台写线程
-            final File dir = FileUtil.LOG_DIRECTORY_FILE;
+            final File dir = directory;
             if (dir == null) {
                 return currentName;
             }

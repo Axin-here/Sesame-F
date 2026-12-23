@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 
 import fi.iki.elonen.NanoHTTPD;
 import io.github.daqinshihuang.sesame.util.FileUtil;
+import io.github.daqinshihuang.sesame.util.RuntimeLogs;
 import io.github.daqinshihuang.sesame.util.Log;
 
 /**
@@ -62,7 +63,7 @@ public class HostLogHandler extends BaseHandler {
     private NanoHTTPD.Response list() {
         List<Map<String, Object>> items = new ArrayList<>();
         File dir = FileUtil.LOG_DIRECTORY_FILE;
-        File[] files = dir == null ? null : dir.listFiles();
+        File[] files = RuntimeLogs.list(dir);
         if (files != null) {
             for (File file : files) {
                 if (!file.isFile() || !file.getName().endsWith(".log")) {
@@ -91,7 +92,7 @@ public class HostLogHandler extends BaseHandler {
             return badRequest("非法文件名");
         }
         File dir = FileUtil.LOG_DIRECTORY_FILE;
-        File file = dir == null ? null : new File(dir, name);
+        File file = dir == null ? null : RuntimeLogs.resolve(dir, name);
         if (file == null || !file.isFile()) {
             return notFound();
         }
@@ -129,12 +130,12 @@ public class HostLogHandler extends BaseHandler {
             return badRequest("非法前缀");
         }
         File dir = FileUtil.LOG_DIRECTORY_FILE;
-        File[] files = dir == null ? null : dir.listFiles();
+        File[] files = RuntimeLogs.list(dir);
         int cleared = 0;
         if (files != null) {
             String head = prefix + ".";
             for (File file : files) {
-                if (!file.isFile() || !file.getName().startsWith(head) || !file.getName().endsWith(".log")) {
+                if (!file.isFile() || !RuntimeLogs.matches(file.getName(), prefix) || !file.getName().endsWith(".log")) {
                     continue;
                 }
                 if (FileUtil.clearFile(file)) {

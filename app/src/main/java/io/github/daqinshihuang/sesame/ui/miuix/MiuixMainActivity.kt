@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import io.github.daqinshihuang.sesame.BuildConfig
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
+import io.github.daqinshihuang.sesame.ui.settings.NativeTabPolicy
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
@@ -1482,44 +1483,115 @@ internal fun SwipeRevealRow(
     }
 }
 
+internal class AccountDisplaySettings(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("config_account_display", Context.MODE_PRIVATE)
+    var showNumber by mutableStateOf(prefs.getBoolean("show_number", true))
+        private set
+    private var roles by mutableStateOf(AccountRoles(
+        prefs.getString("primary_uid", null),
+        if (prefs.contains("show_roles")) prefs.getBoolean("show_roles", false) else null
+    ))
+    val primaryUid get() = roles.primaryUid
+    val showRoles get() = roles.enabled
+    val visiblePrimaryUid get() = roles.visiblePrimaryUid
+
+    fun changeRoleVisibility(show: Boolean) {
+        roles = roles.copy(visible = show)
+        prefs.edit().putBoolean("show_roles", show).apply()
+    }
+    var editing by mutableStateOf(false)
+
+    fun changeNumberVisibility(show: Boolean) {
+        showNumber = show
+        prefs.edit().putBoolean("show_number", show).apply()
+    }
+
+    fun choosePrimary(uid: String?) {
+        roles = roles.copy(primaryUid = uid, visible = showRoles)
+        prefs.edit().putString("primary_uid", uid).putBoolean("show_roles", showRoles).apply()
+    }
+}
+
+@Composable
+internal fun AccountDisplayDialog(
+    settings: AccountDisplaySettings,
+    items: List<Triple<String?, String, String?>>
+) {
+    Dialog(onDismissRequest = { settings.editing = false }) {
+        GlassDialogCard(contentPadding = PaddingValues(vertical = 10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("账号显示设置", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onBackground)
+                SwitchPreference(title = "显示账号编号", checked = settings.showNumber,
+                    onCheckedChange = settings::changeNumberVisibility)
+                SwitchPreference(
+                    title = "显示主号和小号",
+                    summary = "关闭后隐藏配置页和日志中的标记，保留主号选择",
+                    checked = settings.showRoles,
+                    onCheckedChange = settings::changeRoleVisibility
+                )
+                if (settings.showRoles) {
+                    val hint = if (items.none { it.first != null }) "同步支付宝账号后即可选择主号"
+                        else "请选择一个主号，其余账号将标为小号"
+                    Text(hint, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
+                    items.forEach { (uid, title, summary) ->
+                        if (uid != null) RadioButtonPreference(
+                            title = title, summary = summary, selected = uid == settings.primaryUid,
+                            onClick = { settings.choosePrimary(uid) })
+                    }
+                }
+                Text("完成", color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.End).clickable { settings.editing = false }
+                        .padding(horizontal = 22.dp, vertical = 14.dp))
+            }
+        }
+    }
+}
+
+/** 两种配置页共用同一份展示数据，打开和删除配置仍以 UID 为准。 */
+internal fun configAccountRows(): List<Triple<String?, String, String?>> {
+    val rows = ArrayList<Triple<String?, String, String?>>()
+    try {
+        val accounts = AccountSwitchConfig.getAccountSwitchAccounts().withIndex().associateBy { it.value.uid }
+        val dirs = FileUtil.CONFIG_DIRECTORY_FILE.listFiles().orEmpty().filter { it.isDirectory }
+        val ordered = dirs.sortedWith(compareBy({ accounts[it.name]?.index ?: Int.MAX_VALUE }, { it.name }))
+        val usedNumbers = accounts.values.mapNotNull { it.value.displayNumber.takeIf { n -> n > 0 } }.toMutableSet()
+        var nextNumber = 1
+        ordered.forEach { dir ->
+            val uid = dir.name
+            val self = UserIdMap.peekSelf(uid)
+            val saved = accounts[uid]
+            val number = saved?.value?.displayNumber?.takeIf { it > 0 }
+                ?: run {
+                    while (nextNumber in usedNumbers) nextNumber++
+                    usedNumbers.add(nextNumber)
+                    nextNumber++
+                }
+            val title = NativeTabPolicy.displayLabel(self?.nickName, saved?.value?.name, uid)
+            val summary = NativeTabPolicy.accountSummary(number, saved?.value?.loginId, self?.account)
+            rows.add(Triple(uid, title, summary))
+        }
+    } catch (e: Exception) {
+        Log.printStackTrace(e)
+    }
+    rows.add(0, Triple(null, "默认", if (rows.isEmpty()) NativeTabPolicy.emptyAccountsHint() else null))
+    return rows
+}
+
 @Composable
 fun ConfigTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
     // 删除账号后自增，触发重新扫描账号目录
     var refreshKey by remember { mutableIntStateOf(0) }
-    val items = remember(refreshKey) {
-        // (userId, 标题, 副标题)：标题固定为「账号N」保证单行不换行，昵称/账号放副标题
-        val list = ArrayList<Triple<String?, String, String?>>()
-        var accountCount = 0
-        try {
-            val dir = FileUtil.CONFIG_DIRECTORY_FILE
-            dir.listFiles()?.forEach { configDir ->
-                if (configDir.isDirectory) {
-                    val userId = configDir.name
-                    // 只读读取 self.json：不触碰全局 userMap，避免遍历账号列表时把别的账号数据清掉
-                    val userEntity = UserIdMap.peekSelf(userId)
-                    val label = userEntity?.showName?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: userEntity?.account?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: userId
-                    // 副标题优先显示「昵称:账号」；新用户尚未被模块钩子同步资料（self.json 不存在）时
-                    // 回退显示 userId 本身，避免空白且仍能区分账号
-                    // 副标题优先显示「昵称:账号」；昵称缺失时只显示账号，不再出现字面 "null"
-                    val summary = userEntity?.let { ue ->
-                        ue.showName?.let { name -> "$name: ${ue.account}" } ?: (ue.account ?: userId)
-                    } ?: userId
-                    accountCount++
-                    list.add(Triple(userId, label, summary))
-                }
-            }
-        } catch (e: Exception) {
-            Log.printStackTrace(e)
-        }
-        // 「默认」不是账号，只是新账号的模板；一个账号都没同步到时要说明原因，
-        // 否则用户会以为模块获取不到账号，改完设置又发现没有落盘目标。
-        list.add(0, Triple(null, "默认",
-            if (accountCount == 0) "尚未同步到支付宝账号：先在支付宝登录，并让模块运行一次" else null))
-        list
+    val display = remember(context) { AccountDisplaySettings(context) }
+    val rows = remember(refreshKey, activity.permissionRefreshKey) { configAccountRows() }
+    val primary = rows.firstOrNull { it.first != null && it.first == display.visiblePrimaryUid }
+    val items = rows.map { (uid, title, summary) ->
+        Triple(uid, title, if (uid == null || summary == null) summary else
+            NativeTabPolicy.displaySummary(summary, display.showNumber, uid, primary?.first))
     }
+    if (display.editing) AccountDisplayDialog(display, items)
 
     // 删除确认：只有点了左滑露出的「删除」才弹，避免误触不可恢复操作
     var pendingDelete by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
@@ -1536,6 +1608,16 @@ fun ConfigTab(activity: MiuixMainActivity) {
 
     SmallTitle(text = "支付宝")
     CardColumn {
+        ArrowPreference(
+            title = "账号显示设置",
+            summary = (if (display.showNumber) "显示编号" else "隐藏编号") +
+                when {
+                    !display.showRoles -> " · 隐藏主号和小号"
+                    primary == null -> " · 待选择主号"
+                    else -> " · 主号：${primary.second}"
+                },
+            onClick = { display.editing = true }
+        )
         // 全局配置：只存「在这里改过」的字段，账号开启「使用全局配置」后按「账号为底 + 全局覆盖」生效
         ArrowPreference(
             title = "全局配置",
@@ -1579,10 +1661,10 @@ fun ConfigTab(activity: MiuixMainActivity) {
     Spacer(Modifier.height(16.dp))
 
     pendingDelete?.let { target ->
-        val display = if (target.third.isNullOrBlank()) target.second else "${target.second}（${target.third}）"
+        val deleteLabel = if (target.third.isNullOrBlank()) target.second else "${target.second}（${target.third}）"
         ConfirmDialog(
             title = "删除账号",
-            text = "将删除 $display 的配置、状态与备份，无法恢复。该账号下次登录时会重新出现，并从默认配置开始。",
+            text = "将删除 $deleteLabel 的配置、状态与备份，无法恢复。该账号下次登录时会重新出现，并从默认配置开始。",
             onConfirm = {
                 pendingDelete = null
                 revealedUid = null
@@ -1602,6 +1684,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
                     AccountSwitchConfig.setAccountTaskSchedules(remainingSchedules)
                 }
                 val deleted = FileUtil.deleteAccount(uid)
+                if (deleted && display.primaryUid == uid) display.choosePrimary(null)
                 // 只有当前加载的就是这个账号时才卸载，避免把别的账号配置一起卸掉
                 if (ConfigDeletePolicy.shouldUnload(ConfigV2.getCurrentUserId(), uid)) {
                     ConfigV2.unload()

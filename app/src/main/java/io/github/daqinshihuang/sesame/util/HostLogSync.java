@@ -86,18 +86,18 @@ public final class HostLogSync {
         if (dir == null || prefix == null) {
             return Collections.emptyList();
         }
-        File[] list = dir.listFiles();
+        File[] list = RuntimeLogs.list(dir);
         if (list == null) {
             return Collections.emptyList();
         }
         List<File> result = new ArrayList<>();
         String head = prefix + ".";
         for (File file : list) {
-            if (file.isFile() && file.getName().startsWith(head) && file.getName().endsWith(".log")) {
+            if (file.isFile() && RuntimeLogs.matches(file.getName(), prefix) && file.getName().endsWith(".log")) {
                 result.add(file);
             }
         }
-        Collections.sort(result, (a, b) -> a.getName().compareTo(b.getName()));
+        Collections.sort(result, (a, b) -> RuntimeLogs.chronological(a.getName()).compareTo(RuntimeLogs.chronological(b.getName())));
         return result;
     }
 
@@ -231,6 +231,14 @@ public final class HostLogSync {
         candidates.sort((a, b) -> a.optString("name").compareTo(b.optString("name")));
         // 只取最新的几段：更早的分段页面上本来就看不到，徒增传输
         int from = Math.max(0, candidates.size() - MAX_FILES_PER_PREFIX);
+        if ("runtime".equals(prefix)) {
+            java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+            Collections.reverse(candidates);
+            candidates.removeIf(item -> counts.merge(RuntimeLogs.group(item.optString("name")), 1, Integer::sum)
+                    > MAX_FILES_PER_PREFIX);
+            candidates.sort((a, b) -> Long.compare(b.optLong("time"), a.optLong("time")));
+            from = 0;
+        }
         File dir = mirrorDir();
         if (dir == null) {
             return 0L;
@@ -246,7 +254,10 @@ public final class HostLogSync {
             if (time > 0 && time < cutoff) {
                 continue;
             }
-            File target = new File(dir, name);
+            if (!name.matches("[A-Za-z0-9._-]{1,80}\\.log")) continue;
+            File target = RuntimeLogs.resolve(dir, name);
+            File parent = target.getParentFile();
+            if (parent == null || (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())) continue;
             if (!target.exists()) {
                 // 远端已被清空/刚建出的空文件：不建无意义的本地空壳
                 if (size <= 0) {

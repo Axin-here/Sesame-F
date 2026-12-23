@@ -112,7 +112,6 @@ import io.github.daqinshihuang.sesame.util.Statistics
 import io.github.daqinshihuang.sesame.util.Statistics.DataType
 import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import io.github.daqinshihuang.sesame.util.ToastUtil
-import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import io.github.daqinshihuang.sesame.ui.settings.ConfigDeletePolicy
 import io.github.daqinshihuang.sesame.ui.settings.IconVisibilityPolicy
 import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
@@ -649,37 +648,14 @@ fun ConfigTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
     // 删除账号后自增，触发重新扫描账号目录
     var refreshKey by remember { mutableIntStateOf(0) }
-    val items = remember(refreshKey) {
-        // (userId, 标题, 副标题)：标题固定为「账号N」保证单行不换行，昵称/账号放副标题
-        val list = ArrayList<Triple<String?, String, String?>>()
-        var accountCount = 0
-        try {
-            val dir = FileUtil.CONFIG_DIRECTORY_FILE
-            dir.listFiles()?.forEach { configDir ->
-                if (configDir.isDirectory) {
-                    val userId = configDir.name
-                    // 只读读取 self.json：不触碰全局 userMap，避免遍历账号列表时把别的账号数据清掉
-                    val userEntity = UserIdMap.peekSelf(userId)
-                    val label = NativeTabPolicy.displayLabel(
-                        userEntity?.showName, userEntity?.account, userId
-                    )
-                    // 副标题优先显示「昵称:账号」；昵称缺失时退回账号，再退回 userId，不出现字面 "null"
-                    val summary = NativeTabPolicy.accountSummary(
-                        userEntity?.showName, userEntity?.account, userId
-                    )
-                    accountCount++
-                    list.add(Triple(userId, label, summary))
-                }
-            }
-        } catch (e: Exception) {
-            Log.printStackTrace(e)
-        }
-        // 「默认」不是账号，只是新账号的模板；一个账号都没同步到时要说明原因，
-        // 否则用户会以为模块获取不到账号，改完设置又发现没有落盘目标。
-        list.add(0, Triple(null, "默认",
-            if (accountCount == 0) NativeTabPolicy.emptyAccountsHint() else null))
-        list
+    val display = remember(context) { AccountDisplaySettings(context) }
+    val rows = remember(refreshKey, activity.permissionRefreshKey) { configAccountRows() }
+    val primary = rows.firstOrNull { it.first != null && it.first == display.visiblePrimaryUid }
+    val items = rows.map { (uid, title, summary) ->
+        Triple(uid, title, if (uid == null || summary == null) summary else
+            NativeTabPolicy.displaySummary(summary, display.showNumber, uid, primary?.first))
     }
+    if (display.editing) AccountDisplayDialog(display, items)
 
     // 删除确认：只有点了左滑露出的「删除」才弹，避免误触不可恢复操作
     var pendingDelete by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
@@ -689,6 +665,16 @@ fun ConfigTab(activity: MiuixMainActivity) {
     CrystalHeader("配置", NativeTabPolicy.accountCountLabel(items.size - 1), Icons.Rounded.Tune)
     SmallTitle("支付宝", items.size-1, Icons.Rounded.AccountBalanceWallet)
     CardColumn {
+        ArrowPreference(
+            title = "账号显示设置",
+            summary = (if (display.showNumber) "显示编号" else "隐藏编号") +
+                when {
+                    !display.showRoles -> " · 隐藏主号和小号"
+                    primary == null -> " · 待选择主号"
+                    else -> " · 主号：${primary.second}"
+                },
+            onClick = { display.editing = true }
+        )
         // 全局配置：只存「在这里改过」的字段，账号开启「使用全局配置」后按「账号为底 + 全局覆盖」生效
         ArrowPreference(
             title = "全局配置",
@@ -732,10 +718,10 @@ fun ConfigTab(activity: MiuixMainActivity) {
 
     pendingDelete?.let { target ->
         val uid = target.first
-        val display = NativeTabPolicy.deleteDisplay(target.second, target.third)
+        val deleteLabel = NativeTabPolicy.deleteDisplay(target.second, target.third)
         ConfirmDialog(
             title = NativeTabPolicy.deleteTitle(),
-            text = NativeTabPolicy.deleteConfirmText(display),
+            text = NativeTabPolicy.deleteConfirmText(deleteLabel),
             onConfirm = {
                 pendingDelete = null
                 revealedUid = null
@@ -754,6 +740,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
                     AccountSwitchConfig.setAccountTaskSchedules(remainingSchedules)
                 }
                 val deleted = FileUtil.deleteAccount(uid)
+                if (deleted && display.primaryUid == uid) display.choosePrimary(null)
                 // 只有当前加载的就是这个账号时才卸载，避免把别的账号配置一起卸掉
                 if (ConfigDeletePolicy.shouldUnload(ConfigV2.getCurrentUserId(), uid)) {
                     ConfigV2.unload()

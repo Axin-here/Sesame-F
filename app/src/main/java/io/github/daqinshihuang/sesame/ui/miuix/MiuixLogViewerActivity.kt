@@ -250,14 +250,15 @@ private fun mergedLogFiles(prefix: String): List<File> {
             else -> local
         }
     }
-    return byName.values.sortedBy { it.name }
+    return byName.values.sortedBy { io.github.daqinshihuang.sesame.util.RuntimeLogs.chronological(it.name) }
 }
 
 /** 单条日志条目(可能含多行正文) */
 data class LogEntry(    val lineNumber: Int,
     val time: String?,
     val tag: String?,
-    val body: String
+    val body: String,
+    val accountTitle: String? = null
 )
 
 /**
@@ -318,8 +319,8 @@ private data class RuntimeAnchors(
  * 读取全文而非受 [MAX_LOG_ENTRIES]/[MAX_TAIL_BYTES] 约束的尾部片段,确保全天各轮次的
  * 开始标记都能作为锚点,使森林/庄园/金豆/其他记录也能按统一执行周期正确划分轮次。
  */
-private fun readRuntimeAnchors(): RuntimeAnchors {
-    val files = LogType.RUNTIME.files
+private fun readRuntimeAnchors(account: String?): RuntimeAnchors {
+    val files = LogType.RUNTIME.forAccount(account)
     if (files.isEmpty()) return RuntimeAnchors(emptyList(), emptyList())
     val runStarts = mutableListOf<String>()
     val initStarts = mutableListOf<String>()
@@ -511,32 +512,34 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // 每个文件一个增量读取器:只在文件真有新增时解析新增部分,避免运行日志每秒整份重读重解析
     // 抓包/异常/运行页按精简模式解析（保留短的接口名，去掉报文、路径与长英文）；
     // 其余记录页只保留中文与数字，英文技术信息一律不展示。
+    var selectedAccount by rememberSaveable { mutableStateOf("") }
+    val account = if (currentTab == LogTab.RUNTIME) selectedAccount else null
     val compactLog = currentTab == LogTab.DEBUG || currentTab == LogTab.ERROR || currentTab == LogTab.RUNTIME
-    val readers = remember(currentTab) {
+    val readers = remember(currentTab, account) {
         currentTab.types.associateWith { LogTailReader(compact = compactLog) }
     }
     // 首帧只留空列表:整份日志在组合之后的 IO 线程读取,解析压在组合阶段会卡住首帧
-    var entries by remember(currentTab) { mutableStateOf<List<LogEntry>>(emptyList()) }
-    var loaded by remember(currentTab) { mutableStateOf(false) }
-    var revision by remember(currentTab) { mutableStateOf(0) }
+    var entries by remember(currentTab, account) { mutableStateOf<List<LogEntry>>(emptyList()) }
+    var loaded by remember(currentTab, account) { mutableStateOf(false) }
+    var revision by remember(currentTab, account) { mutableStateOf(0) }
     // 搜索文本与展开状态：平时只显示顶栏图标，展开后用 < 收拢
     var searchQuery by remember { mutableStateOf("") }
-    var searchExpanded by remember(currentTab) { mutableStateOf(false) }
+    var searchExpanded by remember(currentTab, account) { mutableStateOf(false) }
     // Runtime 页面额外支持 tag 过滤
     var selectedTag by remember { mutableStateOf<String?>(null) }
     // 设置"日志查看切换"开启时,所有类目日志都按轮次聚合(每轮一格);
     // 轮次边界取自运行日志的"开始执行"时间(全局锚点),使森林/庄园/金豆/其他记录也按统一执行周期显示
-    var viewMode by remember(currentTab) {
+    var viewMode by remember(currentTab, account) {
         mutableStateOf(
             if (AppConfig.INSTANCE.logViewByRun ?: false) LogViewMode.BY_RUN else LogViewMode.BY_ENTRY
         )
     }
     // 按轮模式的一键收拢/展开:把所有轮次卡片折叠成标题行
-    var collapseAll by remember(currentTab) { mutableStateOf(false) }
+    var collapseAll by remember(currentTab, account) { mutableStateOf(false) }
     // 展开某一轮后需要定位的列表下标:展开时把该轮第一条顶到视口顶部
-    var revealIndex by remember(currentTab) { mutableStateOf<Int?>(null) }
+    var revealIndex by remember(currentTab, account) { mutableStateOf<Int?>(null) }
     // 点击展开前该卡片的收起高度:用于判断"展开后的高度是否已测量完成"
-    var revealBaseline by remember(currentTab) { mutableStateOf(-1) }
+    var revealBaseline by remember(currentTab, account) { mutableStateOf(-1) }
 
     // 全局轮次锚点:从运行日志全文提取"开始执行"(执行起点)与"模块初始化开始"(加载起点)
     // 行的时间戳(升序)。读取全文(不受单页 500 条/尾部字节上限约束),确保全天各轮次的
@@ -546,11 +549,20 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     // 记录页(总记录/森林…运动等分类)只展示一句话结果：报文原文、链接、探测/注入过程、
     // 服务器时间与堆栈只在运行日志/抓包记录/异常日志里看。历史日志里的旧噪音同样按此隐藏。
     val isRecordPage = currentTab != LogTab.DEBUG && currentTab != LogTab.ERROR && currentTab != LogTab.RUNTIME
-    val shownEntries = remember(entries, isRecordPage) {
+    val logNames = rememberLogAccountNames(activity)
+    val visibleEntries = remember(entries, isRecordPage) {
         if (!isRecordPage) entries
         else entries.filter {
             // 抓包/异常/运行三类日志（含英文技术行）只出现在各自分组，记录页一律不展示
             it.tag?.uppercase() !in TECHNICAL_LOG_TAGS && !Log.isRecordNoise(it.body)
+        }
+    }
+    val shownEntries = remember(visibleEntries, logNames) {
+        visibleEntries.map { entry ->
+            val raw = logAccountOf(entry.body)
+            val text = logNames.render(entry.body, keepPrefix = true)
+            if (raw == null && text == entry.body) entry else entry.copy(
+                body = text, accountTitle = raw?.let { logNames.title("a" + it.removePrefix("账号")) })
         }
     }
     // 按轮聚合;搜索在聚合后的轮次内逐条匹配
@@ -562,7 +574,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
         else runEntries.filter { run ->
             run.entries.any {
                 (it.tag?.contains(searchQuery, ignoreCase = true) == true) ||
-                        it.body.contains(searchQuery, ignoreCase = true)
+                        it.matchesBody(searchQuery)
             }
         }
     }
@@ -586,7 +598,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     }
 
     // 切换分类时回到最新（列表 reverseLayout，0 即最新一条）
-    LaunchedEffect(currentTab) {
+    LaunchedEffect(currentTab, account) {
         listState.scrollToItem(0)
     }
 
@@ -597,13 +609,13 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     }
 
     // 定时刷新:只读新增的字节并增量解析;有新条目才更新列表与滚动标记
-    LaunchedEffect(currentTab) {
+    LaunchedEffect(currentTab, account) {
         // 首次读取:整份日志与轮次锚点都在 IO 线程解析,读完才置 loaded,
         // 中间的空列表显示「加载中」而不是「(空)」
         var lastParts: List<List<LogEntry>> = emptyList()
         val (firstParts, anchors) = withContext(Dispatchers.IO) {
             syncHostLogs()
-            currentTab.types.map { readers.getValue(it).poll(it.files) } to readRuntimeAnchors()
+            currentTab.types.map { readers.getValue(it).poll(it.forAccount(account)) } to readRuntimeAnchors(account)
         }
         lastParts = firstParts
         entries = mergeLogParts(firstParts)
@@ -616,7 +628,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
             }
             val parts = withContext(Dispatchers.IO) {
                 syncHostLogs()
-                currentTab.types.map { readers.getValue(it).poll(it.files) }
+                currentTab.types.map { readers.getValue(it).poll(it.forAccount(account)) }
             }
             // 无新增时各读取器返回原实例:据此跳过重组(否则每秒都要重建整份列表)
             if (parts.indices.all { parts[it] === lastParts.getOrNull(it) }) {
@@ -669,7 +681,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
     val filteredEntries = shownEntries.filter { e ->
         val matchSearch = searchQuery.isBlank() ||
                 (e.tag?.contains(searchQuery, ignoreCase = true) == true) ||
-                e.body.contains(searchQuery, ignoreCase = true)
+                e.matchesBody(searchQuery)
         val matchTag = selectedTag == null || e.tag == selectedTag
         matchSearch && matchTag
     }
@@ -773,7 +785,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                         ?.let { logAccountOf(it.body) }
                                     Column {
                                         if (account != null && account != previous) {
-                                            AccountHeader(account, showDivider = index + 1 < displayList.size)
+                                            AccountHeader(item.accountTitle ?: account, showDivider = index + 1 < displayList.size)
                                         }
                                         LogEntryCard(item)
                                     }
@@ -891,7 +903,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             onBack = onBack,
                             onExport = {
                                 // 导出当前能看到的全部分段（总量受读取预算约束），分段后仍是若干小文件
-                                val targets = currentTab.types.flatMap { recentLogFiles(it.files, tailReadBytes()) }
+                                val targets = currentTab.types.flatMap { recentLogFiles(it.forAccount(account), tailReadBytes()) }
                                 if (targets.isEmpty()) {
                                     ToastUtil.show(context, LogActionPolicy.exportEmptyText())
                                 } else {
@@ -914,20 +926,20 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             onClear = {
                                 scope.launch {
                                     val types = currentTab.types
-                                    val targets = types.flatMap { it.files }
+                                    val targets = types.flatMap { it.forAccount(account) }
                                     // 清空本地镜像 + 宿主私有目录正本都在 IO 线程完成：只清本地镜像的话，
                                     // 下一轮增量拉取会按「远端更长」把内容再补回来，看起来像清空失败
                                     val ok = withContext(Dispatchers.IO) {
                                         var allCleared = true
                                         targets.forEach { if (!FileUtil.clearFile(it)) allCleared = false }
-                                        HostLogSync.clear(types.map { it.prefix })
+                                        if (account != "") HostLogSync.clear(types.map { if (account == null) it.prefix else "runtime.$account" })
                                         allCleared
                                     }
                                     // 部分删除失败也刷新列表并明确提示，不再静默跳过
                                     entries = withContext(Dispatchers.IO) {
                                         mergeLogParts(
                                             types.map {
-                                                readers.getValue(it).reload(it.files)
+                                                readers.getValue(it).reload(it.forAccount(account))
                                             }
                                         )
                                     }
@@ -942,11 +954,12 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                             },
                             onShare = {
                                 // 分享弹窗支持「最新整份」与按时间筛选，选中时段只导出该分类的原始日志
-                                showLogShare(activity, currentTab)
+                                showLogShare(activity, currentTab, account, logNames)
                             }
                         )
                     }
                     // ── 分类标签条:横向滚动,选中项胶囊高亮；长按拖动自由排序 ──
+                    if (account != null) RuntimeAccountBar(account, logNames) { selectedAccount = it }
                     val enabledTabs = remember(tabsVersion) { LogTab.enabledEntries }
                     val tabListState = rememberLazyListState()
                     var draggingTab by remember { mutableStateOf<LogTab?>(null) }
@@ -1344,6 +1357,10 @@ private fun logTagIcon(tag: String?): String = when (tag?.uppercase()) {
 private val LOG_ACCOUNT_PREFIX = Regex("^\\[(账号\\d+)]")
 
 /** 取一条日志所属账号（未识别时为 null）。 */
+private fun LogEntry.matchesBody(query: String): Boolean =
+    accountTitle?.contains(query, ignoreCase = true) == true ||
+        (if (accountTitle != null) body.substringAfter(']') else body).contains(query, ignoreCase = true)
+
 private fun logAccountOf(body: String): String? =
     LOG_ACCOUNT_PREFIX.find(body)?.groupValues?.getOrNull(1)
 
@@ -1627,7 +1644,7 @@ fun RunEntryCard(
     val shown = when {
         searchQuery.isNotBlank() -> run.entries.filter {
             (it.tag?.contains(searchQuery, ignoreCase = true) == true) ||
-                    it.body.contains(searchQuery, ignoreCase = true)
+                    it.matchesBody(searchQuery)
         }
         selectedTag != null -> run.entries.filter { it.tag == selectedTag }
         else -> run.entries
@@ -1675,7 +1692,7 @@ fun RunEntryCard(
                 for (entry in shown) {
                     val account = logAccountOf(entry.body)
                     if (account != null && account != lastAccount) {
-                        AccountHeader(account, showDivider = lastAccount != null)
+                        AccountHeader(entry.accountTitle ?: account, showDivider = lastAccount != null)
                     }
                     if (account != null) {
                         lastAccount = account
@@ -1703,6 +1720,7 @@ fun LogTopBar(
     onClear: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onExecute: (() -> Unit)? = null,
+    subtitle: String? = null,
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
 ) {
     Column(
@@ -1730,16 +1748,17 @@ fun LogTopBar(
                 // 嵌入主界面时无返回按钮，标题左对齐留出与有返回键时一致的边距
                 Spacer(Modifier.width(12.dp))
             }
-            Text(
-                text = title,
-                modifier = Modifier
-                    .weight(1f)
-                    .basicMarquee(),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onBackground,
-                maxLines = 1
-            )
+            Column(Modifier.weight(1f)) {
+                Text(text = title, modifier = Modifier.basicMarquee(),
+                    fontSize = if (subtitle == null) 18.sp else 16.sp,
+                    fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackground,
+                    maxLines = 1)
+                if (!subtitle.isNullOrEmpty()) {
+                    Text(text = subtitle, modifier = Modifier.basicMarquee(),
+                        fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1)
+                }
+            }
             actions()
             if (onImport != null) {
                 IconButton(onClick = onImport) {

@@ -16,6 +16,8 @@ import androidx.activity.ComponentActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import io.github.daqinshihuang.sesame.ui.miuix.LogTab
+import io.github.daqinshihuang.sesame.ui.miuix.forAccount
+import io.github.daqinshihuang.sesame.ui.miuix.LogAccountNames
 import io.github.daqinshihuang.sesame.util.CrashFingerprint
 import io.github.daqinshihuang.sesame.util.FileUtil
 import kotlinx.coroutines.*
@@ -25,7 +27,7 @@ import java.time.format.DateTimeFormatter
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
+internal fun showLogShare(activity: ComponentActivity, tab: LogTab, account: String?, names: LogAccountNames) {
     val dark = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
     val panelColor = if (dark) Color.rgb(24, 34, 48) else Color.WHITE
     val primaryColor = if (dark) Color.rgb(138, 180, 248) else Color.rgb(35, 102, 190)
@@ -51,7 +53,7 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
         setPadding(0, 0, 0, pad / 2)
     }
     header.addView(TextView(activity).apply {
-        text = "分享 · ${tab.label}"
+        text = "分享 · ${tab.label}" + (account?.takeIf { it.isNotEmpty() }?.let { " · " + names.title(it) } ?: "")
         setTextColor(textColor)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f * density)
         setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -182,7 +184,7 @@ internal fun showLogShare(activity: ComponentActivity, tab: LogTab) {
         job = activity.lifecycleScope.launch {
             try {
                 val file = withContext(Dispatchers.IO) {
-                    val files = tab.types.flatMap { it.files }.filter { it.isFile && it.length() > 0 }
+                    val files = tab.types.flatMap { it.forAccount(account) }.filter { it.isFile && it.length() > 0 }
                     val newest = files.maxByOrNull { it.lastModified() } ?: return@withContext null
                     val dir = File(activity.cacheDir, "shared_logs").apply { mkdirs() }
                     dir.listFiles()?.filter { it.isFile && it.lastModified() < System.currentTimeMillis() - 86_400_000L }?.forEach { it.delete() }
