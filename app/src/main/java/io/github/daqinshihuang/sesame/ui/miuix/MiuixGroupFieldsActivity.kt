@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -413,7 +412,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                                 onClick = { openAlipayPage(activity, pageUrl) }
                             ) {
                                 top.yukonga.miuix.kmp.basic.Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    imageVector = OpenInAppIcon,
                                     contentDescription = "打开支付宝" + group.getName(),
                                     tint = MiuixTheme.colorScheme.onBackground
                                 )
@@ -629,7 +628,7 @@ private fun GroupFieldRow(
                             contentAlignment = Alignment.Center
                         ) {
                             top.yukonga.miuix.kmp.basic.Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                imageVector = OpenInAppIcon,
                                 contentDescription = "打开支付宝" + (field.name ?: ""),
                                 tint = MiuixTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
