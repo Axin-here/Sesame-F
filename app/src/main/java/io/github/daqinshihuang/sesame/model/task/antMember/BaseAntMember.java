@@ -34,6 +34,16 @@ public abstract class BaseAntMember extends ModelTask {
 
     protected final String TAG = getClass().getSimpleName();
 
+    /** 读取当日标记：tag 自动加北京业务日后缀（次日北京 0 点自然失效）。 */
+    protected static boolean hasFlag(String tag) {
+        return Status.hasFlagToday(MemberClock.dayScoped(tag, System.currentTimeMillis()));
+    }
+
+    /** 写入当日标记：tag 自动加北京业务日后缀。 */
+    protected static void flagDay(String tag) {
+        Status.flagToday(MemberClock.dayScoped(tag, System.currentTimeMillis()));
+    }
+
     /** 两个类共享的当日失败标记：取数连续失败到上限才置位，之后两条路径一起跳过、不再发 RPC */
     private static final String FLAG_SIGN_PAGE_TASK_FAILED = "MemberTask::signPageTaskListFailed";
 
@@ -100,7 +110,7 @@ public abstract class BaseAntMember extends ModelTask {
      * @return 是否成功取到任务列表；取不到(风控/无列表)返回 false，调用方不应再发起其它任务 RPC
      */
     protected boolean runSignPageTaskList(boolean adOnly, Set<String> blacklist) {
-        if (Status.hasFlagToday(FLAG_SIGN_PAGE_TASK_FAILED)) {
+        if (hasFlag(FLAG_SIGN_PAGE_TASK_FAILED)) {
             // 当日已标记过失败：这里是"按标记跳过"，不是又失败了一次，
             // 原先复用失败文案会让同一轮打印两条相同的"获取失败(风控)"
             Log.i(TAG, "今日会员任务列表已被标记不可用，跳过");
@@ -144,13 +154,13 @@ public abstract class BaseAntMember extends ModelTask {
             return cachedSignPage;
         }
         // 当日已确认取不到列表(风控/1009)：两条路径一起跳过，不再请求
-        if (Status.hasFlagToday(FLAG_SIGN_PAGE_TASK_FAILED)) {
+        if (hasFlag(FLAG_SIGN_PAGE_TASK_FAILED)) {
             // 同上：按既有标记跳过，不再重复打"获取失败"，失败原因已在置标记时记录过一次
             Log.i(TAG, "今日任务列表已被标记不可用，跳过");
             return null;
         }
         // 当日任务已完成(列表为空)：后续轮次跳过，不再请求
-        if (Status.hasFlagToday(FLAG_SIGN_PAGE_TASK_DONE)) {
+        if (hasFlag(FLAG_SIGN_PAGE_TASK_DONE)) {
             Log.i(TAG, "今日无可做任务列表，跳过");
             return null;
         }
@@ -166,12 +176,16 @@ public abstract class BaseAntMember extends ModelTask {
             }
             if (!MessageUtil.checkResultCode(TAG + " signPageTaskList", jo)) {
                 // 复查刷新(force)失败通常是限流 1009：本轮任务已处理过，不该因此累计失败、更不该锁掉当天
+                MemberResultPolicy.Outcome outcome = MemberResultPolicy.classify(jo);
                 if (force) {
                     Log.i(TAG, "会员任务列表复查刷新失败，沿用本轮结果");
-                } else if (isRiskControl(jo)) {
+                } else if (outcome == MemberResultPolicy.Outcome.RISK_CONTROL) {
                     // 1009 是服务端限流：命中后通常持续数小时，重试只会延长风控窗口，当日直接停手
-                    Status.flagToday(FLAG_SIGN_PAGE_TASK_FAILED);
+                    flagDay(FLAG_SIGN_PAGE_TASK_FAILED);
                     Log.record("会员任务⏭️任务列表被限流(1009)，今日不再重试");
+                } else if (outcome == MemberResultPolicy.Outcome.QUOTA_LIMIT) {
+                    flagDay(FLAG_SIGN_PAGE_TASK_FAILED);
+                    Log.record("会员任务⏭️任务列表今日已达上限，不再重试");
                 } else {
                     handleFetchFailure("接口返回失败");
                 }
@@ -207,27 +221,12 @@ public abstract class BaseAntMember extends ModelTask {
         Status.setIntFlagToday(INT_FLAG_FETCH_COOLDOWN,
                 (int) (System.currentTimeMillis() / 1000) + FETCH_FAIL_COOLDOWN_SEC);
         if (failures >= MAX_FETCH_FAILURES) {
-            Status.flagToday(FLAG_SIGN_PAGE_TASK_FAILED);
+            flagDay(FLAG_SIGN_PAGE_TASK_FAILED);
             Log.record("会员任务⏭️任务列表连续" + failures + "次获取失败(" + reason + ")，今日不再重试");
         } else {
             Log.i(TAG, "任务列表获取失败(" + reason + ")，第" + failures + "/" + MAX_FETCH_FAILURES + "次，冷却"
                     + (FETCH_FAIL_COOLDOWN_SEC / 60) + "分钟后重试");
         }
-    }
-
-    /** 服务端限流(1009「人气太旺」)：字段名各接口不统一，逐个兜一遍 */
-    private static boolean isRiskControl(JSONObject jo) {
-        if (jo == null) {
-            return false;
-        }
-        String[] fields = {"error", "errorTip", "code", "resultCode"};
-        for (String field : fields) {
-            if ("1009".equals(jo.optString(field, ""))) {
-                return true;
-            }
-        }
-        String msg = jo.optString("errorMessage", "");
-        return msg.contains("人气太旺");
     }
 
     /** 失败冷却期：直接跳过，不再发请求 */
@@ -245,10 +244,10 @@ public abstract class BaseAntMember extends ModelTask {
 
     /** 跳过原因每日只记一次：排查「列表里有任务却一个都没做」时够用，又不至于每轮刷屏 */
     private void logSkipOnce(String flag, String message) {
-        if (Status.hasFlagToday(flag)) {
+        if (hasFlag(flag)) {
             return;
         }
-        Status.flagToday(flag);
+        flagDay(flag);
         Log.i(TAG, message);
     }
 
@@ -259,7 +258,8 @@ public abstract class BaseAntMember extends ModelTask {
      * 故以业务字段为准：无列表且不符合通用成功响应（如 1009 风控）时才算失败。
      */
     private static boolean isQueryAllTaskListOk(JSONObject jo) {
-        return jo.has("availableTaskList") || MessageUtil.checkResultCode(jo);
+        return jo.has("availableTaskList")
+                || MemberResultPolicy.isSuccessLike(MemberResultPolicy.classify(jo));
     }
 
     /**
@@ -270,7 +270,7 @@ public abstract class BaseAntMember extends ModelTask {
         long now = System.currentTimeMillis();
         // 不共用 signPageTaskList 的冷却窗口：那个窗口由它的失败写入，
         // 共用会把可领任务列表一起拖停，正是解耦要避免的情况。
-        if (Status.hasFlagToday(FLAG_QUERY_ALL_TASK_FAILED)) {
+        if (hasFlag(FLAG_QUERY_ALL_TASK_FAILED)) {
             Log.i(TAG, "今日可领任务列表被限流，跳过");
             return null;
         }
@@ -278,7 +278,7 @@ public abstract class BaseAntMember extends ModelTask {
             return cachedQueryAll;
         }
         // 当日可领任务已完成(列表为空)：后续轮次跳过，不再请求
-        if (Status.hasFlagToday(FLAG_QUERY_ALL_TASK_DONE)) {
+        if (hasFlag(FLAG_QUERY_ALL_TASK_DONE)) {
             Log.i(TAG, "今日无可做任务列表，跳过");
             return null;
         }
@@ -289,9 +289,12 @@ public abstract class BaseAntMember extends ModelTask {
                 return null;
             }
             if (!isQueryAllTaskListOk(jo)) {
-                if (isRiskControl(jo)) {
-                    Status.flagToday(FLAG_QUERY_ALL_TASK_FAILED);
-                    Log.record("会员任务⏭️可领任务列表被限流(1009)，今日不再重试");
+                MemberResultPolicy.Outcome outcome = MemberResultPolicy.classify(jo);
+                if (outcome == MemberResultPolicy.Outcome.RISK_CONTROL
+                        || outcome == MemberResultPolicy.Outcome.QUOTA_LIMIT) {
+                    flagDay(FLAG_QUERY_ALL_TASK_FAILED);
+                    Log.record("会员任务⏭️可领任务列表" + (outcome == MemberResultPolicy.Outcome.RISK_CONTROL
+                            ? "被限流(1009)" : "今日已达上限") + "，今日不再重试");
                 } else {
                     Log.i(TAG, "queryAllStatusTaskList 接口返回失败: "
                             + StringUtil.truncate(jo.toString(), 160));
@@ -316,7 +319,7 @@ public abstract class BaseAntMember extends ModelTask {
         try {
             JSONArray categoryTaskList = jo.optJSONArray("categoryTaskList");
             if (categoryTaskList == null || categoryTaskList.length() == 0) {
-                Status.flagToday(FLAG_SIGN_PAGE_TASK_DONE);
+                flagDay(FLAG_SIGN_PAGE_TASK_DONE);
                 Log.i(TAG, labelFor(adOnly) + "无可做任务列表");
                 return false;
             }
@@ -412,7 +415,7 @@ public abstract class BaseAntMember extends ModelTask {
             JSONArray availableTaskList = jo.optJSONArray("availableTaskList");
             if (availableTaskList == null || availableTaskList.length() == 0) {
                 Log.i(TAG, labelFor(adOnly) + "无可做任务列表");
-                Status.flagToday(FLAG_QUERY_ALL_TASK_DONE);
+                flagDay(FLAG_QUERY_ALL_TASK_DONE);
                 return false;
             }
             doubleCheck = doBrowseTask(availableTaskList, adOnly, blacklist);
@@ -508,9 +511,9 @@ public abstract class BaseAntMember extends ModelTask {
             String[] targetBusinessArray = targetBusiness.split("#");
             if (targetBusinessArray.length < 2 || !"BROWSE".equals(targetBusinessArray[0])) {
                 String bizType = targetBusinessArray.length > 0 ? targetBusinessArray[0] : "";
-                if (!Status.hasFlagToday("antmember::skipBizType::" + name)) {
+                if (!hasFlag("antmember::skipBizType::" + name)) {
                     Log.other(label + "⏭️跳过[" + name + "]#非浏览类任务(" + bizType + ")");
-                    Status.flagToday("antmember::skipBizType::" + name);
+                    flagDay("antmember::skipBizType::" + name);
                 }
                 return false;
             }
