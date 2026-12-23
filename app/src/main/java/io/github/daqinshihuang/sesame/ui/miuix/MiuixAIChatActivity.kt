@@ -297,7 +297,7 @@ class MiuixAIChatActivity : MiuixBaseActivity() {
                 "操作失败，请查看日志。"
             }
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 val index = messages.indexOfFirst { it.id == pendingId }
                 if (index >= 0) messages[index] = messages[index].copy(text = result)
                 busy = false

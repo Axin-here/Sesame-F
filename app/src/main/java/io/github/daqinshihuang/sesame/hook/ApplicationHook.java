@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodReplacement;
 import io.github.daqinshihuang.sesame.BuildConfig;
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
+import io.github.daqinshihuang.sesame.ui.settings.BlacklistResetPolicy;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
@@ -2572,7 +2573,9 @@ public class ApplicationHook {
             if (nextAt == null || nextAt <= 0) {
                 // 旧配置或手工编辑导致排期缺失时只补排期，不在任意时刻突然清空。
                 AppConfig.INSTANCE.scheduleBlacklistResetFromNow();
-                AppConfig.save();
+                if (!AppConfig.save()) {
+                    Log.record(BlacklistResetPolicy.saveFailedText());
+                }
                 return;
             }
             if (System.currentTimeMillis() < nextAt) {
@@ -2580,8 +2583,12 @@ public class ApplicationHook {
             }
             if (ConfigV2.resetAllBlacklists()) {
                 AppConfig.INSTANCE.scheduleBlacklistResetFromNow();
-                AppConfig.save();
-                Log.record("下次黑名单重置时间：" + TimeUtil.getTimeStr(AppConfig.INSTANCE.getBlacklistResetNextAt()));
+                if (AppConfig.save()) {
+                    Log.record(BlacklistResetPolicy.recordSuccessText(
+                            TimeUtil.getTimeStr(AppConfig.INSTANCE.getBlacklistResetNextAt())));
+                } else {
+                    Log.record(BlacklistResetPolicy.saveFailedText());
+                }
             }
         } catch (Throwable t) {
             Log.printStackTrace("黑名单重置执行失败", t);
