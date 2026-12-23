@@ -66,6 +66,7 @@ import io.github.daqinshihuang.sesame.ui.settings.ExecutePrecheckPolicy
 import io.github.daqinshihuang.sesame.ui.settings.SettingActionGate
 import io.github.daqinshihuang.sesame.ui.settings.SettingExitPolicy
 import io.github.daqinshihuang.sesame.ui.settings.SettingSavePolicy
+import io.github.daqinshihuang.sesame.ui.settings.UiTaskGuardPolicy
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -140,6 +141,7 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
                 ConfigV2.load(userId)
             }.onFailure { Log.printStackTrace(it) }
             runOnUiThread {
+                if (!UiTaskGuardPolicy.shouldDeliverUi(taskAlive, isFinishing, isDestroyed)) return@runOnUiThread
                 configLoaded = true
             }
         }, "Sesame-ConfigLoad").start()
@@ -151,6 +153,15 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         // 整份配置的序列化、备份与写盘下沉到后台线程，避免页面切换时卡动画甚至 ANR。
         super.onPause()
         saveQuietly()
+    }
+
+    /** 后台任务回调的生命周期守卫：页面销毁后不再触发重组或补跑静默保存。 */
+    @Volatile
+    private var taskAlive = true
+
+    override fun onDestroy() {
+        taskAlive = false
+        super.onDestroy()
     }
 
     /** 顶部返回按钮与系统返回统一入口：保存成功才退出，失败留在本页允许重试。 */
@@ -214,6 +225,7 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
     private var restartPending = false
 
     private fun saveQuietly() {
+        if (!taskAlive) return
         // userId 为空时保存的是「默认」模板，与正常退出走同一条落盘路径
         if (!SettingSavePolicy.quietSaveAllowed(isFinishing, ConfigV2.hasFieldChanges())) return
         if (SettingActionGate.isBusy()) return

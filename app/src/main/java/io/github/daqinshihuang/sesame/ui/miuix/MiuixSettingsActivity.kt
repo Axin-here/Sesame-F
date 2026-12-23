@@ -85,6 +85,7 @@ import io.github.daqinshihuang.sesame.ui.settings.SettingActionGate
 import io.github.daqinshihuang.sesame.ui.settings.SettingExitPolicy
 import io.github.daqinshihuang.sesame.ui.settings.SettingExportNaming
 import io.github.daqinshihuang.sesame.ui.settings.SettingImportPolicy
+import io.github.daqinshihuang.sesame.ui.settings.UiTaskGuardPolicy
 import io.github.daqinshihuang.sesame.ui.settings.SettingMetrics
 import io.github.daqinshihuang.sesame.ui.settings.SettingSavePolicy
 import io.github.daqinshihuang.sesame.ui.settings.FieldActionPolicy
@@ -144,6 +145,7 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
                 Log.printStackTrace(t)
             }
             runOnUiThread {
+                if (!UiTaskGuardPolicy.shouldDeliverUi(taskAlive, isFinishing, isDestroyed)) return@runOnUiThread
                 configLoaded = true
                 if (!ok) ToastUtil.show(this, ConfigLoadPolicy.loadFailedText())
             }
@@ -154,6 +156,15 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
         super.onPause()
         // 旋转、切后台、被系统回收时也先静默落盘（正常退出走 saveAndFinish，不会重复保存）
         saveQuietly()
+    }
+
+    /** 后台任务回调的生命周期守卫：页面销毁后不再投递 Toast / 重组 / launcher，但仍须释放全局动作门。 */
+    @Volatile
+    internal var taskAlive = true
+
+    override fun onDestroy() {
+        taskAlive = false
+        super.onDestroy()
     }
 
     /** 静默保存：不弹提示，不通知宿主（宿主通知统一在 saveAndFinish 的成功分支里发） */
@@ -397,6 +408,9 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     }
                     activity.runOnUiThread {
                         try {
+                            if (!UiTaskGuardPolicy.shouldDeliverUi(
+                                activity.taskAlive, activity.isFinishing, activity.isDestroyed
+                            )) return@runOnUiThread
                             if (failed == null) {
                                 SettingMetrics.onExportDone()
                                 ToastUtil.show(
@@ -405,7 +419,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                 )
                             } else {
                                 SettingMetrics.onExportFailed()
-                                ToastUtil.show(context, "导出失败！")
+                                ToastUtil.show(context, UiTaskGuardPolicy.exportFailedText())
                             }
                         } finally {
                             SettingActionGate.exit(SettingActionGate.Action.EXPORT)
@@ -462,9 +476,15 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                         SettingMetrics.onImportRejected()
                     }
                     activity.runOnUiThread {
+                        if (!UiTaskGuardPolicy.shouldDeliverUi(
+                            activity.taskAlive, activity.isFinishing, activity.isDestroyed
+                        )) {
+                            SettingActionGate.exit(SettingActionGate.Action.IMPORT)
+                            return@runOnUiThread
+                        }
                         if (!written) {
                             SettingActionGate.exit(SettingActionGate.Action.IMPORT)
-                            ToastUtil.show(context, "导入失败！")
+                            ToastUtil.show(context, UiTaskGuardPolicy.importFailedText())
                         } else {
                             // 重建模型期间先切回加载态：界面不能继续读正在被销毁/重建的模型实例
                             activity.configLoaded = false
@@ -480,9 +500,15 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                 }
                                 activity.runOnUiThread {
                                     activity.configLoaded = true
+                                    if (!UiTaskGuardPolicy.shouldDeliverUi(
+                                        activity.taskAlive, activity.isFinishing, activity.isDestroyed
+                                    )) {
+                                        SettingActionGate.exit(SettingActionGate.Action.IMPORT)
+                                        return@runOnUiThread
+                                    }
                                     if (!reloaded) {
                                         SettingActionGate.exit(SettingActionGate.Action.IMPORT)
-                                        ToastUtil.show(context, "导入后加载配置失败")
+                                        ToastUtil.show(context, UiTaskGuardPolicy.importReloadFailedText())
                                     } else {
                                         SettingMetrics.onImportAccepted()
                                         // 两个进程的可用主目录可能不同，先把整包推给宿主；宿主写入完成后会按本次
@@ -497,8 +523,12 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                             }
                                             val result = pushed
                                             activity.runOnUiThread {
-                                                // 门必须释放：异常逃逸会让设置页之后所有动作都被拒
+                                                // 无论页面是否存活都要释放全局动作门，否则导入门会永久卡住
+                                                val deliver = UiTaskGuardPolicy.shouldDeliverUi(
+                                                    activity.taskAlive, activity.isFinishing, activity.isDestroyed
+                                                )
                                                 SettingActionGate.exit(SettingActionGate.Action.IMPORT)
+                                                if (!deliver) return@runOnUiThread
                                                 ToastUtil.show(
                                                     context,
                                                     if (result) ImportSummaryPolicy.acceptedText(importSummary)
@@ -693,8 +723,26 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 ) {
                     val appContext = context.applicationContext
                     Thread({
-                        val name = configExportFileName(appContext, userId)
-                        activity.runOnUiThread { exportLauncher.launch(name) }
+                        val name = try {
+                            configExportFileName(appContext, userId)
+                        } catch (t: Throwable) {
+                            Log.printStackTrace(t)
+                            activity.runOnUiThread {
+                                if (UiTaskGuardPolicy.shouldDeliverUi(
+                                    activity.taskAlive, activity.isFinishing, activity.isDestroyed
+                                )) {
+                                    ToastUtil.show(context, UiTaskGuardPolicy.exportFailedText())
+                                }
+                            }
+                            null
+                        }
+                        if (name != null) {
+                            activity.runOnUiThread {
+                                if (UiTaskGuardPolicy.shouldDeliverUi(
+                                    activity.taskAlive, activity.isFinishing, activity.isDestroyed
+                                )) exportLauncher.launch(name)
+                            }
+                        }
                     }, "Sesame-ExportName").start()
                 } else {
                     ToastUtil.show(context, SettingSavePolicy.failureText())
