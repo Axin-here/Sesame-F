@@ -30,15 +30,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.entity.FriendCleanupPending
 import io.github.daqinshihuang.sesame.model.task.friend.FriendCleanupModel
+import androidx.lifecycle.lifecycleScope
+import io.github.daqinshihuang.sesame.ui.settings.FriendCleanupPolicy
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.text.SimpleDateFormat
-import java.util.Date
 
 /** 「仅预演」生成的待删除好友名单。 */
 class MiuixFriendCleanupActivity : MiuixBaseActivity() {
@@ -58,18 +59,21 @@ class MiuixFriendCleanupActivity : MiuixBaseActivity() {
 fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
     var pending by remember { mutableStateOf<List<FriendCleanupPending>?>(null) }
     var hint by remember { mutableStateOf("") }
+    var loadFailed by remember { mutableStateOf(false) }
     var menuTarget by remember { mutableStateOf<FriendCleanupPending?>(null) }
     val locale = LocalLocale.current.platformLocale
     LaunchedEffect(Unit) {
         val uid = activity.userId.orEmpty()
-        val (list, diagnostic) = withContext(Dispatchers.IO) {
-            val loaded = try {
-                FriendCleanupPending.getList(uid)
+        val (list, diagnostic, failed) = withContext(Dispatchers.IO) {
+            var loaded: List<FriendCleanupPending> = emptyList()
+            var failed = false
+            try {
+                loaded = FriendCleanupPending.readList(uid)
             } catch (e: Throwable) {
+                failed = true
                 Log.printStackTrace(e)
-                emptyList()
             }
-            val reason = if (loaded.isEmpty()) {
+            val reason = if (!failed && loaded.isEmpty()) {
                 try {
                     FriendCleanupModel.diagnoseEmpty(uid)
                 } catch (e: Throwable) {
@@ -79,16 +83,17 @@ fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
             } else {
                 ""
             }
-            loaded to reason
+            Triple(loaded, reason, failed)
         }
         pending = list
         hint = diagnostic
+        loadFailed = failed
     }
 
     Scaffold(
         topBar = {
             LogTopBar(
-                title = "待删除好友",
+                title = FriendCleanupPolicy.title(),
                 onBack = { activity.finish() }
             )
         },
@@ -101,7 +106,7 @@ fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (pending == null) "加载中…" else hint.ifEmpty { "暂无待删除好友" },
+                        text = FriendCleanupPolicy.emptyHint(pending == null, loadFailed, hint),
                         fontSize = 14.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
@@ -140,9 +145,7 @@ fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
                                     if (item.time > 0) {
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = "预演时间: " + SimpleDateFormat(
-                                                "yyyy-MM-dd HH:mm", locale
-                                            ).format(Date(item.time)),
+                                            text = FriendCleanupPolicy.previewTimeText(item.time, locale),
                                             fontSize = 12.sp,
                                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                         )
@@ -153,27 +156,57 @@ fun FriendCleanupScreen(activity: MiuixFriendCleanupActivity) {
                     }
                 }
                 menuTarget?.let { target ->
-                    android.app.AlertDialog.Builder(activity)
-                        .setTitle(target.name)
-                        .setItems(arrayOf("加入白名单", "转至好友统计")) { _, which ->
-                            if (which == 0) {
-                                if (FriendCleanupModel.addWhiteList(activity.userId.orEmpty(), target.userId)) {
-                                    FriendCleanupPending.remove(activity.userId.orEmpty(), target.userId)
-                                    ToastUtil.show(activity, "已加入白名单并从待删除名单移除")
-                                    pending = FriendCleanupPending.getList(activity.userId.orEmpty())
-                                } else {
-                                    ToastUtil.show(activity, "加入白名单失败")
-                                }
-                            } else {
-                                activity.startActivity(
-                                    Intent(activity, MiuixFriendStatsActivity::class.java)
-                                        .putExtra("focusUserId", target.userId)
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        menuTarget = null
+                    } else {
+                        android.app.AlertDialog.Builder(activity)
+                            .setTitle(target.name)
+                            .setItems(
+                                arrayOf(
+                                    FriendCleanupPolicy.addWhiteListText(),
+                                    FriendCleanupPolicy.gotoStatsText()
                                 )
+                            ) { _, which ->
+                                menuTarget = null
+                                if (activity.isFinishing || activity.isDestroyed) return@setItems
+                                if (which == 0) {
+                                    activity.lifecycleScope.launch {
+                                        val uid = activity.userId.orEmpty()
+                                        // 白名单写配置、待删除名单改写与重读都在 IO 线程完成，逐项校验结果
+                                        val (ok, list, message) = withContext(Dispatchers.IO) {
+                                            if (!FriendCleanupModel.addWhiteList(uid, target.userId)) {
+                                                Triple(false, null, FriendCleanupPolicy.whiteListFailedText())
+                                            } else if (!FriendCleanupPending.remove(uid, target.userId)) {
+                                                Triple(false, null, FriendCleanupPolicy.pendingRemoveFailedText())
+                                            } else {
+                                                try {
+                                                    Triple(
+                                                        true,
+                                                        FriendCleanupPending.readList(uid),
+                                                        FriendCleanupPolicy.whiteListDoneText()
+                                                    )
+                                                } catch (e: Throwable) {
+                                                    Log.printStackTrace(e)
+                                                    Triple(false, null, FriendCleanupPolicy.reloadFailedText())
+                                                }
+                                            }
+                                        }
+                                        if (ok) {
+                                            loadFailed = false
+                                            pending = list
+                                        }
+                                        ToastUtil.show(activity, message)
+                                    }
+                                } else {
+                                    activity.startActivity(
+                                        Intent(activity, MiuixFriendStatsActivity::class.java)
+                                            .putExtra("focusUserId", target.userId)
+                                    )
+                                }
                             }
-                            menuTarget = null
-                        }
-                        .setNegativeButton("取消") { _, _ -> menuTarget = null }
-                        .show()
+                            .setNegativeButton(FriendCleanupPolicy.cancelText()) { _, _ -> menuTarget = null }
+                            .show()
+                    }
                 }
             }
         }
