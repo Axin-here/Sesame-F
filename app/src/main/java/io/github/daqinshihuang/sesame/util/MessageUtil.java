@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
+import io.github.daqinshihuang.sesame.ui.settings.AutoBlackListSavePolicy;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
@@ -1058,7 +1059,9 @@ public class MessageUtil {
                 record.lastDay = today;
                 record.blackDay = 0L;
                 AutoBlackListMap.put(key, record.format());
-                AutoBlackListMap.save();
+                if (!AutoBlackListSavePolicy.isSaved(AutoBlackListMap.save())) {
+                    Log.err(TAG, AutoBlackListSavePolicy.confirmHitSaveFailedText(), null);
+                }
                 Log.record("自动拉黑🕵️[" + TaskListName + "][" + taskTitle + "]可疑错误第"
                         + record.hits + "/" + BLACKLIST_CONFIRM_HITS + "次命中，暂不拉黑");
                 return;
@@ -1127,9 +1130,12 @@ public class MessageUtil {
                 }
                 changed = true;
             }
-            AutoBlackListMap.save();
+            boolean autoBlackSaved = AutoBlackListSavePolicy.isSaved(AutoBlackListMap.save());
             if (changed && !ConfigSaveResultPolicy.isSaved(ConfigV2.save(UserIdMap.getCurrentUid(), false))) {
                 Log.err(TAG, ConfigSaveResultPolicy.expiredBlacklistSaveFailedText(), null);
+            }
+            if (!autoBlackSaved) {
+                Log.err(TAG, AutoBlackListSavePolicy.sweepExpiredSaveFailedText(), null);
             }
         } catch (Throwable t) {
             Log.err(TAG, "sweepExpiredBlackList err:", t);
@@ -1369,7 +1375,9 @@ public class MessageUtil {
                 record.blackDay = todayIndex();
             }
             AutoBlackListMap.put(key, record.format());
-            AutoBlackListMap.save();
+            if (!AutoBlackListSavePolicy.isSaved(AutoBlackListMap.save())) {
+                Log.err(TAG, AutoBlackListSavePolicy.autoBlackSaveFailedText(), null);
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
@@ -1389,7 +1397,9 @@ public class MessageUtil {
             record.retry = BLACKLIST_MAX_RETRY;
             record.blackDay = AutoBlackRecord.PERMANENT;
             AutoBlackListMap.put(key, record.format());
-            AutoBlackListMap.save();
+            if (!AutoBlackListSavePolicy.isSaved(AutoBlackListMap.save())) {
+                Log.err(TAG, AutoBlackListSavePolicy.permanentSaveFailedText(), null);
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }

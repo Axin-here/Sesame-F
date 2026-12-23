@@ -414,12 +414,12 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                             if (failed == null) {
                                 SettingMetrics.onExportDone()
                                 ToastUtil.show(
-                                    context,
+                                    appContext,
                                     if (withBlackList) "导出成功（含任务黑名单）" else "导出成功（不含任务黑名单）"
                                 )
                             } else {
                                 SettingMetrics.onExportFailed()
-                                ToastUtil.show(context, UiTaskGuardPolicy.exportFailedText())
+                                ToastUtil.show(appContext, UiTaskGuardPolicy.exportFailedText())
                             }
                         } finally {
                             SettingActionGate.exit(SettingActionGate.Action.EXPORT)
@@ -731,7 +731,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                 if (UiTaskGuardPolicy.shouldDeliverUi(
                                     activity.taskAlive, activity.isFinishing, activity.isDestroyed
                                 )) {
-                                    ToastUtil.show(context, UiTaskGuardPolicy.exportFailedText())
+                                    ToastUtil.show(appContext, UiTaskGuardPolicy.exportFailedText())
                                 }
                             }
                             null
