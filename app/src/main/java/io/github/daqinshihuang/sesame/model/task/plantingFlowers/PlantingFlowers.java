@@ -76,6 +76,9 @@ public class PlantingFlowers extends ModelTask {
         if (TaskCommon.IS_ENERGY_TIME) {
             return false;
         }
+        if (PlantingFlowersRpcCall.isIllegalStopped()) {
+            return false;
+        }
         long executeTime = RuntimeInfo.getInstance().getLong("plantingFlowers", 0);
         return System.currentTimeMillis() - executeTime >= RUN_INTERVAL;
     }
@@ -98,22 +101,39 @@ public class PlantingFlowers extends ModelTask {
             }
 
             doNewUserReward(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doShareAssist(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             collectBeans(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doTomorrowReward(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doSignIn(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doWeeding(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doCloudReward(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doBugWormReward(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doFeedFactory(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doDailyDraw(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doTasks(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doAcceleratorCardTasks(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             doWatering(session);
+            if (PlantingFlowersRpcCall.isIllegalStopped()) { stoppedByIllegal(); return; }
             collectBeans(session);
         } catch (Throwable t) {
             Log.err(TAG, DISPLAY_NAME + " start.run err:", t);
         }
+    }
+
+    private void stoppedByIllegal() {
+        Log.other(DISPLAY_NAME + " 已触发非法访问限制，今日停止后续任务");
     }
 
     // ═══════════════════ 新人奖励 ═══════════════════
