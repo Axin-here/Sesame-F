@@ -39,6 +39,11 @@ public class ThreeHoursDonate {
     private static final String TAG = "ThreeHoursDonate";
     private static final String FLAG_TODAY = "antSports::threeHourDonate";
 
+    /** 写入当日完成标记：按北京业务日隔离（次日北京 0 点自然失效）。 */
+    private static void markToday() {
+        Status.flagToday(SportsClock.dayScoped(FLAG_TODAY, System.currentTimeMillis()));
+    }
+
     public static void run() {
         try {
             String strMintAuthCode = mintAuthCode();
@@ -60,14 +65,14 @@ public class ThreeHoursDonate {
                     if (!str.contains("\"code\":405") && !str.contains("请登录")) {
                         if (str.contains("\"allDonated\":true")) {
                             Log.record("3小时公益捐步今日已完成");
-                            Status.flagToday(FLAG_TODAY);
+                            markToday();
                             return;
                         }
                         int iExtractInt = extractInt(str, "todaySteps");
                         int iExtractInt2 = extractInt(str, "remainSteps");
                         if (iExtractInt2 <= 0) {
                             Log.record("3小时公益捐步今日已完成(无可捐步数)");
-                            Status.flagToday(FLAG_TODAY);
+                            markToday();
                             return;
                         }
                         if (iExtractInt <= 0) {
@@ -95,7 +100,7 @@ public class ThreeHoursDonate {
                                 return;
                             }
                             Log.record("3小时公益捐步今日已完成");
-                            Status.flagToday(FLAG_TODAY);
+                            markToday();
                             return;
                         }
                         int iExtractInt3 = extractInt(strPost, "donatedSteps");
@@ -105,7 +110,7 @@ public class ThreeHoursDonate {
                             iExtractInt2 = iExtractInt3;
                         }
                         Log.other(sbAppend.append(iExtractInt2).append("步]").append(iExtractInt4 > 0 ? "#得" + iExtractInt4 + "爱心豆" : "").toString());
-                        Status.flagToday(FLAG_TODAY);
+                        markToday();
                         return;
                     }
                     Log.record("3小时公益捐步csr-token失效,请重新抓取更新");
