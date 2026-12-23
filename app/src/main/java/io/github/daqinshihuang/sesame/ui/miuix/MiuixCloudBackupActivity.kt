@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.settings.CloudBackupPolicy
+import io.github.daqinshihuang.sesame.ui.settings.FullBackupPolicy
 import io.github.daqinshihuang.sesame.util.CloudBackupManager
 import io.github.daqinshihuang.sesame.util.CloudBackupScheduler
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -92,6 +93,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     var enabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupEnabled ?: false) }
     // 本地整包恢复确认框：全量备份/恢复入口统一收到云端备份页，设置-系统不再重复提供
     var showFullRestore by remember { mutableStateOf(false) }
+    var fullBusy by remember { mutableStateOf(false) }
     var afterTask by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupAfterTask ?: true) }
     var scheduledEnabled by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupScheduledEnabled ?: true) }
     var url by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupUrl ?: "") }
@@ -466,11 +468,20 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                     title = "全量备份",
                     summary = "全部账号配置与设置打包到 Download 目录，卸载重装后可整包找回",
                     onClick = {
-                        val zip = io.github.daqinshihuang.sesame.ui.FullBackup.backup(context)
-                        ToastUtil.show(
-                            context,
-                            CloudBackupPolicy.fullBackupToast(zip?.name)
-                        )
+                        if (!fullBusy) {
+                            fullBusy = true
+                            scope.launch {
+                                // 打包整份配置目录并压缩写盘，放 IO 线程避免阻塞界面
+                                val zip = withContext(Dispatchers.IO) {
+                                    io.github.daqinshihuang.sesame.ui.FullBackup.backup(context)
+                                }
+                                fullBusy = false
+                                ToastUtil.show(
+                                    context,
+                                    CloudBackupPolicy.fullBackupToast(zip?.name)
+                                )
+                            }
+                        }
                     }
                 )
                 ArrowPreference(
@@ -485,16 +496,24 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                     text = "将用最近一次全量备份覆盖当前全部账号配置与设置，恢复后需要重载模块。确认继续？",
                     onConfirm = {
                         showFullRestore = false
-                        val zip = io.github.daqinshihuang.sesame.ui.FullBackup.latestBackup(context)
-                        if (zip == null) {
-                            ToastUtil.show(context, "没有找到备份文件")
-                        } else {
-                            val n = io.github.daqinshihuang.sesame.ui.FullBackup.restore(context, zip)
-                            if (n > 0) {
-                                HostBridge.pushConfigNow(context, null, true)
-                                ToastUtil.show(context, "已恢复 $n 个配置文件，正在重载")
-                            } else {
-                                ToastUtil.show(context, "恢复失败，请检查备份文件")
+                        if (!fullBusy) {
+                            fullBusy = true
+                            scope.launch {
+                                // 找最新备份、解压覆盖写盘与宿主推送全部下沉 IO，并校验推送结果
+                                val outcome = withContext(Dispatchers.IO) {
+                                    val zip = io.github.daqinshihuang.sesame.ui.FullBackup.latestBackup(context)
+                                        ?: return@withContext FullBackupPolicy.noBackupText()
+                                    val n = io.github.daqinshihuang.sesame.ui.FullBackup.restore(context, zip)
+                                    if (n <= 0) return@withContext FullBackupPolicy.restoreFailedText()
+                                    val pushed = try {
+                                        HostBridge.pushConfigNow(context.applicationContext, null, true)
+                                    } catch (_: Throwable) {
+                                        false
+                                    }
+                                    FullBackupPolicy.restoreOutcome(n, pushed)
+                                }
+                                fullBusy = false
+                                ToastUtil.show(context, outcome)
                             }
                         }
                     },
@@ -883,10 +902,16 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                     }
                     // 通知宿主重载放后台线程：宿主未运行时 awaitPair 可能等 10 秒，不能卡住还原按钮
                     if (result.success) {
+                        val appContext = context.applicationContext
                         Thread({
-                            try {
-                                HostBridge.pushConfigNow(context, null, true)
+                            val pushed = try {
+                                HostBridge.pushConfigNow(appContext, null, true)
                             } catch (_: Throwable) {
+                                false
+                            }
+                            // 用 applicationContext 提示，页面返回后也能反馈推送失败
+                            if (!pushed) {
+                                ToastUtil.show(appContext, FullBackupPolicy.remoteRestorePushFailedText())
                             }
                         }, "Sesame-CloudRestorePush").start()
                     }
