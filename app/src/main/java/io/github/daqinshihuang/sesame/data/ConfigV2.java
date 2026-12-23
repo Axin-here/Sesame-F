@@ -599,31 +599,34 @@ public class ConfigV2 {
             if (StringUtil.isEmpty(text)) {
                 return;
             }
-            ConfigV2 overlay = JsonUtil.parseObject(text, ConfigV2.class);
-            if (overlay == null || overlay.getModelFieldsMap() == null) {
-                return;
-            }
-            int applied = 0;
-            for (Map.Entry<String, ModelFields> entry : overlay.getModelFieldsMap().entrySet()) {
-                ModelFields targetFields = INSTANCE.modelFieldsMap.get(entry.getKey());
-                if (targetFields == null || entry.getValue() == null) {
-                    continue;
-                }
-                for (ModelField<?> source : entry.getValue().values()) {
-                    if (source == null || source.getCode() == null) {
-                        continue;
-                    }
-                    ModelField<?> target = targetFields.get(source.getCode());
-                    if (target != null && source.getValue() != null) {
-                        target.setObjectValue(source.getValue());
-                        applied++;
-                    }
-                }
-            }
+            int applied = INSTANCE.applyOverlayValues(text);
             Log.record("已应用全局配置覆盖层（" + applied + " 项）");
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    // 不能将增量文件反序列化为 ConfigV2。其 setter 会复用注册表中的字段，
+    // 并把增量中缺失的分组和字段全部重置，覆盖刚加载的账号配置。
+    int applyOverlayValues(String text) {
+        JsonNode groups = JsonUtil.readTree(text).path("modelFieldsMap");
+        if (!groups.isObject()) return 0;
+        int applied = 0;
+        for (java.util.Iterator<Map.Entry<String, JsonNode>> models = groups.fields(); models.hasNext();) {
+            Map.Entry<String, JsonNode> model = models.next();
+            ModelFields targets = modelFieldsMap.get(model.getKey());
+            if (targets == null || !model.getValue().isObject()) continue;
+            java.util.Iterator<Map.Entry<String, JsonNode>> fields = model.getValue().fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+                ModelField<?> target = targets.get(entry.getKey());
+                JsonNode value = entry.getValue().get("value");
+                if (target == null || value == null || value.isNull()) continue;
+                target.setObjectValue(JsonUtil.parseObject(value, Object.class));
+                applied++;
+            }
+        }
+        return applied;
     }
 
     static String migrateModelConfigJson(String json) {
