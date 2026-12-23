@@ -142,25 +142,29 @@ public final class HostBridge {
         new Handler(Looper.getMainLooper()).postDelayed(() -> unregisterQuietly(app, receiver), PAIR_TIMEOUT_MS);
     }
 
-    /** 发受控动作，{@code op} 须是宿主白名单里的取值；广播单向，结果只在 status 回包与日志里 */
-    public static void send(Context context, String op, String userId, String group, boolean exec) {
-        send(context, op, userId, group, null, exec);
+    /**
+     * 发受控动作，{@code op} 须是宿主白名单里的取值。
+     *
+     * @return 是否真的把广播发了出去（false：参数为空、尚未配对、广播发送异常）
+     */
+    public static boolean send(Context context, String op, String userId, String group, boolean exec) {
+        return send(context, op, userId, group, null, exec);
     }
 
     /** 带 data 的重载：扩展页的走路路径 ID 这类参数走这里 */
-    public static void send(Context context, String op, String userId, String group, String data,
+    public static boolean send(Context context, String op, String userId, String group, String data,
                             boolean exec) {
         if (context == null || op == null) {
-            return;
+            return false;
         }
         final Context app = context.getApplicationContext();
         String token = getToken(app);
         if (token == null) {
-            // 还没有令牌：先配对，用户下次操作时通常就通了
+            // 还没有令牌：先配对，用户下次操作时通常就通了；本次未发出，调用方需要如实提示
             requestPair(app);
-            return;
+            return false;
         }
-        controlBroadcast(app, op, userId, group, data, exec, token);
+        return controlBroadcast(app, op, userId, group, data, exec, token);
     }
 
     /** 配置推送最小间隔：连点保存时避免连续发大广播 */

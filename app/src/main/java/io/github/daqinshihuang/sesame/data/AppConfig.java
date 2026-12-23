@@ -418,9 +418,10 @@ public class AppConfig {
         }
     }
 
-    public static void setGlobalConfigMode(String userId, boolean global) {
+    /** 设置某账号是否使用全局配置；返回是否真正写盘成功，调用方据此回滚界面开关 */
+    public static boolean setGlobalConfigMode(String userId, boolean global) {
         if (userId == null || userId.isEmpty()) {
-            return;
+            return false;
         }
         java.util.Map<String, String> modes = INSTANCE.getAccountConfigModes();
         if (modes == null) {
@@ -432,7 +433,7 @@ public class AppConfig {
         } else {
             modes.remove(userId);
         }
-        save();
+        return save();
     }
 
     /** 上次 load 是否解析失败；调用方据此判断能否走 {@link #forceSave()} */

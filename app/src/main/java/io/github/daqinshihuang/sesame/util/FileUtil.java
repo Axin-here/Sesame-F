@@ -353,6 +353,23 @@ public class FileUtil {
         }
     }
 
+    /** 立即写一份滚动备份（忽略「每日一次」限制，供删除配置前强制留底） */
+    public static void backupConfigV2Force(String userId) {
+        try {
+            BACKUP_MAX_COUNT = getBackupMaxCountFromConfig();
+            File originalFile = StringUtil.isEmpty(userId) ? getDefaultConfigV2File() : getConfigV2File(userId);
+            if (!originalFile.exists()) {
+                return;
+            }
+            File targetFile = findNextBackupFileForUser(userId);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Files.copy(originalFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception e) {
+            Log.printStackTrace(FileUtil.class.getSimpleName(), e);
+        }
+    }
+
     /** config_v2 的 n 天滚动备份：每日一次，按 A→B→C 循环 */
     public static void backupConfigV2WithRolling(String userId) {
         BACKUP_MAX_COUNT = getBackupMaxCountFromConfig();

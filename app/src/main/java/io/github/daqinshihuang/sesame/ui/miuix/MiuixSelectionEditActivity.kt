@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.settings.HostDeliveryPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SelectionPagePolicy
 import android.os.Bundle
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -43,6 +45,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -267,7 +270,9 @@ fun SelectionEditContent(
     var counts by remember {
         mutableStateOf(selectedIds.associateWith { initialCounts[it] ?: defaultCount })
     }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    // 仅看已选：长列表里快速确认已勾选范围
+    var onlySelected by rememberSaveable { mutableStateOf(false) }
     var dirty by remember { mutableStateOf(false) }
     // 会员商品沿用账号行的左滑交互：同一时间只展开一行，点击删除后再确认
     var revealedBenefitId by remember { mutableStateOf<String?>(null) }
@@ -275,9 +280,18 @@ fun SelectionEditContent(
     // 「兑换」是真花钱/积分的操作：同一商品 3 秒内只放行一次，避免手滑连点重复提交兑换
     val exchangeGuard = remember { mutableMapOf<String, Long>() }
 
-    val filteredOptions = remember(options, searchQuery) {
-        if (searchQuery.isBlank()) options
-        else options.filter { it.name.contains(searchQuery, ignoreCase = true) || it.id.contains(searchQuery) }
+    val filteredOptions = remember(options, searchQuery, onlySelected, sel) {
+        val keyword = searchQuery.trim()
+        options.filter { opt ->
+            if (onlySelected && opt.id !in sel) return@filter false
+            if (keyword.isEmpty()) return@filter true
+            SelectionPagePolicy.matchesSearch(
+                keyword,
+                opt.name,
+                opt.id,
+                MemberBenefitIdMap.getRealName(opt.id)
+            )
+        }
     }
 
     // 选中项自动置顶
@@ -329,7 +343,9 @@ fun SelectionEditContent(
             "SELECT_AND_COUNT_ONE" -> {
                 val csmf = configField as? SelectAndCountOneModelField
                 csmf?.clear()
-                csmf?.add(sel.firstOrNull() ?: "", counts[sel.firstOrNull()] ?: 1)
+                // 未选中任何项时不要再写空字符串 key
+                val picked = sel.firstOrNull()?.takeIf { SelectionPagePolicy.shouldWriteSingleKey(it) }
+                if (picked != null) csmf?.add(picked, counts[picked] ?: 1)
             }
         }
         // userId 为空表示「默认」配置，同样需要落盘；之前这里直接返回 false，
@@ -339,8 +355,19 @@ fun SelectionEditContent(
         if (saved) {
             // 本页的保存是"退出时隐式落盘"，成功不弹气泡（失败才提示）
             dirty = false
-            if (userId != null) {
-                HostBridge.send(activity, "restart", userId, null, false)
+            val command = SelectionPagePolicy.hostCommand(userId)
+            if (command != null) {
+                // 全局页没有对应账号：改发 reloadConfig，让宿主重载当前账号并重新叠加全局层
+                val sent = HostBridge.send(
+                    activity,
+                    command,
+                    SelectionPagePolicy.hostTargetUserId(userId),
+                    null,
+                    false
+                )
+                if (!HostDeliveryPolicy.isDelivered(sent)) {
+                    ToastUtil.show(activity, HostDeliveryPolicy.unpairedHint())
+                }
             }
         } else {
             ToastUtil.show(activity, "保存失败")
@@ -432,7 +459,7 @@ fun SelectionEditContent(
     }
 
     // 搜索默认收起，只在右上角留图标；展开后顶栏整体换成「返回 + 搜索框」，与日志页一致
-    var searchExpanded by remember { mutableStateOf(false) }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     // 会员权益两个列表用弹窗搜索（与 Xu 版一致），其它列表仍用顶栏内联搜索
     var searchDialogVisible by remember { mutableStateOf(false) }
     Scaffold(
@@ -441,7 +468,10 @@ fun SelectionEditContent(
                 SearchTopBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    onCollapse = { searchExpanded = false }
+                    onCollapse = {
+                        searchExpanded = false
+                        searchQuery = ""
+                    }
                 )
             } else {
             LogTopBar(
@@ -490,6 +520,14 @@ fun SelectionEditContent(
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
+                        // 仅看已选：只显示当前勾选项，便于长列表核对与取消
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { onlySelected = !onlySelected }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = if (onlySelected) "显示全部" else "仅看已选",
+                                tint = if (onlySelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground
+                            )
+                        }
                         // 权益库由支付宝进程拉取：刷新挪到顶栏图标，原位置留给「手动添加」卡片。
                         // 原「取消」叉与左上角返回功能重叠，已移除（返回即保存并退出）。
                         if (isMemberBenefitList) {
@@ -518,6 +556,25 @@ fun SelectionEditContent(
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            // 已选 / 总数计数 + 仅看已选但尚未勾选时的提示
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = SelectionPagePolicy.countSummary(sel.size, options.size),
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onlySelected && sel.isEmpty()) {
+                    Text(
+                        text = SelectionPagePolicy.emptySelectedHint(),
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+            }
             // 合种列表的候选项来自宿主进程查到的合种数据（App 进程发不了这类 RPC），
             // 首次使用 / 新增合种时列表是空的，这里给一个主动刷新的入口。
             if (isCooperateList) {
@@ -572,8 +629,9 @@ fun SelectionEditContent(
                                     val displayName = MemberBenefitIdMap.getRealName(opt.id)
                                         ?: opt.name.substringBefore("（")
                                     val now = System.currentTimeMillis()
-                                    if (now - (exchangeGuard[opt.id] ?: 0L) < 3_000L) {
-                                        ToastUtil.show(activity, "兑换请求已发送，请稍候")
+                                    val lastAt = exchangeGuard[opt.id] ?: 0L
+                                    if (SelectionPagePolicy.isCoolingDown(lastAt, now)) {
+                                        ToastUtil.show(activity, SelectionPagePolicy.coolingToast(lastAt, now))
                                     } else if (!HostBridge.isPaired(activity)) {
                                         // 未配对时广播发不到宿主，先说明原因，避免用户以为点了没反应
                                         ToastUtil.show(activity, "尚未与支付宝配对：先打开支付宝让模块运行一次")
@@ -581,7 +639,7 @@ fun SelectionEditContent(
                                         exchangeGuard[opt.id] = now
                                         // 兑换要在宿主进程发 RPC，这里只投递请求，结果写会员日志
                                         HostBridge.send(activity, "memberExchange", userId, "grab", opt.id, false)
-                                        ToastUtil.show(activity, "已请求兑换「$displayName」，结果见会员日志")
+                                        ToastUtil.show(activity, SelectionPagePolicy.exchangeSentToast(displayName))
                                     }
                                 }
                             )
@@ -590,7 +648,8 @@ fun SelectionEditContent(
                     if (sortedOptions.isEmpty()) {
                         item {
                             Text(
-                                "暂无权益数据：先运行一次会员任务抓取权益库，或点右上角刷新",
+                                if (onlySelected && sel.isEmpty()) SelectionPagePolicy.emptySelectedHint()
+                                else "暂无权益数据：先运行一次会员任务抓取权益库，或点右上角刷新",
                                 fontSize = 13.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 modifier = Modifier

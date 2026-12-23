@@ -2,6 +2,8 @@ package io.github.daqinshihuang.sesame.ui.theme
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +11,12 @@ import androidx.compose.runtime.setValue
 import io.github.daqinshihuang.sesame.ui.miuix.GlassLevel
 import io.github.daqinshihuang.sesame.ui.miuix.GlassRefraction
 import io.github.daqinshihuang.sesame.ui.miuix.LiquidGlass
+import io.github.daqinshihuang.sesame.ui.settings.SettingMetrics
+import io.github.daqinshihuang.sesame.ui.settings.AppearanceBindingPolicy
+import io.github.daqinshihuang.sesame.ui.settings.ThemeKeyPolicy
+import io.github.daqinshihuang.sesame.ui.settings.ThemeResetPolicy
+import io.github.daqinshihuang.sesame.ui.settings.ThemePrefsCache
+import io.github.daqinshihuang.sesame.ui.settings.ThemeWriteBatch
 
 /**
  * 全局主题偏好与「按主题独立保存」的设置项。
@@ -28,8 +36,18 @@ object ThemePrefs {
     private const val KEY_SETTING_PREFIX = "setting:"
     private const val KEY_CONFIG_VERSION = "config_version"
     private const val CONFIG_VERSION = 3
+    private const val FLUSH_DELAY_MS = 120L
 
     private var loaded = false
+    private val prefsCache = ThemePrefsCache()
+    private val writeBatch = ThemeWriteBatch()
+    private var flushScheduled = false
+    @Volatile
+    private var pendingApp: Context? = null
+    private val flushRunnable = Runnable {
+        flushScheduled = false
+        flushPendingWrites()
+    }
 
     var themeId by mutableStateOf(DefaultBuiltInTheme.prefId)
         private set
@@ -89,8 +107,20 @@ object ThemePrefs {
             loaded = true
         }
         refreshInstalledInternal(app)
-        cleanupOrphanThemeSettings(app)
-        reloadAllThemeValues(app)
+        val signature = themeSignature()
+        if (prefsCache.shouldReload(signature)) {
+            if (prefsCache.shouldClean(signature)) {
+                cleanupOrphanThemeSettings(app)
+            } else {
+                SettingMetrics.onThemeCleanupSkipped()
+            }
+            reloadAllThemeValues(app)
+            prefsCache.markReloaded(signature)
+            SettingMetrics.onThemeReload()
+        } else {
+            // 普通页面跳转反复进入：主题集合与已加载值都没变，跳过全量清理与重读
+            SettingMetrics.onThemeReloadSkipped()
+        }
         val resolved = resolve(themeId)
         if (resolved.prefId != themeId) {
             themeId = resolved.prefId
@@ -105,6 +135,7 @@ object ThemePrefs {
         refreshInstalledInternal(app)
         cleanupOrphanThemeSettings(app)
         reloadAllThemeValues(app)
+        prefsCache.markReloaded(themeSignature())
         val resolved = resolve(themeId)
         if (resolved.prefId != themeId) {
             themeId = resolved.prefId
@@ -117,6 +148,7 @@ object ThemePrefs {
         val app = context.applicationContext
         refreshInstalledInternal(app)
         reloadAllThemeValues(app)
+        prefsCache.markReloaded(themeSignature())
         val resolved = resolve(prefId)
         themeId = resolved.prefId
         prefs(app).edit().putString(KEY_ACTIVE_ID, themeId).apply()
@@ -210,8 +242,15 @@ object ThemePrefs {
         val app = context.applicationContext
         val def = theme.effectiveSettings().firstOrNull { it.key == key } ?: return
         val normalized = normalizeValue(def, value)
-        allSettingValues = allSettingValues + (valueKey(theme.prefId, key) to normalized)
-        prefs(app).edit().putString(settingKey(theme.prefId, key), normalized).apply()
+        val cacheKey = valueKey(theme.prefId, key)
+        if (allSettingValues[cacheKey] == normalized) {
+            SettingMetrics.onThemeWriteDedup()
+            return
+        }
+        allSettingValues = allSettingValues + (cacheKey to normalized)
+        writeBatch.putString(settingKey(theme.prefId, key), normalized)
+        scheduleFlush(app)
+        SettingMetrics.onThemeWriteQueued()
         if (activeTheme.prefId == theme.prefId) {
             settingValues = settingValues + (key to normalized)
             applyBindingsToApp(app)
@@ -224,8 +263,15 @@ object ThemePrefs {
     fun setFontPercentFor(context: Context, theme: ThemePackage, percent: Int, section: String? = null) {
         val app = context.applicationContext
         val clamped = percent.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
-        allFontPercents = allFontPercents + (fontValueKey(theme.prefId, section) to clamped)
-        prefs(app).edit().putInt(fontKey(theme.prefId, section), clamped).apply()
+        val cacheKey = fontValueKey(theme.prefId, section)
+        if (allFontPercents[cacheKey] == clamped) {
+            SettingMetrics.onThemeWriteDedup()
+            return
+        }
+        allFontPercents = allFontPercents + (cacheKey to clamped)
+        writeBatch.putInt(fontKey(theme.prefId, section), clamped)
+        scheduleFlush(app)
+        SettingMetrics.onThemeWriteQueued()
         if (activeTheme.prefId == theme.prefId && section == null) fontPercent = clamped
     }
 
@@ -233,14 +279,53 @@ object ThemePrefs {
     fun setUiPercentFor(context: Context, theme: ThemePackage, percent: Int) {
         val app = context.applicationContext
         val clamped = percent.coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
+        if (allUiPercents[theme.prefId] == clamped) {
+            SettingMetrics.onThemeWriteDedup()
+            return
+        }
         allUiPercents = allUiPercents + (theme.prefId to clamped)
-        prefs(app).edit().putInt(uiKey(theme.prefId), clamped).apply()
+        writeBatch.putInt(uiKey(theme.prefId), clamped)
+        scheduleFlush(app)
+        SettingMetrics.onThemeWriteQueued()
         if (activeTheme.prefId == theme.prefId) uiPercent = clamped
+    }
+
+    /** 外观页全局开关对应的绑定来源：仅替换首页时用内置经典主题自己的设置 */
+    private fun bindingSource(): ThemePackage = if (replaceHomeOnly) BuiltInClassicTheme else activeTheme
+
+    /** 外观页开关是否由当前主题声明（声明后改动写入主题设置，而不是只改全局状态） */
+    fun isGlobalBindingThemeManaged(binding: String): Boolean =
+        bindingSource().effectiveSettings().any { it.binding == binding }
+
+    /** 外观页开关是否被当前主题固定（如经典主题固定关闭液态玻璃） */
+    fun isGlobalBindingLocked(binding: String): Boolean {
+        val source = bindingSource()
+        return AppearanceBindingPolicy.isLocked(
+            source.effectiveSettings().any { it.binding == binding },
+            source.fixedBindings.containsKey(binding)
+        )
+    }
+
+    /** 当前主题固定绑定的取值，供外观页提示文案使用；未固定返回 null */
+    fun globalBindingFixedValue(binding: String): String? = bindingSource().fixedBindings[binding]
+
+    /**
+     * 外观页改动同步写回主题设置：主题声明了该绑定就写它自己的设置并立即应用，返回 true；
+     * 未声明则返回 false，由调用方直接改 LiquidGlass 全局状态。
+     */
+    fun applyGlobalBinding(context: Context, binding: String, value: String): Boolean {
+        val app = context.applicationContext
+        val source = bindingSource()
+        val def = source.effectiveSettings().firstOrNull { it.binding == binding } ?: return false
+        setSettingFor(app, source, def.key, value)
+        return true
     }
 
     /** 把某个主题自己的字体与设置项清空，恢复主题包/内置定义的默认值 */
     fun resetThemeSettings(context: Context, theme: ThemePackage) {
         val app = context.applicationContext
+        // 先把未提交的合并写盘刷掉，避免稍后延迟批次把刚重置掉的 key 又写回来
+        flushPendingWrites()
         val editor = prefs(app).edit()
         for (def in theme.effectiveSettings()) {
             editor.remove(settingKey(theme.prefId, def.key))
@@ -250,8 +335,12 @@ object ThemePrefs {
         editor.remove(uiKey(theme.prefId))
         editor.apply()
         reloadAllThemeValues(app)
-        if (activeTheme.prefId == theme.prefId) {
+        prefsCache.markReloaded(themeSignature())
+        if (ThemeResetPolicy.shouldApplyActive(activeTheme.prefId, theme.prefId)) {
             applyActive(app, theme)
+        } else if (ThemeResetPolicy.shouldReapplyBindings(activeTheme.prefId, theme.prefId, replaceHomeOnly, THEME_ID_CLASSIC)) {
+            // 仅替换首页时经典主题为主界面提供底栏/取色/玻璃绑定，重置后必须重新套用
+            applyBindingsToApp(app)
         }
     }
 
@@ -285,18 +374,23 @@ object ThemePrefs {
             return source.fixedBindings[binding]
         }
         // 主题声明了底栏/取色才应用；未声明的导入主题不影响系统当前底栏与取色状态
+        // 只写与当前生效值不同的项：基线每次页面 onCreate 都会 4 次 edit().apply() 全量写盘
         valueOf(BINDING_FLOATING_NAV)?.toBooleanStrictOrNull()?.let {
-            LiquidGlass.setFloatingNavEnabled(context, it)
+            if (LiquidGlass.floatingNavEnabled == it) SettingMetrics.onBindingWriteSkipped()
+            else LiquidGlass.setFloatingNavEnabled(context, it)
         }
         valueOf(BINDING_MONET)?.toBooleanStrictOrNull()?.let {
-            LiquidGlass.setMonetEnabled(context, it)
+            if (LiquidGlass.monetEnabled == it) SettingMetrics.onBindingWriteSkipped()
+            else LiquidGlass.setMonetEnabled(context, it)
         }
         // 未声明液态玻璃的主题按“经典风格”处理（关闭玻璃），需要玻璃由液态玻璃主题或主题包显式声明
         val glassLevel = valueOf(BINDING_GLASS_LEVEL)?.let { glassLevelFromValue(it) } ?: GlassLevel.OFF
-        LiquidGlass.setLevel(context, glassLevel)
+        if (LiquidGlass.level == glassLevel) SettingMetrics.onBindingWriteSkipped()
+        else LiquidGlass.setLevel(context, glassLevel)
         val refraction = valueOf(BINDING_GLASS_REFRACTION)?.let { glassRefractionFromValue(it) }
             ?: GlassRefraction.MEDIUM
-        LiquidGlass.setRefraction(context, refraction)
+        if (LiquidGlass.refraction == refraction) SettingMetrics.onBindingWriteSkipped()
+        else LiquidGlass.setRefraction(context, refraction)
     }
 
     /** 主题配置结构版本：后续字段升级/迁移在此集中处理 */
@@ -310,6 +404,7 @@ object ThemePrefs {
     /** 删除主题时清理它的全部独立配置（设置项、全局字体、分界面字体） */
     fun clearThemeSettings(context: Context, prefId: String) {
         val app = context.applicationContext
+        flushPendingWrites()
         val sp = prefs(app)
         val editor = sp.edit()
         for (key in sp.all.keys) {
@@ -324,11 +419,15 @@ object ThemePrefs {
         editor.apply()
         cleanupOrphanThemeSettings(app)
         reloadAllThemeValues(app)
+        prefsCache.markReloaded(themeSignature())
     }
 
     /** 清理已卸载/已删除导入主题残留的孤儿配置，避免同 id 再次导入继承旧配置 */
     private fun cleanupOrphanThemeSettings(context: Context) {
-        val valid = (BuiltInThemes + installedThemes).map { it.prefId }.toSet()
+        val themes = BuiltInThemes + installedThemes
+        val valid = themes.map { it.prefId }.toSet()
+        // 覆盖导入后旧主题已不再声明的设置键也要清掉，否则同 id 新主题会继承旧值
+        val declared = themes.associate { pkg -> pkg.prefId to pkg.effectiveSettings().map { def -> def.key }.toSet() }
         val sp = prefs(context)
         val editor = sp.edit()
         var changed = false
@@ -347,7 +446,15 @@ object ThemePrefs {
             } else if (key.startsWith(KEY_UI_PREFIX)) {
                 prefId = key.removePrefix(KEY_UI_PREFIX)
             }
-            if (prefId != null && prefId !in valid) {
+            if (prefId == null) continue
+            val shouldRemove = if (prefId !in valid) {
+                true
+            } else if (key.startsWith(KEY_SETTING_PREFIX)) {
+                ThemeKeyPolicy.shouldPruneUndeclared(key, prefId, declared[prefId])
+            } else {
+                false
+            }
+            if (shouldRemove) {
                 editor.remove(key)
                 changed = true
             }
@@ -471,6 +578,46 @@ object ThemePrefs {
         "$prefId|font|${section ?: ""}"
 
     private fun uiKey(prefId: String): String = "$KEY_UI_PREFIX$prefId"
+
+    /** 内置主题 + 已安装主题的稳定签名：只有主题集合变化才需要重读全部主题设置值。 */
+    private fun themeSignature(): String =
+        (BuiltInThemes + installedThemes).joinToString("|") { it.prefId }
+
+    /** 把写盘请求合并到 120ms 后的一次 apply；滑块连续拖动只落盘最后一个整数值。 */
+    private fun scheduleFlush(context: Context) {
+        pendingApp = context.applicationContext
+        if (flushScheduled) return
+        flushScheduled = true
+        Handler(Looper.getMainLooper()).postDelayed(flushRunnable, FLUSH_DELAY_MS)
+    }
+
+    /**
+     * 立即落盘尚未提交的合并写入。
+     * <p>页面退到后台就调一次：批次延迟只有 120ms，但用户改完立刻锁屏/杀进程时，
+     * 定时任务可能永远不执行，改动就丢了。
+     */
+    fun flushPending(context: Context) {
+        pendingApp = context.applicationContext
+        flushScheduled = false
+        Handler(Looper.getMainLooper()).removeCallbacks(flushRunnable)
+        flushPendingWrites()
+    }
+
+    private fun flushPendingWrites() {
+        if (writeBatch.isEmpty()) return
+        val app = pendingApp ?: return
+        val batch = writeBatch.drain()
+        val editor = prefs(app).edit()
+        for ((key, value) in batch) {
+            when (value) {
+                null -> editor.remove(key)
+                is Int -> editor.putInt(key, value)
+                else -> editor.putString(key, value.toString())
+            }
+        }
+        editor.apply()
+        SettingMetrics.onThemeWriteFlushed(batch.size)
+    }
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

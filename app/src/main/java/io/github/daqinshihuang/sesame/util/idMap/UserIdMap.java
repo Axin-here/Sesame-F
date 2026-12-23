@@ -368,6 +368,24 @@ public class UserIdMap {
     public static UserEntity get(String userId) {
         return userMap.get(userId);
     }
+
+    /**
+     * 只读读取该账号已落盘的 self.json，不触碰全局 userMap。
+     * <p>供账号列表这类「只想看昵称」的场景使用：{@link #loadSelf(String)} 会清空全局 userMap，
+     * 在遍历账号的循环里调用会让全局表最后只剩一个账号的数据。
+     */
+    public static UserEntity peekSelf(String userId) {
+        try {
+            String body = FileUtil.readFromFile(FileUtil.getSelfIdFile(userId));
+            if (body.isEmpty()) return null;
+            UserEntity.UserDto dto = JsonUtil.parseObject(body, new TypeReference<UserEntity.UserDto>() {
+            });
+            return dto == null ? null : dto.toEntity();
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+            return null;
+        }
+    }
     
     public synchronized static void add(UserEntity userEntity) {
         String userId = userEntity.getUserId();

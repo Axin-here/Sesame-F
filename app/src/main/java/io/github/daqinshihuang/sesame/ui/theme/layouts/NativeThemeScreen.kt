@@ -113,6 +113,11 @@ import io.github.daqinshihuang.sesame.util.Statistics.DataType
 import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
+import io.github.daqinshihuang.sesame.ui.settings.ConfigDeletePolicy
+import io.github.daqinshihuang.sesame.ui.settings.IconVisibilityPolicy
+import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
+import io.github.daqinshihuang.sesame.ui.settings.NativeTabPolicy
+import io.github.daqinshihuang.sesame.ui.settings.PermissionRefreshPolicy
 import kotlinx.coroutines.launch
 import androidx.compose.ui.window.Dialog
 import kotlin.math.roundToInt
@@ -446,6 +451,7 @@ private fun StatisticsGrid(statistics: Statistics) {
 @Composable
 
 fun LogRetentionSettings(onReloadConfig: () -> Unit) {
+    val context = LocalContext.current
     SmallTitle(text = "留存")
     CardColumn {
         var keepDays by remember {
@@ -461,7 +467,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 val value = keepDays.roundToInt().coerceIn(1, 30)
                 keepDays = value.toFloat()
                 AppConfig.INSTANCE.logKeepDays = value
-                AppConfig.save()
+                saveAppConfigOrToast(context)
                 onReloadConfig()
             }
         )
@@ -478,7 +484,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 val value = maxEntries.roundToInt().coerceIn(50, 10000)
                 maxEntries = value.toFloat()
                 AppConfig.INSTANCE.logMaxEntries = value
-                AppConfig.save()
+                saveAppConfigOrToast(context)
                 onReloadConfig()
             }
         )
@@ -496,7 +502,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 if (enabled) {
                     AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
                 }
-                AppConfig.save()
+                saveAppConfigOrToast(context)
                 onReloadConfig()
             }
         )
@@ -513,7 +519,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 onValueChangeFinished = {
                     AppConfig.INSTANCE.blacklistResetDays = resetDays.roundToInt().coerceIn(1, 30)
                     AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
-                    AppConfig.save()
+                    saveAppConfigOrToast(context)
                     onReloadConfig()
                 }
             )
@@ -652,15 +658,15 @@ fun ConfigTab(activity: MiuixMainActivity) {
             dir.listFiles()?.forEach { configDir ->
                 if (configDir.isDirectory) {
                     val userId = configDir.name
-                    UserIdMap.loadSelf(userId)
-                    val userEntity = UserIdMap.get(userId)
-                    val label = UserIdMap.getAccountLabel(userId) ?: userId
-                    // 副标题优先显示「昵称:账号」；新用户尚未被模块钩子同步资料（self.json 不存在）时
-                    // 回退显示 userId 本身，避免空白且仍能区分账号
-                    // 副标题优先显示「昵称:账号」；昵称缺失时只显示账号，不再出现字面 "null"
-                    val summary = userEntity?.let { ue ->
-                        ue.showName?.let { name -> "$name: ${ue.account}" } ?: (ue.account ?: userId)
-                    } ?: userId
+                    // 只读读取 self.json：不触碰全局 userMap，避免遍历账号列表时把别的账号数据清掉
+                    val userEntity = UserIdMap.peekSelf(userId)
+                    val label = NativeTabPolicy.displayLabel(
+                        userEntity?.showName, userEntity?.account, userId
+                    )
+                    // 副标题优先显示「昵称:账号」；昵称缺失时退回账号，再退回 userId，不出现字面 "null"
+                    val summary = NativeTabPolicy.accountSummary(
+                        userEntity?.showName, userEntity?.account, userId
+                    )
                     accountCount++
                     list.add(Triple(userId, label, summary))
                 }
@@ -671,7 +677,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
         // 「默认」不是账号，只是新账号的模板；一个账号都没同步到时要说明原因，
         // 否则用户会以为模块获取不到账号，改完设置又发现没有落盘目标。
         list.add(0, Triple(null, "默认",
-            if (accountCount == 0) "尚未同步到支付宝账号：先在支付宝登录，并让模块运行一次" else null))
+            if (accountCount == 0) NativeTabPolicy.emptyAccountsHint() else null))
         list
     }
 
@@ -680,7 +686,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
     // 同一时间只允许展开一行
     var revealedUid by remember { mutableStateOf<String?>(null) }
 
-    CrystalHeader("配置", "支付宝 · 共 ${items.size - 1} 个账号", Icons.Rounded.Tune)
+    CrystalHeader("配置", NativeTabPolicy.accountCountLabel(items.size - 1), Icons.Rounded.Tune)
     SmallTitle("支付宝", items.size-1, Icons.Rounded.AccountBalanceWallet)
     CardColumn {
         // 全局配置：只存「在这里改过」的字段，账号开启「使用全局配置」后按「账号为底 + 全局覆盖」生效
@@ -712,7 +718,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
                         revealedUid = null
                         // 宿主运行中它的注入进程会持续写账号目录，删完立刻被重建，所以直接拒绝
                         if (FileUtil.isHostRunning()) {
-                            ToastUtil.show(context, "支付宝正在运行，请先在系统里强制停止支付宝，再删除账号")
+                            ToastUtil.show(context, NativeTabPolicy.hostRunningHint())
                         } else {
                             pendingDelete = Triple(userId, title, summary)
                         }
@@ -725,18 +731,39 @@ fun ConfigTab(activity: MiuixMainActivity) {
     }
 
     pendingDelete?.let { target ->
-        val display = if (target.third.isNullOrBlank()) target.second else "${target.second}（${target.third}）"
+        val uid = target.first
+        val display = NativeTabPolicy.deleteDisplay(target.second, target.third)
         ConfirmDialog(
-            title = "删除账号",
-            text = "将删除 $display 的配置、状态与备份，无法恢复。该账号下次登录时会重新出现，并从默认配置开始。",
+            title = NativeTabPolicy.deleteTitle(),
+            text = NativeTabPolicy.deleteConfirmText(display),
             onConfirm = {
                 pendingDelete = null
                 revealedUid = null
-                val deleted = FileUtil.deleteAccount(target.first)
-                // 模块 App 若正持有该账号配置，卸载掉，避免继续往已删除的目录写
-                ConfigV2.unload()
+                // 删除账号时连带清理只认 uid 的附属记录，避免下次登录自动套用旧全局模式 / 旧切号顺序 / 旧定时任务
+                if (ConfigDeletePolicy.shouldClearGlobalMode(uid)) {
+                    AppConfig.setGlobalConfigMode(uid, false)
+                }
+                val accounts = AccountSwitchConfig.getAccountSwitchAccounts()
+                val remainingAccounts = accounts.filterNot { it.uid == uid }
+                if (remainingAccounts.size != accounts.size) {
+                    AccountSwitchConfig.setAccountSwitchAccounts(remainingAccounts)
+                }
+                val schedules = AccountSwitchConfig.getAccountTaskSchedules()
+                val remainingSchedules = schedules.filterNot { it.uid == uid }
+                if (remainingSchedules.size != schedules.size) {
+                    AccountSwitchConfig.setAccountTaskSchedules(remainingSchedules)
+                }
+                val deleted = FileUtil.deleteAccount(uid)
+                // 只有当前加载的就是这个账号时才卸载，避免把别的账号配置一起卸掉
+                if (ConfigDeletePolicy.shouldUnload(ConfigV2.getCurrentUserId(), uid)) {
+                    ConfigV2.unload()
+                }
                 refreshKey++
-                ToastUtil.show(context, if (deleted) "已删除账号 ${target.second}" else "删除失败，请检查存储权限")
+                ToastUtil.show(
+                    context,
+                    if (deleted) NativeTabPolicy.deleteSuccessText(target.second)
+                    else NativeTabPolicy.deleteFailedText()
+                )
             },
             onDismiss = { pendingDelete = null }
         )
@@ -754,14 +781,14 @@ fun ConfigTab(activity: MiuixMainActivity) {
         // 滑块模式只影响模块 App 的数值输入方式；共享状态让所有已打开页面立即重组，无需重启。
         BooleanSwitch("滑块模式", sliderModeState.value, summary = "关闭后使用窗口输入数值") {
             AppConfig.INSTANCE.sliderMode = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             sliderModeState.value = it
         }
         // 这几项原先是「按账号」存在账号配置里，现改为全局配置 AppConfig（模块级，不分账号）
         var newRpc by remember { mutableStateOf(AppConfig.INSTANCE.newRpc ?: true) }
         BooleanSwitch("最新接口", newRpc, summary = "最低支持 v10.3.96.8100") {
             AppConfig.INSTANCE.newRpc = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             newRpc = it
             // 换接口要重挂 RPC bridge，必须让注入进程整体重启（只重载配置不够）
             activity.broadcastRestart()
@@ -769,7 +796,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
         var showToast by remember { mutableStateOf(AppConfig.INSTANCE.showToast ?: true) }
         BooleanSwitch("气泡提示", showToast) {
             AppConfig.INSTANCE.showToast = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             showToast = it
             activity.broadcastReloadConfig()
         }
@@ -789,21 +816,21 @@ fun ConfigTab(activity: MiuixMainActivity) {
                 val value = toastOffsetY.roundToInt()
                 toastOffsetY = value.toFloat()
                 AppConfig.INSTANCE.toastOffsetY = value
-                AppConfig.save()
+                saveAppConfigOrToast(context)
                 activity.broadcastReloadConfig()
             }
         )
         var enableOnGoing by remember { mutableStateOf(AppConfig.INSTANCE.enableOnGoing ?: false) }
         BooleanSwitch("开启状态栏禁删", enableOnGoing) {
             AppConfig.INSTANCE.enableOnGoing = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             enableOnGoing = it
             activity.broadcastReloadConfig()
         }
         var closeCaptchaDialog by remember { mutableStateOf(AppConfig.INSTANCE.closeCaptchaDialog ?: true) }
         BooleanSwitch("屏蔽部分弹窗", closeCaptchaDialog) {
             AppConfig.INSTANCE.closeCaptchaDialog = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             closeCaptchaDialog = it
             activity.broadcastReloadConfig()
         }
@@ -819,7 +846,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
                 gameCaptureActive = false
                 AppConfig.INSTANCE.gameCaptureActive = false
             }
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             activity.broadcastReloadConfig()
         }
         BooleanSwitch(
@@ -833,7 +860,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
             }
             gameCaptureActive = it
             AppConfig.INSTANCE.gameCaptureActive = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             activity.broadcastReloadConfig()
             if (it && !HostBridge.isPaired(context)) {
                 ToastUtil.show(context, "监控已开启，打开支付宝后生效")
@@ -856,45 +883,53 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
     SmallTitle(text = "系统")
     CardColumn {
         // 文件权限：常驻显示当前授权状态，未授权时点击直接跳到系统授权页
-        val hasFilePerm = try {
-            PermissionUtil.checkFilePermissions(context)
-        } catch (e: Exception) {
-            activity.hasPermission
+        val hasFilePerm = remember(activity.permissionRefreshKey) {
+            try {
+                PermissionUtil.checkFilePermissions(context)
+            } catch (e: Exception) {
+                activity.hasPermission
+            }
         }
         ArrowPreference(
             title = "文件权限",
-            summary = if (hasFilePerm) "已授权：可读写共享目录与配置备份" else "未授权：配置、日志与备份无法正常读写，点此申请",
+            summary = PermissionRefreshPolicy.fileSummary(hasFilePerm),
             onClick = {
                 if (hasFilePerm) {
-                    ToastUtil.show(context, "文件权限已授权")
+                    ToastUtil.show(context, PermissionRefreshPolicy.grantedToast())
                 } else {
                     try {
                         PermissionUtil.checkOrRequestFilePermissions(activity)
                         activity.hasRequestedPermission = true
                     } catch (e: Exception) {
-                        ToastUtil.show(context, "申请权限失败")
+                        ToastUtil.show(context, PermissionRefreshPolicy.requestFailedToast())
                     }
                 }
             }
         )
         var iconHidden by remember { mutableStateOf(activity.isIconHidden()) }
-        BooleanSwitch("隐藏图标", iconHidden) {
-            activity.toggleHideIcon()
-            iconHidden = activity.isIconHidden()
+        var pendingIconHidden by remember { mutableStateOf<Boolean?>(null) }
+        BooleanSwitch("隐藏图标", iconHidden) { target ->
+            if (IconVisibilityPolicy.isValidTarget(iconHidden, target)) pendingIconHidden = target
         }
-        val uiPrefs = activity.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
-        var followSystem by remember {
-            mutableStateOf(if (uiPrefs.contains("follow_system")) uiPrefs.getBoolean("follow_system", true) else AppConfig.INSTANCE.followSystem ?: true)
+        pendingIconHidden?.let { target ->
+            ConfirmDialog(
+                title = IconVisibilityPolicy.confirmTitle(target),
+                text = IconVisibilityPolicy.confirmText(target),
+                confirmText = if (target) "隐藏" else "恢复",
+                onConfirm = {
+                    pendingIconHidden = null
+                    val ok = activity.setIconHidden(target)
+                    iconHidden = activity.isIconHidden()
+                    ToastUtil.show(context, if (ok) IconVisibilityPolicy.resultText(target) else IconVisibilityPolicy.failText())
+                },
+                onDismiss = { pendingIconHidden = null }
+            )
         }
-        var darkMode by remember {
-            mutableStateOf(if (uiPrefs.contains("dark_mode")) uiPrefs.getBoolean("dark_mode", false) else AppConfig.INSTANCE.darkMode ?: false)
-        }
+        var followSystem by remember { mutableStateOf(readUiFollowSystem(activity)) }
+        var darkMode by remember { mutableStateOf(readUiDarkMode(activity)) }
         BooleanSwitch("深色模式", darkMode) {
-            AppConfig.INSTANCE.darkMode = it
             // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
-            AppConfig.INSTANCE.followSystem = false
-            AppConfig.save()
-            uiPrefs.edit().putBoolean("dark_mode", it).putBoolean("follow_system", false).apply()
+            saveUiMode(activity, darkMode = it, followSystem = false)
             darkMode = it
             followSystem = false
             activity.window.decorView.post {
@@ -904,13 +939,11 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看切换", logViewByRun) {
             AppConfig.INSTANCE.logViewByRun = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             logViewByRun = it
         }
         BooleanSwitch("跟随系统设置", followSystem) {
-            AppConfig.INSTANCE.followSystem = it
-            AppConfig.save()
-            uiPrefs.edit().putBoolean("follow_system", it).apply()
+            saveUiMode(activity, followSystem = it)
             followSystem = it
             activity.window.decorView.post {
                 runCatching { activity.recreate() }
@@ -919,23 +952,25 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
         var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
         BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
             AppConfig.INSTANCE.keepWifiOnWake = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             keepWifiOnWake = it
         }
         var batteryPerm by remember { mutableStateOf(AppConfig.INSTANCE.batteryPerm ?: true) }
         BooleanSwitch("申请支付宝后台权限", batteryPerm) {
             AppConfig.INSTANCE.batteryPerm = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             batteryPerm = it
         }
         if (batteryPerm) {
-            val hasPerm = try {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-                pm?.isIgnoringBatteryOptimizations("com.eg.android.AlipayGphone") == true
-            } catch (e: Exception) {
-                false
+            val hasPerm = remember(activity.permissionRefreshKey) {
+                try {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    pm?.isIgnoringBatteryOptimizations("com.eg.android.AlipayGphone") == true
+                } catch (e: Exception) {
+                    false
+                }
             }
-            if (!hasPerm) {
+            if (PermissionRefreshPolicy.shouldShowBatteryRequest(batteryPerm, hasPerm)) {
                 ArrowPreference(
                     title = "立即申请权限",
                     onClick = {
@@ -955,7 +990,7 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
         var wakeScreenOnNetworkFail by remember { mutableStateOf(AppConfig.INSTANCE.wakeScreenOnNetworkFail ?: false) }
         BooleanSwitch("网络失败时点亮屏幕", wakeScreenOnNetworkFail, "夜间深度睡眠下亮屏可打断深度休眠，给网络重连一个机会") {
             AppConfig.INSTANCE.wakeScreenOnNetworkFail = it
-            AppConfig.save()
+            saveAppConfigOrToast(context)
             wakeScreenOnNetworkFail = it
         }
     }
@@ -1059,4 +1094,11 @@ fun CardColumn(
         specular = specular,
         content = content
     )
+}
+
+/** 原生主题页设置项统一保存入口：写盘失败时提示，不再静默忽略返回值 */
+private fun saveAppConfigOrToast(context: Context, item: String? = null): Boolean {
+    val saved = AppConfig.save()
+    if (!saved) ToastUtil.show(context, MainSavePolicy.failureToast(item))
+    return saved
 }

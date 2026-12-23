@@ -31,11 +31,27 @@ internal class UpdatePreferences(context: Context) {
         get() = prefs.getString(KEY_LAST_SOURCE, null)
         set(value) = prefs.edit().putString(KEY_LAST_SOURCE, value).apply()
 
+    /** 最近一次检查结果（时间/文案/是否失败）落盘，进程重启后关于页仍可展示 */
+    var lastCheckAt: Long
+        get() = prefs.getLong(KEY_LAST_CHECK_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_CHECK_AT, value).apply()
+
+    var lastCheckMessage: String?
+        get() = prefs.getString(KEY_LAST_CHECK_MESSAGE, null)
+        set(value) = prefs.edit().putString(KEY_LAST_CHECK_MESSAGE, value).apply()
+
+    var lastCheckFailed: Boolean
+        get() = prefs.getBoolean(KEY_LAST_CHECK_FAILED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LAST_CHECK_FAILED, value).apply()
+
     companion object {
         private const val PREFS_NAME = "sesame_app_update"
         private const val KEY_AUTO_CHECK = "auto_check_enabled"
         private const val KEY_UPDATE_CHANNEL = "update_channel"
         private const val KEY_IGNORED_VERSION = "ignored_version"
         private const val KEY_LAST_SOURCE = "last_download_source"
+        private const val KEY_LAST_CHECK_AT = "last_check_at"
+        private const val KEY_LAST_CHECK_MESSAGE = "last_check_message"
+        private const val KEY_LAST_CHECK_FAILED = "last_check_failed"
     }
 }

@@ -282,6 +282,11 @@ public class ConfigV2 {
         return GLOBAL_USER_ID.equals(userId);
     }
 
+    /** 当前已加载配置对应的账号（未加载时为 null），供卸载判断与清理逻辑使用 */
+    public static synchronized String getCurrentUserId() {
+        return currentUserId;
+    }
+
     public static synchronized Boolean save(String userId, Boolean force) {
         // 全局页只写全局覆盖层，全局模式账号只写本账号增量：
         // 两个文件互不整份覆盖，加载时「账号为底 + 全局覆盖」才不会被反向写脏
@@ -355,6 +360,13 @@ public class ConfigV2 {
         String userName = "";
         File configV2File = null;
         Boolean inheritModuleEnabled = null;
+        // 模型可能被复用（不再每次销毁重建）：先把字段值全部归零，
+        // 磁盘上缺省的键才不会继承上一次加载（可能是别的账号）留下的值
+        try {
+            Model.resetAllFieldValues();
+        } catch (Throwable e) {
+            Log.printStackTrace(e);
+        }
         // 全局配置页以「默认」为底再叠全局覆盖；全局模式账号以本账号配置为底再叠全局覆盖
         boolean globalOverlay = isGlobalPage(userId)
                 || (!StringUtil.isEmpty(userId) && AppConfig.isGlobalConfigMode(userId));
@@ -998,6 +1010,11 @@ public class ConfigV2 {
                 }
             }
         }
+    }
+
+    /** 用最近一份滚动备份覆盖指定账号（空串为「默认」）的配置，供界面上的恢复入口使用 */
+    public static synchronized boolean restoreLatestBackup(String userId) {
+        return restoreFromBackup(ConfigPreload.getConfigFile(userId), userId);
     }
 
     /**

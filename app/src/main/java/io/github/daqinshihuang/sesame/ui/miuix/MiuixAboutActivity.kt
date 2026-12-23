@@ -23,9 +23,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,7 @@ import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.R
 import io.github.daqinshihuang.sesame.data.Agreement
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
+import io.github.daqinshihuang.sesame.ui.settings.UpdateCheckPolicy
 import io.github.daqinshihuang.sesame.update.AppUpdateManager
 import io.github.daqinshihuang.sesame.update.UpdateChannel
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -66,14 +69,23 @@ fun AboutScreen(activity: MiuixAboutActivity) {
     var autoCheck by remember { mutableStateOf(AppUpdateManager.isAutoCheckEnabled(activity)) }
     var updateChannel by remember { mutableStateOf(AppUpdateManager.getUpdateChannel(activity)) }
     var showChannelDialog by remember { mutableStateOf(false) }
+    // 应用内只读协议页：返回后触发同意时间重新读取
+    var showAgreement by rememberSaveable { mutableStateOf(false) }
+    val acceptedAt = remember(showAgreement) { Agreement.acceptedAtText() }
     // 上次检查更新的落点：让用户能区分「已是最新」和「没查成（网络/限流）」
     val lastCheck = AppUpdateManager.lastCheck.value
     val lastCheckText = remember(lastCheck) {
-        lastCheck?.let {
-            val time = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
-                .format(java.util.Date(it.atMillis))
-            "$time 检查：${it.message}"
-        }
+        lastCheck?.let { UpdateCheckPolicy.lastCheckText(it.atMillis, it.message) }
+    }
+    // 进程重启后把落盘的上次检查结果读回来
+    LaunchedEffect(activity) { AppUpdateManager.loadLastCheck(activity) }
+    if (showAgreement) {
+        AgreementScreen(
+            onAgree = { showAgreement = false },
+            onExit = { showAgreement = false },
+            readOnly = true
+        )
+        return
     }
     Scaffold(
         topBar = {
@@ -138,7 +150,7 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                 ArrowPreference(
                     title = "检查更新",
                     summary = lastCheckText ?: "检查并安装 GitHub 最新版本",
-                    onClick = { AppUpdateManager.openDialog(activity) }
+                    onClick = { AppUpdateManager.openDialog(activity, recheck = true) }
                 )
                 SwitchPreference(
                     title = "自动检查更新",
@@ -162,8 +174,8 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                     title = "用户协议",
                     // 同意时间只落在本机，这里回读展示，顺带说明「同意的是哪一版」
                     summary = "条款版本 ${Agreement.VERSION} · " +
-                            (Agreement.acceptedAtText()?.let { "同意于 $it" } ?: "未记录同意时间"),
-                    onClick = { openWebUrl(activity, TERMS_URL) }
+                            (acceptedAt?.let { "同意于 $it" } ?: "未记录同意时间"),
+                    onClick = { showAgreement = true }
                 )
             }
             if (showChannelDialog) {
@@ -207,10 +219,6 @@ fun AboutScreen(activity: MiuixAboutActivity) {
         }
     }
 }
-
-/** 条款文档地址：路径含中文，用百分号编码，避免个别浏览器或应用解析失败 */
-private const val TERMS_URL =
-    "https://github.com/Daqinshihuang/Sesame-F/blob/main/docs/%E5%90%88%E8%A7%84%E4%B8%8E%E5%85%8D%E8%B4%A3.md"
 
 private fun openWebUrl(activity: MiuixBaseActivity, url: String) {
     try {

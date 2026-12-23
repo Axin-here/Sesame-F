@@ -35,6 +35,7 @@ import androidx.core.view.WindowCompat
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
+import io.github.daqinshihuang.sesame.ui.settings.UiModePolicy
 import io.github.daqinshihuang.sesame.util.LanguageUtil
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -52,6 +53,12 @@ open class MiuixBaseActivity : AppCompatActivity() {
         ViewAppInfo.init(applicationContext)
         ThemePrefs.ensureLoaded(applicationContext)
         setupSystemBars()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 主题设置的合并写盘有 120ms 延迟：页面退到后台时立即落一次，避免改动丢失
+        ThemePrefs.flushPending(this)
     }
 
     /**
@@ -222,16 +229,10 @@ open class MiuixBaseActivity : AppCompatActivity() {
 
     private fun isDarkTheme(): Boolean = isAppInDarkMode(this)
 
-    // 独立界面进程可能无法写入宿主共享目录里的 appConfig.json，深色开关另存一份 UI 进程私有偏好确保生效
-    private fun preferUiFollowSystem(): Boolean {
-        val sp = getSharedPreferences("sesame_f_ui_state", MODE_PRIVATE)
-        return if (sp.contains("follow_system")) sp.getBoolean("follow_system", true) else AppConfig.INSTANCE.followSystem != false
-    }
+    // 独立界面进程可能无法写入宿主共享目录里的 appConfig.json：只有写失败才退化到 UI 私有副本
+    private fun preferUiFollowSystem(): Boolean = readUiFollowSystem(this)
 
-    private fun preferUiDarkMode(): Boolean {
-        val sp = getSharedPreferences("sesame_f_ui_state", MODE_PRIVATE)
-        return if (sp.contains("dark_mode")) sp.getBoolean("dark_mode", false) else AppConfig.INSTANCE.darkMode == true
-    }
+    private fun preferUiDarkMode(): Boolean = readUiDarkMode(this)
 
     private fun isThreeButtonNavigation(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
@@ -262,20 +263,47 @@ open class MiuixBaseActivity : AppCompatActivity() {
 }
 
 /** 与 MiuixBaseActivity 同源的应用深浅色判定，供主题兼容布局复用 */
+fun readUiFollowSystem(context: Context): Boolean {
+    val sp = context.applicationContext.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
+    val appValue: Boolean? = AppConfig.INSTANCE.followSystem
+    return UiModePolicy.readFollowSystem(sp.contains("follow_system"), sp.getBoolean("follow_system", true), appValue)
+}
+
+fun readUiDarkMode(context: Context): Boolean {
+    val sp = context.applicationContext.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
+    val appValue: Boolean? = AppConfig.INSTANCE.darkMode
+    return UiModePolicy.readDarkMode(sp.contains("dark_mode"), sp.getBoolean("dark_mode", false), appValue)
+}
+
+/**
+ * 深浅色唯一写入入口：先写共享目录 AppConfig；成功则清掉 UI 私有副本（避免双真源），
+ * 失败（独立界面进程写不了共享目录）才把私有副本作为兜底写入。
+ */
+fun saveUiMode(context: Context, darkMode: Boolean? = null, followSystem: Boolean? = null): Boolean {
+    val app = context.applicationContext
+    val config = AppConfig.INSTANCE
+    if (darkMode != null) config.darkMode = darkMode
+    if (followSystem != null) config.followSystem = followSystem
+    val saved = AppConfig.save()
+    val editor = app.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE).edit()
+    if (UiModePolicy.shouldWriteLegacy(saved)) {
+        if (darkMode != null) editor.putBoolean("dark_mode", darkMode)
+        if (followSystem != null) editor.putBoolean("follow_system", followSystem)
+    } else {
+        if (darkMode != null) editor.remove("dark_mode")
+        if (followSystem != null) editor.remove("follow_system")
+    }
+    editor.apply()
+    return saved
+}
+
 fun isAppInDarkMode(context: Context): Boolean {
     val app = context.applicationContext
-    val sp = app.getSharedPreferences("sesame_f_ui_state", Context.MODE_PRIVATE)
-    val followSystem = if (sp.contains("follow_system")) {
-        sp.getBoolean("follow_system", true)
-    } else {
-        AppConfig.INSTANCE.followSystem != false
-    }
+    val followSystem = readUiFollowSystem(context)
     return if (followSystem) {
         (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    } else if (sp.contains("dark_mode")) {
-        sp.getBoolean("dark_mode", false)
     } else {
-        AppConfig.INSTANCE.darkMode == true
+        readUiDarkMode(context)
     }
 }
 

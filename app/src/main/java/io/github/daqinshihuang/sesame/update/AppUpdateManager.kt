@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.mutableStateOf
 import io.github.daqinshihuang.sesame.BuildConfig
+import io.github.daqinshihuang.sesame.ui.settings.UpdateCheckPolicy
 import io.github.daqinshihuang.sesame.util.Log
 import java.io.File
 
@@ -59,6 +60,10 @@ object AppUpdateManager {
     @Volatile
     private var checkInFlight = false
 
+    /** 检查代际号：切换渠道时递增，在途的旧渠道结果据此丢弃 */
+    @Volatile
+    private var checkGeneration = 0L
+
     @Volatile
     private var manualRequested = false
 
@@ -75,6 +80,16 @@ object AppUpdateManager {
     /** 回到前台补检查的最小间隔：低于这个值不重复请求 GitHub */
     private const val AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000
 
+    /** 关于页展示前把落盘的上次检查结果读回内存状态（进程重启后仍能看到） */
+    fun loadLastCheck(context: Context) {
+        if (lastCheck.value != null) return
+        val prefs = UpdatePreferences(context.applicationContext)
+        val at = prefs.lastCheckAt
+        if (at > 0L) {
+            lastCheck.value = UpdateCheckRecord(at, prefs.lastCheckMessage ?: "", prefs.lastCheckFailed)
+        }
+    }
+
     fun isAutoCheckEnabled(context: Context): Boolean =
         UpdatePreferences(context).autoCheckEnabled
 
@@ -88,13 +103,23 @@ object AppUpdateManager {
     }
 
     fun setUpdateChannel(context: Context, channel: UpdateChannel) {
-        UpdatePreferences(context).updateChannel = channel.storageValue
+        val prefs = UpdatePreferences(context)
+        val oldChannel = prefs.updateChannel
+        prefs.updateChannel = channel.storageValue
+        if (UpdateCheckPolicy.shouldResetIgnored(oldChannel, channel.storageValue)) {
+            // 旧渠道的忽略记录不适用于新渠道，否则同版本号可能在新渠道被永久忽略
+            prefs.ignoredVersion = null
+        }
+        // 新渠道允许立即重新检查，不受上次自动检查的 30 分钟节流限制
+        lastAutoCheckAt = 0L
+        checkGeneration++
+        synchronized(this) {
+            checkInFlight = false
+            manualRequested = false
+        }
         mainHandler.post {
             val phase = state.value.phase
-            if (phase != UpdatePhase.DOWNLOADING &&
-                phase != UpdatePhase.VERIFYING &&
-                phase != UpdatePhase.READY
-            ) {
+            if (UpdateCheckPolicy.canClearStateOnChannelChange(phase.name)) {
                 state.value = UpdateState()
             }
         }
@@ -134,18 +159,12 @@ object AppUpdateManager {
         startCheck(app, manual = false, onUpdateFound = onUpdateFound)
     }
 
-    /** 用户点击「有新版」或关于页「检查更新」。 */
-    fun openDialog(context: Context) {
+    /** 用户点击「有新版」或关于页「检查更新」；recheck=true 时即使已有 AVAILABLE 也重新检查 */
+    fun openDialog(context: Context, recheck: Boolean = false) {
         val app = context.applicationContext
         dialogVisible.value = true
         val s = state.value
-        val keepExisting = s.phase == UpdatePhase.AVAILABLE ||
-            s.phase == UpdatePhase.DOWNLOADING ||
-            s.phase == UpdatePhase.VERIFYING ||
-            s.phase == UpdatePhase.READY ||
-            s.phase == UpdatePhase.INSTALL_LAUNCHED ||
-            s.phase == UpdatePhase.ERROR_DOWNLOAD
-        if (!keepExisting) {
+        if (!UpdateCheckPolicy.shouldReuseStateOnOpen(s.phase.name, recheck)) {
             startCheck(app, manual = true, onUpdateFound = null)
         }
     }
@@ -323,6 +342,7 @@ object AppUpdateManager {
         if (manual) {
             state.value = UpdateState(phase = UpdatePhase.CHECKING)
         }
+        val startedGeneration = checkGeneration
         Thread({
             val result = try {
                 val includePrerelease = prefs.updateChannel == UpdateChannel.BETA.storageValue
@@ -337,13 +357,28 @@ object AppUpdateManager {
             val isManual = manualRequested
             val ignoredVersion = prefs.ignoredVersion
             mainHandler.post {
-                checkInFlight = false
-                manualRequested = false
+                val stale = synchronized(this) {
+                    if (UpdateCheckPolicy.isStale(startedGeneration, checkGeneration)) {
+                        true
+                    } else {
+                        checkInFlight = false
+                        manualRequested = false
+                        false
+                    }
+                }
+                // 在途期间切换过渠道：旧渠道结果直接丢弃，不能覆盖新渠道状态
+                if (stale) return@post
                 val now = System.currentTimeMillis()
-                lastCheck.value = when (result) {
+                val record = when (result) {
                     is UpdateCheckResult.Found -> UpdateCheckRecord(now, "发现 v${result.info.version}", false)
                     UpdateCheckResult.UpToDate -> UpdateCheckRecord(now, "已是最新版本", false)
                     is UpdateCheckResult.Failed -> UpdateCheckRecord(now, result.message, true)
+                }
+                lastCheck.value = record
+                UpdatePreferences(app).apply {
+                    lastCheckAt = now
+                    lastCheckMessage = record.message
+                    lastCheckFailed = record.failed
                 }
                 when (result) {
                     is UpdateCheckResult.Found -> {

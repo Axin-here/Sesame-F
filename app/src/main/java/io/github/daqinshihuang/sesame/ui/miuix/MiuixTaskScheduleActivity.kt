@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.data.ModelGroup
+import io.github.daqinshihuang.sesame.ui.settings.ScheduleTimesPolicy
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -57,47 +59,66 @@ class MiuixTaskScheduleActivity : MiuixBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                saveAndFinish()
+            }
+        })
         setAppContent {
             TaskScheduleScreen(this)
         }
     }
 
-    override fun onBackPressed() {
-        saveEditing()
-        super.onBackPressed()
-    }
-
-    /** 顶部返回按钮与系统返回统一入口：先保存再退出（与其它页面一致）。 */
+    /** 顶部返回按钮与系统返回统一入口：保存成功才退出，失败留在页面重试（与其它页面一致）。 */
     fun saveAndFinish() {
-        saveEditing()
-        finish()
+        if (saveEditing()) finish()
     }
 
     /**
      * 保存当前编辑面板的勾选与时间；没打开编辑面板时无操作。
      * 保存后收起面板（editingUid 置空），页面不退出。
      */
-    internal fun saveEditing() {
-        val uid = editingUid ?: return
+    internal fun saveEditing(): Boolean {
+        val uid = editingUid ?: return true
+        // 先校验勾选模块的时间：空/非法就拦下，避免底层静默丢弃后界面仍提示已保存
+        for (group in ModelGroup.entries) {
+            val code = group.getCode()
+            if (checkedMap[code] == true) {
+                val raw = timesMap[code] ?: ""
+                ScheduleTimesPolicy.validate(raw)?.let { error ->
+                    ToastUtil.show(this, "「${group.getName()}」$error")
+                    return false
+                }
+            }
+        }
         val rest = AccountSwitchConfig.getAccountTaskSchedules().filterNot { it.uid == uid }
         val added = ModelGroup.entries.mapNotNull { group ->
             val code = group.getCode()
             if (checkedMap[code] == true) {
-                val times = (timesMap[code] ?: "")
-                    .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val times = ScheduleTimesPolicy.split(timesMap[code] ?: "")
                 if (times.isEmpty()) null else AccountSwitchConfig.TaskSchedule(uid, code, times)
             } else null
         }
         if (added.isEmpty()) {
-            editingUid = null
-            return
+            // 全部取消勾选也要写盘，清掉该账号原有规则（原实现直接 return 导致删不掉）
+            return if (AccountSwitchConfig.setAccountTaskSchedules(rest)) {
+                version++
+                editingUid = null
+                ToastUtil.show(this, ScheduleTimesPolicy.clearedText())
+                true
+            } else {
+                ToastUtil.show(this, "保存失败，请检查存储权限")
+                false
+            }
         }
-        if (AccountSwitchConfig.setAccountTaskSchedules(rest + added)) {
+        return if (AccountSwitchConfig.setAccountTaskSchedules(rest + added)) {
             version++
             editingUid = null
-            ToastUtil.show(this, "已保存")
+            ToastUtil.show(this, ScheduleTimesPolicy.savedText())
+            true
         } else {
             ToastUtil.show(this, "保存失败，请检查存储权限")
+            false
         }
     }
 }
@@ -191,7 +212,7 @@ fun TaskScheduleScreen(activity: MiuixTaskScheduleActivity) {
                                 ) {
                                     Text(
                                         text = (ModelGroup.getName(rule.groupCode) ?: rule.groupCode)
-                                                + "：" + rule.times.joinToString(","),
+                                                + "：" + ScheduleTimesPolicy.join(rule.times),
                                         style = MiuixTheme.textStyles.headline1,
                                         color = MiuixTheme.colorScheme.onBackground,
                                         modifier = Modifier.weight(1f)
@@ -328,12 +349,14 @@ private fun ScheduleEditor(
         TextButton(text = "取消", onClick = onCancel)
         Spacer(Modifier.width(8.dp))
         TextButton(text = "保存", onClick = {
-            // 每个勾选模块都必须填了时间才能保存（校验在这里，落盘在 Activity.saveEditing()）
+            // 每个勾选模块都必须填了合法时间才能保存（落盘在 Activity.saveEditing() 也会再校验一次）
             ModelGroup.entries.forEach { group ->
                 val code = group.getCode()
-                if (checkedMap[code] == true && (timesMap[code] ?: "").isBlank()) {
-                    ToastUtil.show(context, "「${group.getName()}」请填写执行时间")
-                    return@TextButton
+                if (checkedMap[code] == true) {
+                    ScheduleTimesPolicy.validate(timesMap[code] ?: "")?.let { error ->
+                        ToastUtil.show(context, "「${group.getName()}」$error")
+                        return@TextButton
+                    }
                 }
             }
             onSave()

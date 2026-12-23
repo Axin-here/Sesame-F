@@ -4,7 +4,9 @@ import android.content.Intent
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.ui.SecKillWake
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -30,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +60,12 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.daqinshihuang.sesame.util.Log
 import io.github.daqinshihuang.sesame.util.StringUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
+import io.github.daqinshihuang.sesame.ui.settings.BackgroundSaveRunner
+import io.github.daqinshihuang.sesame.ui.settings.ConfigLoadPolicy
+import io.github.daqinshihuang.sesame.ui.settings.ExecutePrecheckPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SettingActionGate
+import io.github.daqinshihuang.sesame.ui.settings.SettingExitPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SettingSavePolicy
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -80,30 +90,40 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
 
         /** 预填搜索词：从二级页搜索结果跳进来时带上，进入即过滤到该字段 */
         const val EXTRA_SEARCH_QUERY = "searchQuery"
+
+        /** 需要定位并自动展开的字段编码（二级页搜索结果跳转） */
+        const val EXTRA_FOCUS_FIELD = "focusField"
     }
 
     private var userId: String? = null
     internal var groupCode: String? = null
     private var initialQuery: String? = null
+    private var focusField: String? = null
+
+    /** 后台加载完成标记：置 true 触发界面重组 */
+    internal var configLoaded by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         userId = intent.getStringExtra(EXTRA_USER_ID)
         groupCode = intent.getStringExtra(EXTRA_GROUP_CODE)
         initialQuery = intent.getStringExtra(EXTRA_SEARCH_QUERY)
-        // 直接从通知/进程重建进入本页时配置还没加载，字段集合是空的，
-        // 页面就只剩背景（表现为点开黑屏）。这里先按账号把配置读进内存。
-        runCatching {
-            Model.initAllModel()
-            ConfigPreload.prepare(userId)
-            ConfigV2.load(userId)
-        }.onFailure { Log.printStackTrace(it) }
+        focusField = intent.getStringExtra(EXTRA_FOCUS_FIELD)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                saveAndFinish()
+            }
+        })
         setAppContent {
+            if (!configLoaded) {
+                top.yukonga.miuix.kmp.basic.Text(ConfigLoadPolicy.loadingText())
+                return@setAppContent
+            }
             groupCode?.let { code ->
                 val group = ModelGroup.entries.find { it.name == code }
                 if (group != null) {
                     GroupFieldsContent(activity = this, userId = userId, groupCode = code, group = group,
-                            initialQuery = initialQuery)
+                            initialQuery = initialQuery, focusField = focusField)
                 } else {
                     top.yukonga.miuix.kmp.basic.Text("分组不存在: $code", color = MiuixTheme.colorScheme.error)
                 }
@@ -111,35 +131,49 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
                 top.yukonga.miuix.kmp.basic.Text("缺少参数", color = MiuixTheme.colorScheme.error)
             }
         }
-    }
-
-    override fun onBackPressed() {
-        save()
-        super.onBackPressed()
+        // 直接从通知/进程重建进入本页时配置还没加载，字段集合是空的（表现为点开黑屏）。
+        // 模型构建 + IdMap + 整份配置的读取放后台线程，完成后回 UI 触发重组。
+        Thread({
+            runCatching {
+                Model.ensureInitAllModel()
+                ConfigPreload.prepare(userId)
+                ConfigV2.load(userId)
+            }.onFailure { Log.printStackTrace(it) }
+            runOnUiThread {
+                configLoaded = true
+            }
+        }, "Sesame-ConfigLoad").start()
     }
 
     override fun onPause() {
         // F 的每个大类是独立 Activity：进入选择子页、切到别的大类或退到后台时先静默落盘，
         // 对应上游标签页切换时的 saveQuietly，缩小异常退出导致配置丢失的窗口。
-        saveQuietly()
+        // 整份配置的序列化、备份与写盘下沉到后台线程，避免页面切换时卡动画甚至 ANR。
         super.onPause()
+        saveQuietly()
     }
 
-    /** 顶部返回按钮与系统返回统一入口：先保存再退出。 */
+    /** 顶部返回按钮与系统返回统一入口：保存成功才退出，失败留在本页允许重试。 */
     fun saveAndFinish() {
-        save()
-        finish()
+        if (SettingActionGate.isBusy() || saveRunner.isRunning) {
+            ToastUtil.show(this, SettingExitPolicy.busyMessage())
+            return
+        }
+        if (SettingSavePolicy.canLeave(save())) finish()
     }
+
+    /** 静默保存单飞协调器：同一时刻只跑一轮，期间的新请求合并成一次补跑 */
+    private val saveRunner = BackgroundSaveRunner()
 
     /**
      * 统一落盘入口：本页字段变更只写内存，退出时写一次盘；有改动走 force=true，
      * 免掉 save() 内部的全量序列化比较。
-     * <p>写盘失败必须出声，否则改动无声消失。
+     * <p>写盘失败必须出声，否则改动无声消失；返回值决定能否退出/执行。
      * <p>userId 为空表示「默认」配置：它同样是可编辑、可落盘的模板配置，
      * ConfigV2.save(null, ...) 会写进 config_v2.json。这里不再以「未获取到账号」拦截，
      * 否则用户从「默认」进入后改的设置会全部丢失。
      */
-    fun save() {
+    fun save(): SettingSavePolicy.Result {
         val changed = ConfigV2.hasFieldChanges()
         // 全局字段（切号等）即时写进了公共配置文件，不走这条账号配置的落盘路径
         if (globalChanged) {
@@ -152,35 +186,63 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
                 restartPending = false
                 sendRestartIfNeeded()
             }
-            return
+            return SettingSavePolicy.Result.NO_CHANGES
         }
-        if (ConfigV2.save(userId, true)) {
-            restartPending = false
-            // 整点秒杀的唤醒闹钟跟着配置走：页面移除后由配置保存这一处负责重排
-            SecKillWake.rescheduleFromConfig(this)
-            ToastUtil.show(this, "保存成功！")
-            sendRestartIfNeeded()
-        } else {
-            ToastUtil.show(this, "保存失败，改动未落盘")
+        if (!SettingActionGate.tryEnter(SettingActionGate.Action.SAVE)) {
+            ToastUtil.show(this, SettingSavePolicy.busyText())
+            return SettingSavePolicy.Result.BUSY
+        }
+        try {
+            return if (ConfigV2.save(userId, true)) {
+                restartPending = false
+                // 整点秒杀的唤醒闹钟跟着配置走：页面移除后由配置保存这一处负责重排
+                SecKillWake.rescheduleFromConfig(this)
+                ToastUtil.show(this, SettingSavePolicy.successText())
+                sendRestartIfNeeded()
+                SettingSavePolicy.Result.SAVED
+            } else {
+                ToastUtil.show(this, SettingSavePolicy.failureText())
+                SettingSavePolicy.Result.FAILED
+            }
+        } finally {
+            SettingActionGate.exit(SettingActionGate.Action.SAVE)
         }
     }
 
     /** 静默保存成功、尚待正常退出时通知宿主重载 */
+    @Volatile
     private var restartPending = false
 
     private fun saveQuietly() {
         // userId 为空时保存的是「默认」模板，与正常退出走同一条落盘路径
-        if (!ConfigV2.hasFieldChanges()) return
-        try {
-            if (ConfigV2.save(userId, true)) {
-                restartPending = true
-                SecKillWake.rescheduleFromConfig(this)
-            } else {
-                Log.error("MiuixGroupFields", "静默保存失败，改动尚未落盘")
+        if (!SettingSavePolicy.quietSaveAllowed(isFinishing, ConfigV2.hasFieldChanges())) return
+        if (SettingActionGate.isBusy()) return
+        // 已有后台保存在跑：runner 会登记一次补跑，等当前这轮结束后在 UI 线程补上
+        if (!saveRunner.begin()) return
+        val uid = userId
+        val appContext = applicationContext
+        Thread({
+            var saved = false
+            try {
+                saved = ConfigV2.save(uid, true)
+                if (!saved) Log.error("MiuixGroupFields", "静默保存失败，改动尚未落盘")
+            } catch (t: Throwable) {
+                Log.printStackTrace(t)
             }
-        } catch (t: Throwable) {
-            Log.printStackTrace(t)
-        }
+            val needRerun = saveRunner.end()
+            if (saved) {
+                restartPending = true
+                try {
+                    // 闹钟重排可以在后台线程做（AlarmManager 线程安全）
+                    SecKillWake.rescheduleFromConfig(appContext)
+                } catch (t: Throwable) {
+                    Log.printStackTrace(t)
+                }
+            }
+            if (needRerun) {
+                runOnUiThread { if (!isFinishing) saveQuietly() }
+            }
+        }, "Sesame-ConfigSave").start()
     }
 
     /** 本页是否改过全局字段（值已即时写进公共配置文件） */
@@ -220,7 +282,9 @@ private sealed interface GroupFieldsRow {
 
 @Composable
 fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, groupCode: String, group: ModelGroup,
-                       initialQuery: String? = null) {
+                       initialQuery: String? = null, focusField: String? = null) {
+    // 从搜索结果跳进来时滚动到目标字段所在分区
+    val listState = rememberLazyListState()
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
     // 用 depVersion 作为 remember 键触发扁平行列表重建。
     var depVersion by remember { mutableStateOf(0) }
@@ -274,12 +338,32 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
      */
     val onExecute = remember {
         {
-            if (userId.isNullOrEmpty()) {
-                HostBridge.send(activity, "execute", null, group.getCode(), false)
-                ToastUtil.show(activity, "已发送执行请求：${group.getName()}")
-            } else {
-                HostBridge.send(activity, "switchExecute", userId, group.getCode(), false)
-                ToastUtil.show(activity, "已提交执行请求：${group.getName()}（将切换到该账号执行）")
+            when (ExecutePrecheckPolicy.decide(ConfigV2.hasFieldChanges(), SettingActionGate.isBusy())) {
+                ExecutePrecheckPolicy.Decision.BLOCK_BUSY ->
+                    ToastUtil.show(activity, SettingExitPolicy.busyMessage())
+                ExecutePrecheckPolicy.Decision.SAVE_FIRST -> {
+                    // 宿主读的是磁盘配置：先落盘再执行，保存失败则取消本次执行
+                    if (SettingSavePolicy.canLeave(activity.save())) {
+                        if (userId.isNullOrEmpty()) {
+                            HostBridge.send(activity, "execute", null, group.getCode(), false)
+                            ToastUtil.show(activity, "已发送执行请求：${group.getName()}")
+                        } else {
+                            HostBridge.send(activity, "switchExecute", userId, group.getCode(), false)
+                            ToastUtil.show(activity, "已提交执行请求：${group.getName()}（将切换到该账号执行）")
+                        }
+                    } else {
+                        ToastUtil.show(activity, ExecutePrecheckPolicy.saveBlockedMessage())
+                    }
+                }
+                else -> {
+                    if (userId.isNullOrEmpty()) {
+                        HostBridge.send(activity, "execute", null, group.getCode(), false)
+                        ToastUtil.show(activity, "已发送执行请求：${group.getName()}")
+                    } else {
+                        HostBridge.send(activity, "switchExecute", userId, group.getCode(), false)
+                        ToastUtil.show(activity, "已提交执行请求：${group.getName()}（将切换到该账号执行）")
+                    }
+                }
             }
             Unit
         }
@@ -287,15 +371,18 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
 
     // 搜索框：与四级页一致，按字段名/编码/描述过滤，并隐藏无匹配的分区
     // 带 initialQuery 进来时（二级页搜索结果跳转）直接以它为初始值，进页面即过滤并展开
-    var searchQuery by remember { mutableStateOf(initialQuery ?: "") }
-    var searchExpanded by remember { mutableStateOf(!initialQuery.isNullOrEmpty()) }
+    var searchQuery by rememberSaveable { mutableStateOf(initialQuery ?: "") }
+    var searchExpanded by rememberSaveable { mutableStateOf(!initialQuery.isNullOrEmpty()) }
     Scaffold(
         topBar = {
             if (searchExpanded) {
                 SearchTopBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    onCollapse = { searchExpanded = false }
+                    onCollapse = {
+                        searchExpanded = false
+                        searchQuery = ""
+                    }
                 )
             } else {
                 LogTopBar(
@@ -355,10 +442,19 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (focusField != null) {
+                LaunchedEffect(sections, focusField) {
+                    val index = sections.indexOfFirst { pair ->
+                        pair.second.any { it.field.code == focusField }
+                    }
+                    if (index >= 0) listState.animateScrollToItem(index)
+                }
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
+                state = listState,
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 if (rows.isEmpty()) {
@@ -386,7 +482,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                                     groupCode = groupCode,
                                     row = fieldRow,
                                     onDependencyChanged =
-                                        if (dependencyCodes.contains(fieldRow.field.code)) bumpDependency else null
+                                        if (dependencyCodes.contains(fieldRow.field.code)) bumpDependency else null,
+                                    initialExpanded = fieldRow.field.code == focusField
                                 )
                             }
                         }
@@ -423,7 +520,8 @@ private fun GroupFieldRow(
     userId: String?,
     groupCode: String,
     row: GroupFieldsRow.Field,
-    onDependencyChanged: (() -> Unit)?
+    onDependencyChanged: (() -> Unit)?,
+    initialExpanded: Boolean = false
 ) {
     // 不再自己画背景：行的容器由外层 CardColumn（= 库的 Card）统一负责，
     // 与一级页一样是「一张卡里排多行」，行的左右缩进交给行自身的 insideMargin
@@ -463,7 +561,8 @@ private fun GroupFieldRow(
                 FieldItem(
                     field = field,
                     onFieldChanged = onDependencyChanged,
-                    onGlobalChanged = { activity.globalChanged = true }
+                    onGlobalChanged = { activity.globalChanged = true },
+                    initialExpanded = initialExpanded
                 )
             }
         }

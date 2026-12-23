@@ -78,6 +78,8 @@ import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
 import androidx.compose.ui.window.DialogProperties
 import io.github.daqinshihuang.sesame.ui.theme.ThemeStore
 import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
+import io.github.daqinshihuang.sesame.ui.settings.PercentInputPolicy
+import io.github.daqinshihuang.sesame.ui.settings.ThemeResetPolicy
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -390,6 +392,7 @@ private fun ThemeSettingsScreen(
     val currentUiPercent = ThemePrefs.uiPercentFor(theme)
     val definitions = theme.effectiveSettings()
 
+    var pendingReset by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
     var showFontPickerDialog by remember { mutableStateOf(false) }
     var fontDialogSection by remember { mutableStateOf<String?>(null) }
@@ -548,10 +551,7 @@ private fun ThemeSettingsScreen(
                         disabledColor = Color(0xFFD32F2F).copy(alpha = 0.38f)
                     ),
                     summary = "将「${theme.name}」的 UI 比例、字体大小与设置项恢复为主题默认值",
-                    onClick = {
-                        ThemePrefs.resetThemeSettings(context, theme)
-                        ToastUtil.show(context, "已恢复默认设置")
-                    }
+                    onClick = { pendingReset = true }
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -618,18 +618,27 @@ private fun ThemeSettingsScreen(
                 top.yukonga.miuix.kmp.basic.TextField(
                     value = uiText,
                     onValueChange = { input ->
-                        val filtered = input.filter { it.isDigit() }.take(3)
+                        val filtered = PercentInputPolicy.filter(input)
                         uiText = filtered
-                        filtered.toIntOrNull()?.let { parsed ->
-                            uiSlider = parsed
-                                .coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
-                                .toFloat()
-                        }
+                        uiSlider = PercentInputPolicy.resolve(
+                            filtered,
+                            uiSlider.roundToInt(),
+                            THEME_UI_PERCENT_MIN,
+                            THEME_UI_PERCENT_MAX
+                        ).toFloat()
                     },
                     label = "手动输入百分比（${THEME_UI_PERCENT_MIN}–${THEME_UI_PERCENT_MAX}）",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                PercentInputPolicy.hint(uiText, THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)?.let { hint ->
+                    Text(
+                        text = hint,
+                        color = Color(0xFFD32F2F),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -641,12 +650,22 @@ private fun ThemeSettingsScreen(
                         text = "确定",
                         primary = true,
                         onClick = {
-                            val parsed = uiText.toIntOrNull() ?: uiSlider.roundToInt()
-                            ThemePrefs.setUiPercentFor(
-                                context,
-                                theme,
-                                parsed.coerceIn(THEME_UI_PERCENT_MIN, THEME_UI_PERCENT_MAX)
+                            val raw = uiText
+                            val applied = PercentInputPolicy.resolve(
+                                raw,
+                                uiSlider.roundToInt(),
+                                THEME_UI_PERCENT_MIN,
+                                THEME_UI_PERCENT_MAX
                             )
+                            ThemePrefs.setUiPercentFor(context, theme, applied)
+                            uiText = applied.toString()
+                            uiSlider = applied.toFloat()
+                            PercentInputPolicy.clampedToast(
+                                raw,
+                                applied,
+                                THEME_UI_PERCENT_MIN,
+                                THEME_UI_PERCENT_MAX
+                            )?.let { ToastUtil.show(context, it) }
                             showUiDialog = false
                         }
                     )
@@ -687,18 +706,27 @@ private fun ThemeSettingsScreen(
                 top.yukonga.miuix.kmp.basic.TextField(
                     value = fontText,
                     onValueChange = { input ->
-                        val filtered = input.filter { it.isDigit() }.take(3)
+                        val filtered = PercentInputPolicy.filter(input)
                         fontText = filtered
-                        filtered.toIntOrNull()?.let { parsed ->
-                            fontSlider = parsed
-                                .coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)
-                                .toFloat()
-                        }
+                        fontSlider = PercentInputPolicy.resolve(
+                            filtered,
+                            fontSlider.roundToInt(),
+                            THEME_FONT_PERCENT_MIN,
+                            THEME_FONT_PERCENT_MAX
+                        ).toFloat()
                     },
                     label = "手动输入百分比（${THEME_FONT_PERCENT_MIN}–${THEME_FONT_PERCENT_MAX}）",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                PercentInputPolicy.hint(fontText, THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX)?.let { hint ->
+                    Text(
+                        text = hint,
+                        color = Color(0xFFD32F2F),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -710,13 +738,22 @@ private fun ThemeSettingsScreen(
                         text = "确定",
                         primary = true,
                         onClick = {
-                            val parsed = fontText.toIntOrNull() ?: fontSlider.roundToInt()
-                            ThemePrefs.setFontPercentFor(
-                                context,
-                                theme,
-                                parsed.coerceIn(THEME_FONT_PERCENT_MIN, THEME_FONT_PERCENT_MAX),
-                                fontDialogSection
+                            val raw = fontText
+                            val applied = PercentInputPolicy.resolve(
+                                raw,
+                                fontSlider.roundToInt(),
+                                THEME_FONT_PERCENT_MIN,
+                                THEME_FONT_PERCENT_MAX
                             )
+                            ThemePrefs.setFontPercentFor(context, theme, applied, fontDialogSection)
+                            fontText = applied.toString()
+                            fontSlider = applied.toFloat()
+                            PercentInputPolicy.clampedToast(
+                                raw,
+                                applied,
+                                THEME_FONT_PERCENT_MIN,
+                                THEME_FONT_PERCENT_MAX
+                            )?.let { ToastUtil.show(context, it) }
                             showFontDialog = false
                         }
                     )
@@ -745,6 +782,20 @@ private fun ThemeSettingsScreen(
                 )
             }
         }
+    }
+
+    if (pendingReset) {
+        ConfirmDialog(
+            title = ThemeResetPolicy.confirmTitle(),
+            text = ThemeResetPolicy.confirmText(theme.name),
+            confirmText = ThemeResetPolicy.confirmLabel(),
+            onConfirm = {
+                pendingReset = false
+                ThemePrefs.resetThemeSettings(context, theme)
+                ToastUtil.show(context, ThemeResetPolicy.doneText(theme.name))
+            },
+            onDismiss = { pendingReset = false }
+        )
     }
 }
 

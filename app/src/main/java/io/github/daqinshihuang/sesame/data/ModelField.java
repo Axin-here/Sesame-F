@@ -47,6 +47,12 @@ public class ModelField<T> implements Serializable {
 
     protected volatile T value;
 
+    /** 默认值的只读访问：界面判断「是否仍是默认值」需要，protected 字段在 Kotlin 侧不可见 */
+    @JsonIgnore
+    public T getDefaultValue() {
+        return defaultValue;
+    }
+
     public ModelField() {
         valueType = TypeUtil.getTypeArgument(this.getClass().getGenericSuperclass(), 0);
     }

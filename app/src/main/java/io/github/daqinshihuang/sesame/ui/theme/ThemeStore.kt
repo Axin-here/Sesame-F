@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import io.github.daqinshihuang.sesame.BuildConfig
+import io.github.daqinshihuang.sesame.ui.settings.ThemeTempPolicy
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -45,9 +46,9 @@ object ThemeStore {
         appVersion: String = BuildConfig.VERSION_NAME
     ): List<ThemePackage> {
         val root = themesDir(context)
-        val dirs = root.listFiles()
-            ?.filter { it.isDirectory && !it.name.startsWith(".") }
-            ?: return emptyList()
+        val entries = root.listFiles() ?: return emptyList()
+        cleanupStaleTempDirs(entries)
+        val dirs = entries.filter { it.isDirectory && !it.name.startsWith(".") }
         return dirs.mapNotNull { dir ->
             try {
                 parseThemeDir(dir, appVersion)
@@ -103,6 +104,7 @@ object ThemeStore {
         if (!root.exists() && !root.mkdirs()) throw ThemeImportException("无法创建主题目录")
         val tempDir = File(root, ".tmp-${UUID.randomUUID()}")
         if (!tempDir.mkdirs()) throw ThemeImportException("无法创建临时目录")
+        activeTempPaths.add(tempDir.absolutePath)
         try {
             fillZip(tempDir)
 
@@ -145,6 +147,7 @@ object ThemeStore {
             val replaces = File(root, theme.id).exists()
             return PreparedThemeImport(theme, tempDir, replaces)
         } catch (t: Throwable) {
+            activeTempPaths.remove(tempDir.absolutePath)
             tempDir.deleteRecursively()
             if (t is ThemeImportException) throw t
             throw ThemeImportException("主题包读取失败：${t.message ?: t.javaClass.simpleName}")
@@ -169,8 +172,10 @@ object ThemeStore {
                 throw ThemeImportException("保存主题失败")
             }
             if (movedOld) backupDir.deleteRecursively()
+            activeTempPaths.remove(prepared.tempDir.absolutePath)
             return prepared.theme.copy(dirPath = finalDir.absolutePath)
         } catch (t: Throwable) {
+            activeTempPaths.remove(prepared.tempDir.absolutePath)
             prepared.tempDir.deleteRecursively()
             if (movedOld && !finalDir.exists() && backupDir.exists()) backupDir.renameTo(finalDir)
             if (t is ThemeImportException) throw t
@@ -181,7 +186,18 @@ object ThemeStore {
     fun discardImport(prepared: PreparedThemeImport) {
         if (prepared.consumed) return
         prepared.consumed = true
+        activeTempPaths.remove(prepared.tempDir.absolutePath)
         prepared.tempDir.deleteRecursively()
+    }
+
+    /** 清理进程被杀/异常中断后残留的 .tmp-/.old- 目录；仍在导入中的跳过 */
+    private fun cleanupStaleTempDirs(entries: Array<out File>) {
+        val now = System.currentTimeMillis()
+        for (entry in entries) {
+            if (!entry.isDirectory) continue
+            if (!ThemeTempPolicy.shouldDelete(entry.name, entry.lastModified(), now, activeTempPaths.contains(entry.absolutePath))) continue
+            entry.deleteRecursively()
+        }
     }
 
     fun deleteInstalled(context: Context, id: String): Boolean {
@@ -223,6 +239,9 @@ object ThemeStore {
     )
 
     private val themeCache = java.util.concurrent.ConcurrentHashMap<String, CachedTheme>()
+
+    /** 正在导入/替换中的临时目录路径，清理残留时跳过 */
+    private val activeTempPaths: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private fun extractZip(input: InputStream, tempDir: File) {
         val seenNames = HashSet<String>()
