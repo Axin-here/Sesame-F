@@ -100,12 +100,14 @@ public class GeminiAI implements AnswerAIInterface {
             answerStr.append("[").append(answer).append("]");
         }
         String answerResult = getAnswerStr(title + "\n" + answerStr);
+        // 原实现按顺序 contains：选项互为子串（「苹果」/「苹果醋」）时会抢先命中错误项，
+        // 统一解析改为精确 → 唯一包含，多义时判定失败而不是瞎猜
+        Integer index = AnswerAIResultPolicy.parseChoiceIndex(answerResult, answerList);
+        if (index != null) {
+            return index;
+        }
         if (answerResult != null && !answerResult.isEmpty()) {
-            for (int i = 0, size = answerList.size(); i < size; i++) {
-                if (answerResult.contains(answerList.get(i))) {
-                    return i;
-                }
-            }
+            Log.record("AI🧠回答，返回数据：" + answerResult);
         }
         return -1;
     }

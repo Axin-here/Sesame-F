@@ -100,20 +100,14 @@ public class TongyiAI implements AnswerAIInterface {
             answerStr.append(i + 1).append(".[").append(answerList.get(i)).append("]\n");
         }
         String answerResult = getAnswerStr("问题：" + title + "\n\n" + "答案列表：\n\n" + answerStr + "\n\n" + "请只返回答案列表中的序号");
+        // 通义常回「答案：2」「2.」这类带前缀的序号，直接 parseInt 会抛异常；
+        // 统一解析按 JSON 数字 → 精确文本 → 字母序号 → 唯一包含 → 最后一个数字逐级降级
+        Integer index = AnswerAIResultPolicy.parseChoiceIndex(answerResult, answerList);
+        if (index != null) {
+            return index;
+        }
         if (answerResult != null && !answerResult.isEmpty()) {
-            try {
-                int index = Integer.parseInt(answerResult) - 1;
-                if (index >= 0 && index < size) {
-                    return index;
-                }
-            } catch (Exception e) {
-                Log.record("AI🧠回答，返回数据：" + answerResult);
-            }
-            for (int i = 0; i < size; i++) {
-                if (answerResult.contains(answerList.get(i))) {
-                    return i;
-                }
-            }
+            Log.record("AI🧠回答，返回数据：" + answerResult);
         }
         return -1;
     }
