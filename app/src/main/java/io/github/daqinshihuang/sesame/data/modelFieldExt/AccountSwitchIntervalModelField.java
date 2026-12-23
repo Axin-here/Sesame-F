@@ -55,14 +55,22 @@ public class AccountSwitchIntervalModelField extends IntegerModelField implement
     }
 
     @Override
-    public void applyGlobalValue(Object value) {
+    public boolean applyGlobalValue(Object value) {
         int minutes = parseMinutes(value);
+        boolean saved;
         if (kind == KIND_ROUND) {
-            AccountSwitchConfig.setAccountSwitchRoundIntervalMinutes(minutes);
+            saved = AccountSwitchConfig.setAccountSwitchRoundIntervalMinutes(minutes);
         } else {
-            AccountSwitchConfig.setAccountSwitchIntervalMinutes(minutes);
+            saved = AccountSwitchConfig.setAccountSwitchIntervalMinutes(minutes);
         }
-        super.setObjectValue(minutes);
+        if (saved) {
+            super.setObjectValue(minutes);
+        } else {
+            super.setObjectValue(kind == KIND_ROUND
+                    ? AccountSwitchConfig.getAccountSwitchRoundIntervalMinutes()
+                    : AccountSwitchConfig.getAccountSwitchIntervalMinutes());
+        }
+        return saved;
     }
 
     private static int parseMinutes(Object value) {

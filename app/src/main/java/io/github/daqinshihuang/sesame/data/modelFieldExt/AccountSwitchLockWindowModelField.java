@@ -44,9 +44,12 @@ public class AccountSwitchLockWindowModelField extends StringModelField implemen
     }
 
     @Override
-    public void applyGlobalValue(Object value) {
-        AccountSwitchConfig.setAccountSwitchLockWindow(
+    public boolean applyGlobalValue(Object value) {
+        boolean saved = AccountSwitchConfig.setAccountSwitchLockWindow(
                 value == null ? "" : String.valueOf(value));
-        this.value = AccountSwitchConfig.getAccountSwitchLockWindow();
+        if (saved) {
+            this.value = AccountSwitchConfig.getAccountSwitchLockWindow();
+        }
+        return saved;
     }
 }

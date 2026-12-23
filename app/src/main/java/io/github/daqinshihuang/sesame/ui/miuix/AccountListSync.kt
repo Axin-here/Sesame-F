@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import io.github.daqinshihuang.sesame.BuildConfig
-import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
 import io.github.daqinshihuang.sesame.util.Log
 import kotlinx.coroutines.delay
@@ -82,8 +81,8 @@ object AccountListSync {
                     }
                     continue
                 }
-                // 列表有变化就先把界面更新上，回包可能稍晚才到
-                val fresh = AccountSwitchConfig.readFresh().accountSwitchAccounts
+                // 回包已到就结束等待；列表由调用方在 IO 线程重新读取，
+                // 避免在这个 500ms 轮询循环里反复读盘
                 if (replied) {
                     break
                 }

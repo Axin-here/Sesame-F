@@ -75,6 +75,7 @@ import io.github.daqinshihuang.sesame.util.StringUtil
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap
 import io.github.daqinshihuang.sesame.ui.settings.ConfigDeletePolicy
+import io.github.daqinshihuang.sesame.ui.settings.AccountOrderPolicy
 import io.github.daqinshihuang.sesame.ui.settings.ConfigLoadPolicy
 import io.github.daqinshihuang.sesame.ui.settings.GlobalModeSwitchPolicy
 import io.github.daqinshihuang.sesame.ui.settings.HostDeliveryPolicy
@@ -916,9 +917,14 @@ private fun FieldItemBody(
     }
     // 全局字段（切号等）值存在公共配置文件里：改动即时落盘，不进账号配置
     val globalField = field as? GlobalConfigField
+    val fieldContext = LocalContext.current
     // 全局字段改动：写公共文件 + 通知页面（账号配置的落盘流程看不到这类改动）
     fun applyGlobal(value: Any?) {
-        globalField?.applyGlobalValue(value)
+        val saved = globalField?.applyGlobalValue(value) ?: true
+        if (!saved) {
+            ToastUtil.show(fieldContext, AccountOrderPolicy.globalSaveFailedToast())
+            return
+        }
         onGlobalChanged?.invoke()
         onFieldChanged?.invoke()
     }

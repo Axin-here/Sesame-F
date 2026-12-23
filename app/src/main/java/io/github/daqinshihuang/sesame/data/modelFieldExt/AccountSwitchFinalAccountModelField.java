@@ -85,15 +85,15 @@ public class AccountSwitchFinalAccountModelField extends ChoiceModelField implem
     }
 
     @Override
-    public void applyGlobalValue(Object value) {
+    public boolean applyGlobalValue(Object value) {
         if (value == null) {
             super.setObjectValue(selectedIndex());
-            return;
+            return true;
         }
         String raw = String.valueOf(value).trim();
         if (StringUtil.isEmpty(raw)) {
             super.setObjectValue(selectedIndex());
-            return;
+            return true;
         }
         /*
          * 值是账号 uid，直接按 uid 保存 —— 账号列表变化不会让常态保持账号指错人。
@@ -103,10 +103,10 @@ public class AccountSwitchFinalAccountModelField extends ChoiceModelField implem
         List<AccountSwitchConfig.Account> accounts =
                 AccountSwitchConfig.getAccountSwitchAccounts();
         String resolvedUid = resolveAccountUid(raw, accounts, optionUids);
-        if (resolvedUid != null) {
-            AccountSwitchConfig.setAccountSwitchFinalAccountUid(resolvedUid);
-        }
+        boolean saved = resolvedUid == null
+                || AccountSwitchConfig.setAccountSwitchFinalAccountUid(resolvedUid);
         super.setObjectValue(selectedIndex());
+        return saved;
     }
 
     /** 旧版界面传下标时必须按打开选项时的 UID 快照还原，不能按可能已重排的新列表选错账号。 */

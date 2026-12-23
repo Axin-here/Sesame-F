@@ -4,6 +4,7 @@ import android.content.Intent
 import android.text.InputType
 import android.widget.EditText
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,7 +41,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
+import io.github.daqinshihuang.sesame.ui.settings.AccountOrderPolicy
+import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
 import io.github.daqinshihuang.sesame.util.ToastUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -90,18 +95,46 @@ class MiuixAccountOrderActivity : MiuixBaseActivity() {
 fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
     val context = LocalContext.current
     // 进入页面时的账号快照；顺序调整在本地做，点「保存」后一次性写回
-    var accounts by remember {
-        mutableStateOf(
-            AccountSwitchConfig.getAccountSwitchAccounts().map { it.copy() }
-        )
-    }
+    // 首次读取放到 IO 线程，避免在首帧组合时于主线程读配置文件
+    var accounts by remember { mutableStateOf(emptyList<AccountSwitchConfig.Account>()) }
+    var accountsLoaded by remember { mutableStateOf(false) }
+    // 进入页面时的账号指纹快照：用来判断有没有未保存改动、刷新结果是否要覆盖本地
+    var originalKeys by remember { mutableStateOf(emptyList<String>()) }
     var refreshing by remember { mutableStateOf(false) }
+    var pendingRefresh by remember { mutableStateOf<List<AccountSwitchConfig.Account>?>(null) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
     // 正在被拖动的行：非空时锁住外层滚动，否则拖动会被页面滚动抢走
     var draggingUid by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
     // 同一时间只允许一行左滑露出「删除」
     var revealedUid by remember { mutableStateOf<String?>(null) }
     val rowHeightPx = with(LocalDensity.current) { ROW_HEIGHT.toPx() }
+
+    fun currentKeys(list: List<AccountSwitchConfig.Account>): List<String> =
+        list.map {
+            AccountOrderPolicy.accountKey(it.uid, it.loginId, it.name, it.displayNumber, it.isEnabled)
+        }
+
+    fun applyRefreshed(fresh: List<AccountSwitchConfig.Account>) {
+        accounts = fresh.map { it.copy() }
+        originalKeys = currentKeys(fresh)
+    }
+
+    // 有未保存改动时先确认再退出
+    fun requestExit() {
+        if (accountsLoaded && AccountOrderPolicy.isDirty(originalKeys, currentKeys(accounts))) {
+            showDiscardDialog = true
+        } else {
+            activity.finish()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) { AccountSwitchConfig.getAccountSwitchAccounts() }
+        accounts = loaded.map { it.copy() }
+        originalKeys = currentKeys(loaded)
+        accountsLoaded = true
+    }
 
     /*
      * 刷新：宿主进程读支付宝账号需要走反射，耗时且只能在宿主进程里做，
@@ -112,13 +145,32 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
             return@LaunchedEffect
         }
         val result = AccountListSync.refresh(context)
-        // 列表内容有变化就先把界面更新上，回包可能稍晚才到
-        val fresh = AccountSwitchConfig.readFresh().accountSwitchAccounts
-        if (fresh.map { it.uid } != accounts.map { it.uid }) {
-            accounts = fresh.map { it.copy() }
-        }
+        val fresh = withContext(Dispatchers.IO) { AccountSwitchConfig.readFresh().accountSwitchAccounts }
         refreshing = false
-        ToastUtil.show(context, result.tip())
+        if (!accountsLoaded) {
+            // 首次加载还没完成：直接采用刷新结果
+            applyRefreshed(fresh)
+            accountsLoaded = true
+            ToastUtil.show(context, result.tip())
+            return@LaunchedEffect
+        }
+        val localDirty = AccountOrderPolicy.isDirty(originalKeys, currentKeys(accounts))
+        if (AccountOrderPolicy.listChanged(originalKeys, currentKeys(fresh))) {
+            if (localDirty) {
+                // 本地还有没保存的顺序调整：先问要不要用刷新结果覆盖
+                pendingRefresh = fresh
+                ToastUtil.show(context, result.tip())
+            } else {
+                applyRefreshed(fresh)
+                ToastUtil.show(context, result.tip())
+            }
+        } else {
+            // 列表本身没变：保留本地修改，提示里补一句
+            ToastUtil.show(
+                context,
+                if (localDirty) AccountOrderPolicy.withLocalKept(result.tip()) else result.tip()
+            )
+        }
     }
     // 从支付宝登录完新账号回来：自动刷新一次，省掉再点一次刷新按钮
     LaunchedEffect(activity.addReturnTick.intValue) {
@@ -127,11 +179,43 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
         }
     }
 
+    // 有未保存改动时，系统返回键与左上角返回都先确认
+    BackHandler(enabled = accountsLoaded && pendingRefresh == null && !showDiscardDialog) {
+        requestExit()
+    }
+    pendingRefresh?.let { fresh ->
+        ConfirmDialog(
+            title = AccountOrderPolicy.refreshOverwriteTitle(),
+            text = AccountOrderPolicy.refreshOverwriteText(fresh.size),
+            onConfirm = {
+                applyRefreshed(fresh)
+                pendingRefresh = null
+            },
+            onDismiss = { pendingRefresh = null },
+            confirmText = AccountOrderPolicy.confirmOverwrite(),
+            secondaryText = AccountOrderPolicy.keepLocal(),
+            onSecondary = { pendingRefresh = null }
+        )
+    }
+    if (showDiscardDialog) {
+        ConfirmDialog(
+            title = AccountOrderPolicy.discardTitle(),
+            text = AccountOrderPolicy.discardText(),
+            onConfirm = {
+                showDiscardDialog = false
+                activity.finish()
+            },
+            onDismiss = { showDiscardDialog = false },
+            confirmText = AccountOrderPolicy.discardConfirm(),
+            secondaryText = AccountOrderPolicy.discardCancel(),
+            onSecondary = { showDiscardDialog = false }
+        )
+    }
     Scaffold(
         topBar = {
             LogTopBar(
                 title = "账号切换顺序",
-                onBack = { activity.finish() }
+                onBack = { requestExit() }
             )
         },
         containerColor = MiuixTheme.colorScheme.surface
@@ -147,17 +231,21 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(
                     text = "保存",
+                    enabled = accountsLoaded,
                     onClick = {
+                        if (!accountsLoaded) {
+                            return@TextButton
+                        }
                         if (accounts.isEmpty()) {
-                            ToastUtil.show(context, "账号列表为空，无需保存")
+                            ToastUtil.show(context, AccountOrderPolicy.saveEmptyToast())
                             return@TextButton
                         }
                         val saved = AccountSwitchConfig.setAccountSwitchAccounts(accounts)
                         if (saved) {
-                            ToastUtil.show(context, "保存成功！")
+                            ToastUtil.show(context, AccountOrderPolicy.saveSuccessToast())
                             activity.finish()
                         } else {
-                            ToastUtil.show(context, "保存失败，请检查存储权限")
+                            ToastUtil.show(context, MainSavePolicy.failureToast("账号切换顺序"))
                         }
                     }
                 )
@@ -171,7 +259,9 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                     onClick = { refreshing = true }
                 )
             }
-            if (accounts.isEmpty()) {
+            if (!accountsLoaded) {
+                SmallTitle(text = "正在读取账号列表…")
+            } else if (accounts.isEmpty()) {
                 SmallTitle(text = "暂无账号")
                 Text(
                     text = "启动模块后会自动读取支付宝已登录账号；也可先在支付宝登录多个账号再回到本页，"
@@ -233,7 +323,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                 onDelete = {
                                     revealedUid = null
                                     accounts = accounts.filterNot { it.uid == account.uid }
-                                    ToastUtil.show(context, "已移除，点「保存」生效")
+                                    ToastUtil.show(context, AccountOrderPolicy.removedToast())
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -268,8 +358,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                             }
                                             ToastUtil.show(
                                                 context,
-                                                if (checked) "已勾选参与切号，点「保存」生效"
-                                                else "已跳过该账号，点「保存」生效"
+                                                AccountOrderPolicy.checkedToast(checked)
                                             )
                                         },
                                         modifier = Modifier.weight(1f)
@@ -329,12 +418,12 @@ private fun showDisplayNumberEditor(
         .setView(input)
         .setNegativeButton("取消", null)
         .setPositiveButton("保存") { _, _ ->
-            val number = input.text.toString().trim().toIntOrNull()
-            if (number == null || number < 1) {
-                ToastUtil.show(context, "请输入大于 0 的整数")
+            val number = AccountOrderPolicy.parseDisplayNumber(input.text.toString())
+            if (number == null) {
+                ToastUtil.show(context, AccountOrderPolicy.displayNumberError())
             } else {
                 onSaved(number)
-                ToastUtil.show(context, "显示编号已更新，点「保存」生效")
+                ToastUtil.show(context, AccountOrderPolicy.numberUpdatedToast())
             }
         }
         .show()
