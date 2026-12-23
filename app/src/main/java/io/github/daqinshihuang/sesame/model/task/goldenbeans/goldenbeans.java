@@ -112,6 +112,9 @@ public class goldenbeans extends ModelTask {
                 return;
             }
 
+            // 跨轮开头清空快照缓存：本轮重新拉最新状态
+            GoldenBeansSupport.homeCache().invalidateAll();
+
             GoldenBeansTasks tasks = new GoldenBeansTasks(GoldenBeansTaskList,
                     GoldenBeansSupport.enabled(AutoGoldenBeansTaskList));
 

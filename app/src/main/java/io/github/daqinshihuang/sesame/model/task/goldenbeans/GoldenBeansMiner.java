@@ -93,8 +93,11 @@ public final class GoldenBeansMiner {
                 GoldenBeansSupport.pause(interval);
                 JSONObject grabResponse = GoldenBeansSupport.parse(
                         goldenbeansRpcCall.grabBean(expectedResult, itemId));
-                if (!GoldenBeansSupport.ok(grabResponse)) {
-                    Log.goldenBeans("金猫矿工⚠️抓取失败[" + GoldenBeansSupport.describe(grabResponse) + "]");
+                GoldenBeansResultPolicy.Outcome grabOutcome =
+                        GoldenBeansResultPolicy.classify(grabResponse);
+                if (!GoldenBeansResultPolicy.isSuccessLike(grabOutcome)) {
+                    Log.goldenBeans("金猫矿工⚠️抓取失败[" + GoldenBeansSupport.describe(grabResponse)
+                            + "][" + grabOutcome + "]");
                     return;
                 }
                 goldenbeansRpcCall.pullBySource(goldenbeansRpcCall.MINER_PAGE_SOURCE, "JAR_INFO");

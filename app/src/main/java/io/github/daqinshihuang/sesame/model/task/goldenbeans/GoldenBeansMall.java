@@ -24,6 +24,8 @@ public final class GoldenBeansMall {
     private static final String FLAG_CATALOGUE = "goldenBeans::mallCatalogue";
     /** 每日兑换次数标记前缀（按商品名） */
     private static final String FLAG_EXCHANGE_PREFIX = "goldenBeans::mallExchange::";
+    /** 单商品当日不可兑标记前缀（服务端返回过额度上限/已兑完） */
+    private static final String FLAG_EXCHANGE_BLOCK_PREFIX = "goldenBeans::mallExchangeBlock::";
     /** 单轮兑换次数封顶，防止勾选过多时连续下单 */
     private static final int MAX_EXCHANGE_PER_RUN = 5;
     private static final int PAGE_SIZE = 20;
@@ -77,7 +79,7 @@ public final class GoldenBeansMall {
     /** 拉取商城商品并摊平为兑换视图（每个 spu 只取第一个规格） */
     private static JSONArray fetchItems(int interval) throws Exception {
         GoldenBeansSupport.pause(interval);
-        JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.mallItems(0, PAGE_SIZE));
+        JSONObject jo = GoldenBeansSupport.parse(GoldenBeansSupport.cachedMallItems(0, PAGE_SIZE));
         if (!GoldenBeansSupport.ok(jo)) {
             Log.goldenBeans("金豆商城⚠️商品列表获取失败[" + GoldenBeansSupport.describe(jo) + "]");
             return null;
@@ -160,6 +162,10 @@ public final class GoldenBeansMall {
         if (spuId.isEmpty() || skuId.isEmpty()) {
             return false;
         }
+        // 服务端明确返回过「今日上限/已兑完」的商品，当天不再重复下单
+        if (GoldenBeansSupport.hasFlagToday(FLAG_EXCHANGE_BLOCK_PREFIX + name)) {
+            return false;
+        }
         if (item.optBoolean("needMoney", false)) {
             Log.goldenBeans("金豆商城⏭️跳过需附加人民币商品[" + name + "]");
             return false;
@@ -188,9 +194,15 @@ public final class GoldenBeansMall {
             TodayLedger.estimate("提交商城兑换[" + name + "]，标价"
                     + (cost >= 0 ? cost + "罐" : "未知") + "；以订单确认为准");
             JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.mallExchange(spuId, skuId));
-            if (!GoldenBeansSupport.ok(jo)) {
+            GoldenBeansResultPolicy.Outcome outcome = GoldenBeansResultPolicy.classify(jo);
+            if (!GoldenBeansResultPolicy.isSuccessLike(outcome)) {
                 TodayLedger.failure("商城兑换[" + name + "]：" + GoldenBeansSupport.describe(jo));
-                Log.goldenBeans("金豆商城🎁兑换失败[" + name + "]#" + GoldenBeansSupport.describe(jo));
+                Log.goldenBeans("金豆商城🎁兑换失败[" + name + "]#" + GoldenBeansSupport.describe(jo)
+                        + "][" + outcome + "]");
+                if (GoldenBeansResultPolicy.shouldStopDay(outcome)) {
+                    // 单个商品额度用尽：只停该商品，不拖累同轮其它商品
+                    GoldenBeansSupport.flagToday(FLAG_EXCHANGE_BLOCK_PREFIX + name);
+                }
                 return false;
             }
             // 成功体可能整体包在 data 下（本项目其它接口多为该形态），canBuy / orderNo 同层取值
@@ -203,6 +215,12 @@ public final class GoldenBeansMall {
                 // 区分「服务端明确拒绝」与「响应里没有 canBuy 字段」，后者说明字段层级还有别的可能
                 Log.goldenBeans("金豆商城⏭️服务端判定不可兑[" + name + "]#"
                         + (hasCanBuyAtRoot || hasCanBuyInData ? "canBuy=false" : "响应未返回canBuy字段"));
+                // 文案判为额度/上限才整天跳过该商品；结构异常不写标记，下轮还能重试
+                GoldenBeansResultPolicy.Outcome canBuyOutcome = GoldenBeansResultPolicy.classify(
+                        GoldenBeansResultPolicy.codeOf(jo), GoldenBeansResultPolicy.descOf(jo));
+                if (GoldenBeansResultPolicy.shouldStopDay(canBuyOutcome)) {
+                    GoldenBeansSupport.flagToday(FLAG_EXCHANGE_BLOCK_PREFIX + name);
+                }
                 return false;
             }
             // 订单列表只取首页 20 条：满页之后新订单不会让条数增加，原判定会把成功当失败，
@@ -226,6 +244,9 @@ public final class GoldenBeansMall {
             }
             Log.goldenBeans("金豆商城🎁兑换[" + name + "]#花费[" + cost + "罐]#订单[" + orderNo + "]");
             GoldenBeansSupport.setIntFlagToday(FLAG_EXCHANGE_PREFIX + name, GoldenBeansSupport.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name) + 1);
+            // 兑换改变金豆罐余额与商品剩余次数：主页与商城列表快照作废
+            GoldenBeansSupport.invalidateHome(GoldenBeansEntry.FARM);
+            GoldenBeansSupport.homeCache().invalidate(GoldenBeansHomeCache.KEY_MALL_ITEMS);
             return true;
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "mall exchange err:");
@@ -253,7 +274,7 @@ public final class GoldenBeansMall {
     /** 当前持有的金豆罐数；查询失败返回 -1 表示未知，此时不拦兑换 */
     private static int jarCount(int interval) throws Exception {
         GoldenBeansSupport.pause(interval);
-        JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.home());
+        JSONObject jo = GoldenBeansSupport.cachedHome(GoldenBeansEntry.FARM);
         if (!GoldenBeansSupport.ok(jo)) {
             return -1;
         }

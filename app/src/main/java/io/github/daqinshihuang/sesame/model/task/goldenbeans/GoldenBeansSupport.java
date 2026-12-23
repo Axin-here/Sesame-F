@@ -192,4 +192,69 @@ public final class GoldenBeansSupport {
         io.github.daqinshihuang.sesame.util.Status.setIntFlagToday(
                 GoldenBeansClock.dayScoped(tag, System.currentTimeMillis()), value);
     }
+
+    // ===== 轮内快照缓存 =====
+    /** 进程内共享快照缓存：同一轮里主页/乐园/商城各只拉一次 */
+    private static final GoldenBeansHomeCache HOME_CACHE = new GoldenBeansHomeCache();
+
+    public static GoldenBeansHomeCache homeCache() {
+        return HOME_CACHE;
+    }
+
+    /** 入口对应的主页快照槽位 */
+    public static String homeKey(GoldenBeansEntry entry) {
+        return entry == GoldenBeansEntry.ALCHEMY
+                ? GoldenBeansHomeCache.KEY_HOME_ALCHEMY
+                : GoldenBeansHomeCache.KEY_HOME_FARM;
+    }
+
+    /** 按入口取主页快照：同轮内命中缓存，失败/空不写缓存 */
+    public static JSONObject cachedHome(GoldenBeansEntry entry) {
+        if (entry == null) {
+            return null;
+        }
+        String raw = HOME_CACHE.get(homeKey(entry), () -> {
+            try {
+                return goldenbeansRpcCall.homeOf(entry.bizType, entry.source);
+            } catch (Throwable th) {
+                return null;
+            }
+        }, System.currentTimeMillis());
+        return parse(raw);
+    }
+
+    /** 主页相关写操作后失效：主页 + 金豆罐余额 */
+    public static void invalidateHome(GoldenBeansEntry entry) {
+        if (entry != null) {
+            HOME_CACHE.invalidate(homeKey(entry));
+            HOME_CACHE.invalidate(GoldenBeansHomeCache.KEY_JAR_COUNT);
+        }
+    }
+
+    /** 乐园游戏与权益列表快照（同轮内只拉一次） */
+    public static String cachedGameList() {
+        return HOME_CACHE.get(GoldenBeansHomeCache.KEY_GAME_LIST, () -> {
+            try {
+                return goldenbeansRpcCall.fetchGameList();
+            } catch (Throwable th) {
+                return null;
+            }
+        }, System.currentTimeMillis());
+    }
+
+    /** 抽奖/上报后失效乐园列表（下一轮必须看到服务端最新状态） */
+    public static void invalidateGameList() {
+        HOME_CACHE.invalidate(GoldenBeansHomeCache.KEY_GAME_LIST);
+    }
+
+    /** 商城商品列表快照 */
+    public static String cachedMallItems(int startIndex, int pageSize) {
+        return HOME_CACHE.get(GoldenBeansHomeCache.KEY_MALL_ITEMS, () -> {
+            try {
+                return goldenbeansRpcCall.mallItems(startIndex, pageSize);
+            } catch (Throwable th) {
+                return null;
+            }
+        }, System.currentTimeMillis());
+    }
 }

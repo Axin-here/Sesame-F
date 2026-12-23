@@ -73,8 +73,7 @@ public final class GoldenBeansTasks {
     public boolean processEntry(GoldenBeansEntry entry, int interval,
                                 boolean signEnabled, boolean popupEnabled, boolean taskEnabled) {
         try {
-            JSONObject indexJo = GoldenBeansSupport.parse(
-                    goldenbeansRpcCall.homeOf(entry.bizType, entry.source));
+            JSONObject indexJo = GoldenBeansSupport.cachedHome(entry);
             if (!GoldenBeansSupport.ok(indexJo)) {
                 Log.goldenBeans("金豆[" + entry.alias + "]主页⚠️查询失败["
                         + GoldenBeansSupport.describe(indexJo) + "]");
@@ -167,6 +166,8 @@ public final class GoldenBeansTasks {
                             sign.optInt("continuousCount", 0));
                     String dayInfo = continuousDays > 0 ? "[第" + continuousDays + "天]" : "";
                     String awardText = awardCount > 0 ? "#获得[" + awardCount + "豆]" : "";
+                    // 签到会改变 signInfo：主页快照不再准确
+                    GoldenBeansSupport.invalidateHome(entry);
                     // 服务端回读已确认今日签到：落当日标记，后续运行不再查询/提交该入口签到
                     GoldenBeansSupport.flagToday(signFlag(entry));
                     Log.goldenBeans("金豆[" + entry.alias + "]签到📅" + dayInfo + awardText);
@@ -224,6 +225,8 @@ public final class GoldenBeansTasks {
             JSONObject syncResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.pullOf(
                     entry.bizType, entry.source, "MARKETING_POPUP"));
             if (GoldenBeansSupport.ok(syncResponse)) {
+                // 弹窗已消耗：主页的 marketingPopupTask 不再准确
+                GoldenBeansSupport.invalidateHome(entry);
                 Log.goldenBeans("金豆[" + entry.alias + "]弹窗🖱️点击[" + taskId + "]");
             } else {
                 // 触发请求已发出，仅回查失败：不再重试，避免重复触发
@@ -379,6 +382,8 @@ public final class GoldenBeansTasks {
             // 仅在**本轮有新动作**时打统计并重拉列表：total/handled 是列表快照（已领数跨轮恒定），
             // 每轮照打等于重复播报同一组数字；本轮无动作时静默
             if (changed) {
+                // 本轮有任务推进：主页罐数/任务统计已变，快照作废
+                GoldenBeansSupport.invalidateHome(entry);
                 Log.goldenBeans("金豆[" + entry.alias + "]任务🗂️共[" + total + "个]#完成[" + handled + "个]");
                 GoldenBeansSupport.pause(interval);
                 goldenbeansRpcCall.pullOf(entry.bizType, entry.source, "FARM_TASK", "TASK_LIST");
@@ -798,8 +803,9 @@ public final class GoldenBeansTasks {
                     msg -> Log.goldenBeans(msg))) {
                 return true;
             }
+            GoldenBeansResultPolicy.Outcome claimOutcome = GoldenBeansResultPolicy.classify(jo);
             Log.goldenBeans("金豆[" + entry.alias + "]任务⚠️领取[" + taskName + "]失败["
-                    + GoldenBeansSupport.describe(jo) + "]");
+                    + GoldenBeansSupport.describe(jo) + "][" + claimOutcome + "]");
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "claimAward err:");
             Log.printStackTrace(GoldenBeansSupport.TAG, th);
