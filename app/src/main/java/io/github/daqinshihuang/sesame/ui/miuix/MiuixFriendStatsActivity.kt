@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,10 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.entity.FriendWatch
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.settings.FriendJumpPolicy
 import io.github.daqinshihuang.sesame.util.FileUtil
 import io.github.daqinshihuang.sesame.util.Log
 import java.io.File
-import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,22 +84,45 @@ class MiuixFriendStatsActivity : MiuixBaseActivity() {
      * 小窗/分屏下本来就是 resumed、只能靠后者。
      */
     fun openFriendProfile(userId: String) {
-        try {
-            // 先落标记：宿主一 resume / 拿到窗口焦点就读它跳转
-            FileUtil.write2File(
-                "$userId\n${System.currentTimeMillis()}",
-                File(FileUtil.MAIN_DIRECTORY_FILE, PENDING_PROFILE_FILE)
-            )
+        if (!FriendJumpPolicy.isUserIdValid(userId)) {
+            Toast.makeText(this, FriendJumpPolicy.emptyUserIdText(), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val marker = File(FileUtil.MAIN_DIRECTORY_FILE, PENDING_PROFILE_FILE)
+        lifecycleScope.launch {
+            // 先落标记：宿主一 resume / 拿到窗口焦点就读它跳转；写盘失败必须出声且不再拉起宿主，
+            // 否则宿主 resume 时读不到标记，用户只看到「点了没反应」。
+            val written = withContext(Dispatchers.IO) {
+                try {
+                    FileUtil.write2File(
+                        FriendJumpPolicy.pendingProfileContent(userId, System.currentTimeMillis()),
+                        marker
+                    )
+                } catch (t: Throwable) {
+                    Log.printStackTrace(t)
+                    false
+                }
+            }
+            if (!written) {
+                Toast.makeText(this@MiuixFriendStatsActivity, FriendJumpPolicy.profileWriteFailedText(), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
             // 再拉起：只有「自身入口」状态，宿主进程内的深链才不会被 appSchemeCheck 拦掉
-            packageManager.getLaunchIntentForPackage(HOST_PACKAGE)?.let {
-                it.addFlags(
+            val intent = packageManager.getLaunchIntentForPackage(HOST_PACKAGE)
+            if (intent == null) {
+                Toast.makeText(this@MiuixFriendStatsActivity, FriendJumpPolicy.profileNoHostText(), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            try {
+                intent.addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK
                         or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                 )
-                startActivity(it)
+                startActivity(intent)
+            } catch (t: Throwable) {
+                Log.printStackTrace(t)
+                Toast.makeText(this@MiuixFriendStatsActivity, FriendJumpPolicy.profileLaunchFailedText(), Toast.LENGTH_SHORT).show()
             }
-        } catch (t: Throwable) {
-            Log.printStackTrace(t)
         }
     }
 }
@@ -354,17 +378,20 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
  * <p>走 saId=10000007 + qrcode 的写法，让支付宝以 H5 容器直接打开指定好友的森林，
  * 不需要宿主进程配合，也不会额外弹中转页。
  */
-private fun openFriendForest(activity: MiuixFriendStatsActivity, userId: String) {
-    try {
-        val uid = URLEncoder.encode(userId, "UTF-8")
-        val target = "https://60000002.h5app.alipay.com/www/home.html?userId=$uid"
-        val url = "alipays://platformapi/startapp?saId=10000007&qrcode=" +
-                URLEncoder.encode(target, "UTF-8")
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+private fun openFriendForest(activity: MiuixFriendStatsActivity, userId: String): Boolean {
+    if (!FriendJumpPolicy.isUserIdValid(userId)) {
+        Toast.makeText(activity, FriendJumpPolicy.emptyUserIdText(), Toast.LENGTH_SHORT).show()
+        return false
+    }
+    return try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(FriendJumpPolicy.forestDeepLink(userId)))
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity.startActivity(intent)
+        true
     } catch (t: Throwable) {
         Log.printStackTrace(t)
+        Toast.makeText(activity, FriendJumpPolicy.forestOpenFailedText(), Toast.LENGTH_SHORT).show()
+        false
     }
 }
 
