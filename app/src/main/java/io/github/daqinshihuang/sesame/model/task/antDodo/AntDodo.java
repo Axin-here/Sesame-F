@@ -22,6 +22,7 @@ import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
@@ -37,6 +38,29 @@ import java.util.concurrent.TimeUnit;
 
 public class AntDodo extends ModelTask {
     private static final String TAG = AntDodo.class.getSimpleName();
+    /** 单轮首页快照：dodoInfo/抽卡/刮卡/赠卡/结束日期共用一份，写操作后 invalidate */
+    private final DodoHomeCache homeCache = new DodoHomeCache();
+    /** 上次成功解析到的图鉴结束时间（内存 + 按 uid 落盘），接口失败时沿用 */
+    private long lastKnownEndDateTime;
+    private String lastKnownEndDateUid = "";
+
+    /** 单轮首页快照（唯一直调 homePage 的地方）；加载或解析失败返回 null，由调用方决定跳过 */
+    private JSONObject home() {
+        String raw = homeCache.get(AntDodoRpcCall::homePage, System.currentTimeMillis());
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return new JSONObject(raw);
+        } catch (Throwable t) {
+            Log.err(TAG, "homePage parse err:", t);
+            return null;
+        }
+    }
+
+    private static java.io.File endDateFile(String safeUid) {
+        return new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "dodo_enddate_" + safeUid + ".txt");
+    }
 
     @Override
     public String getName() {
@@ -128,7 +152,7 @@ public class AntDodo extends ModelTask {
         Integer expPoint = null;
         Integer totalExp = null;
         try {
-            String homeRes = AntDodoRpcCall.homePage();
+            String homeRes = homeCache.get(AntDodoRpcCall::homePage, System.currentTimeMillis());
             // 宿主会话不可用（未授权/换 token 失败）时接口返回空串：
             // 继续逐个调用只会刷一串 err，这里直接判定整模块本轮跳过
             if (homeRes == null || homeRes.trim().isEmpty()) {
@@ -424,24 +448,52 @@ public class AntDodo extends ModelTask {
     /*
      * 神奇物种
      */
+    /**
+     * 图鉴结束时间戳：严格解析，失败时沿用本账号上次成功解析的值。
+     * <p>旧实现走 Log.timeToStamp：解析失败回退成「当前时间」、请求异常返回 0，
+     * 两者代入 isLastDay() 都恒真，会把「最后一天才用道具」变成「立即用」。
+     */
     private long getEndDateTime() {
+        String uid = UserIdMap.getCurrentUid();
+        final String safeUid = (uid == null || uid.isEmpty()) ? "default" : uid;
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return 0;
+            JSONObject jo = home();
+            if (jo != null && MessageUtil.checkResultCode(TAG, jo)) {
+                JSONObject data = jo.optJSONObject("data");
+                JSONObject animalBook = data == null ? null : data.optJSONObject("animalBook");
+                String endDate = animalBook == null ? "" : animalBook.optString("endDate", "");
+                long parsed = DodoClock.parseEndDate(endDate);
+                if (parsed > 0) {
+                    lastKnownEndDateTime = parsed;
+                    lastKnownEndDateUid = safeUid;
+                    FileUtil.write2File(String.valueOf(parsed), endDateFile(safeUid));
+                    return parsed;
+                }
             }
-            jo = jo.getJSONObject("data");
-            jo = jo.getJSONObject("animalBook");
-            String endDate = jo.getString("endDate") + " 23:59:59";
-            return Log.timeToStamp(endDate);
         } catch (Throwable t) {
             Log.err(TAG, "getEndDateTime err:", t);
         }
-        return 0;
+        // 失败兜底：先用内存里本账号的上次成功值，没有再读落盘副本；从未成功过返回 0
+        if (Objects.equals(lastKnownEndDateUid, safeUid) && lastKnownEndDateTime > 0) {
+            return lastKnownEndDateTime;
+        }
+        try {
+            String cached = FileUtil.readFromFile(endDateFile(safeUid));
+            long v = (cached == null || cached.trim().isEmpty()) ? 0L : Long.parseLong(cached.trim());
+            if (v > 0) {
+                lastKnownEndDateUid = safeUid;
+                lastKnownEndDateTime = v;
+                return v;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0L;
     }
 
     private boolean isLastDay() {
-        return getEndDateTime() - TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis();
+        long end = getEndDateTime();
+        // 拿不到结束日期时不当最后一天：宁可暂时不用道具，也不能把「最后一天才用」误判成立即用
+        return end > 0 && end - TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis();
     }
 
     private void collect() {
@@ -466,7 +518,10 @@ public class AntDodo extends ModelTask {
 
     private void collectAnimalCard() {
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
+            JSONObject jo = home();
+            if (jo == null) {
+                return;
+            }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject data = jo.optJSONObject("data");
                 JSONArray ja = data == null ? null : data.optJSONArray("limit");
@@ -488,6 +543,8 @@ public class AntDodo extends ModelTask {
                     for (int j = 0; j < leftFreeQuota; j++) {
                         jo = new JSONObject(AntDodoRpcCall.collect());
                         if (MessageUtil.checkResultCode(TAG, jo)) {
+                            // 抽卡会改 limit/curCollection，旧快照不能再用
+                            homeCache.invalidate();
                             data = jo.getJSONObject("data");
                             JSONObject animal = data.getJSONObject("animal");
                             Log.forest("神奇物种🦕[每日抽卡]" + getAnimalInfo(animal));
@@ -681,9 +738,17 @@ public class AntDodo extends ModelTask {
     }
 
     private void propList() {
+        // 整表重拉守卫：轮次上限 + 请求预算 + 无进展熔断，服务端 holdsNum 不下降时不再死循环
+        DodoLoopGuard guard = new DodoLoopGuard();
+        // 最后一天只判定一次：原来每个道具都调 isLastDay()，等于每道具再拉一次 homePage
+        final boolean lastDay = isLastDay();
         try {
             th:
             do {
+                if (!guard.beginRound() || !guard.tryRequest()) {
+                    Log.record("神奇物种⏹️道具循环提前结束：" + guard.stopReason());
+                    break;
+                }
                 JSONObject jo = new JSONObject(AntDodoRpcCall.propList());
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
@@ -717,15 +782,22 @@ public class AntDodo extends ModelTask {
                         if (!usePropUniversalCard(propId, propType)) {
                             continue;
                         }
+                        homeCache.invalidate();
                     } else {
-                        if (PropGroup.COLLECT_ANIMAL.name().equals(propGroup) && !willExpireSoon && useCollectTimingType.getValue() == TimingType.LAST_DAY && !isLastDay()) {
+                        if (PropGroup.COLLECT_ANIMAL.name().equals(propGroup) && !willExpireSoon && useCollectTimingType.getValue() == TimingType.LAST_DAY && !lastDay) {
                             continue;
                         }
                         if (!consumeProp(propId, propType)) {
                             continue;
                         }
+                        homeCache.invalidate();
                     }
                     if (prop.optInt("holdsNum", 1) > 1) {
+                        // 摘要（道具类型+剩余数量）连续多轮不变即无进展，防止一直重拉整表
+                        if (!guard.noteIteration(propType + ":" + prop.optInt("holdsNum", 0))) {
+                            Log.record("神奇物种⏹️道具数量未下降，本轮停止：" + propType);
+                            break;
+                        }
                         continue th;
                     }
                 }
@@ -741,6 +813,7 @@ public class AntDodo extends ModelTask {
         try {
             boolean hasMore;
             int pageStart = 0;
+            int page = 0;
             JSONObject animal = null;
             do {
                 JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
@@ -763,7 +836,8 @@ public class AntDodo extends ModelTask {
                         animal = queryUniversalAnimal(bookId, animal);
                     }
                 }
-            } while (hasMore);
+                // 分页硬上限：hasMore 字段异常时不再无限翻页
+            } while (hasMore && ++page < 20);
             if (animal != null && consumeProp(propId, propType, animal.getString("animalId"))) {
                 return true;
             }
@@ -959,6 +1033,7 @@ public class AntDodo extends ModelTask {
         try {
             boolean hasMore;
             int pageStart = 0;
+            int page = 0;
             do {
                 JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
                 // 重试后仍是临时 SYSTEM_ERROR 时跳过本轮，不打错误日志。
@@ -982,6 +1057,8 @@ public class AntDodo extends ModelTask {
                             String ecosystem = animalBookResult.getString("ecosystem");
                             jo = new JSONObject(AntDodoRpcCall.generateBookMedal(bookId));
                             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                                // 合成失败连同外层翻页一起停：原逻辑只 break 内层，会继续翻页打接口
+                                hasMore = false;
                                 break;
                             }
                             Log.forest("神奇物种🦕合成勋章[" + ecosystem + "]");
@@ -994,7 +1071,7 @@ public class AntDodo extends ModelTask {
                         }
                     }
                 }
-            } while (hasMore);
+            } while (hasMore && ++page < 20);
         } catch (Throwable t) {
             Log.err(TAG, "generateBookMedal err:", t);
         }
@@ -1008,7 +1085,10 @@ public class AntDodo extends ModelTask {
      */
     private void scratchAnimalCard() {
         try {
-            JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
+            JSONObject jo = home();
+            if (jo == null) {
+                return;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -1128,7 +1208,10 @@ public class AntDodo extends ModelTask {
                 return;
             }
             String bookId = animal.getString("bookId");
-            JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
+            JSONObject jo = home();
+            if (jo == null) {
+                return;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
