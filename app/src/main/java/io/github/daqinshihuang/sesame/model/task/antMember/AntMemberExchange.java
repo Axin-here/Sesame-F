@@ -1645,15 +1645,11 @@ public class AntMemberExchange {
                 }
             }
         }
-        for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
-            String grabHour = MemberBenefitIdMap.getGrabHour(benefitId);
-            if (grabHour.isEmpty() || "-1".equals(grabHour)) {
-                continue;
-            }
-            if (parsePositive(grabHour) != hour) {
-                continue;
-            }
-            benefitIds.add(benefitId);
+        // 议题 #25：候选只来自「权益列表」与「额外兑换」两个勾选集合。
+        // 原实现在这之后还会遍历整个权益库，把同场次（grabHour 命中整点）的商品无条件加入候选，
+        // 结果是不勾选也会被自动兑换；两个列表都为空时更会变成整库乱抢。
+        if (benefitIds.isEmpty()) {
+            return;
         }
 
         int unknownHour = 0;
