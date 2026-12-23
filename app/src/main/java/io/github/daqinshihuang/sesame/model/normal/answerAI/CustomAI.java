@@ -1,11 +1,9 @@
 package io.github.daqinshihuang.sesame.model.normal.answerAI;
 
 import io.github.daqinshihuang.sesame.util.HttpClientProvider;
-import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import okhttp3.*;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -22,9 +20,7 @@ import java.util.regex.Pattern;
 /**
  * 通用 OpenAI 兼容接口：接口地址、模型名、令牌、输出长度都由用户在配置页自己填写。
  * <p>
- * 只要求服务端支持 {@code POST <根地址>/chat/completions} + {@code Authorization: Bearer <令牌>}，
- * 请求体 {@code {"model":..,"messages":[{role,content}],"stream":false,"max_tokens":..}}，响应取
- * {@code choices[0].message.content}。通义兼容模式、DeepSeek、硅基流动、自建网关等均适用。
+ * 支持 Chat Completions 和 Responses。按配置选择协议，不重复请求另一条路由。
  */
 public class CustomAI implements AnswerAIInterface {
 
@@ -53,9 +49,6 @@ public class CustomAI implements AnswerAIInterface {
     private static final int MAX_LOG_RESPONSE_LENGTH = 500;
     private static final int MAX_LOG_URL_LENGTH = 200;
 
-    /** OpenAI 兼容的对话补全路径：用户只填根地址时由 normalizeUrl 自动补上 */
-    private static final String CHAT_COMPLETIONS_PATH = "/chat/completions";
-
     /** 数字：整串匹配用于识别"模型只回了一个编号"，查找用于兜底取响应里第一个数字 */
     private static final Pattern NUMBER_PATTERN = Pattern.compile("\\d+");
 
@@ -66,37 +59,25 @@ public class CustomAI implements AnswerAIInterface {
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build();
 
-    private final String url;
+    private final OpenAiRelay relay;
     private final String model;
     private final String token;
     private final int maxTokens;
 
     public CustomAI(String url, String model, String token, Integer maxTokens) {
-        this.url = normalizeUrl(url);
+        this(url, model, token, maxTokens, 0);
+    }
+
+    public CustomAI(String url, String model, String token, Integer maxTokens, int protocol) {
+        this.relay = OpenAiRelay.parse(url, protocol == 1);
         this.model = model == null ? "" : model.trim();
         this.token = token == null ? "" : token.trim();
         int value = maxTokens == null ? DEFAULT_MAX_TOKENS : maxTokens;
         this.maxTokens = Math.max(MIN_MAX_TOKENS, Math.min(MAX_MAX_TOKENS, value));
     }
 
-    /**
-     * 接口地址归一化：允许只填根地址（如 {@code https://api.deepseek.com/v1}），自动补
-     * {@code /chat/completions}；已经带了该路径的完整地址原样保留。末尾多余的斜杠会去掉。
-     */
-    private static String normalizeUrl(String raw) {
-        String result = raw == null ? "" : raw.trim();
-        while (result.endsWith("/")) {
-            result = result.substring(0, result.length() - 1);
-        }
-        if (result.isEmpty() || result.endsWith(CHAT_COMPLETIONS_PATH)) {
-            return result;
-        }
-        return result + CHAT_COMPLETIONS_PATH;
-    }
-
-    /** 接口地址、模型名、令牌三项都填了才算配置完成 */
     public boolean isConfigured() {
-        return !url.isEmpty() && !model.isEmpty() && !token.isEmpty();
+        return relay != null && !model.isEmpty() && (!token.isEmpty() || relay.local);
     }
 
     /**
@@ -131,23 +112,7 @@ public class CustomAI implements AnswerAIInterface {
      */
     private String requestOnce(String text) {
         try {
-            JSONArray messageArray = new JSONArray();
-            messageArray.put(new JSONObject().put("role", "user").put("content", text));
-            JSONObject bodyObject = new JSONObject();
-            bodyObject.put("model", model);
-            bodyObject.put("messages", messageArray);
-            bodyObject.put("stream", false);
-            if (maxTokens > 0) {
-                bodyObject.put("max_tokens", maxTokens);
-            }
-            String contentType = "application/json";
-            RequestBody body = RequestBody.create(bodyObject.toString(), MediaType.parse(contentType));
-            Request request = new Request.Builder()
-                    .url(url)
-                    .method("POST", body)
-                    .addHeader("Authorization", "Bearer " + token)
-                    .addHeader("Content-Type", contentType)
-                    .build();
+            Request request = relay.request(model, text, token, maxTokens);
             // try-with-resources：成功、提前 return、异常三条路径都会关闭 Response，连接归还连接池
             try (Response response = CLIENT.newCall(request).execute()) {
                 ResponseBody responseBody = response.body();
@@ -157,13 +122,10 @@ public class CustomAI implements AnswerAIInterface {
                 String json = responseBody.string();
                 if (!response.isSuccessful()) {
                     Log.other("自定义AI请求失败[" + response.code() + "]：" + safeUrl());
-                    Log.i("自定义AI接口异常：" + safeLog(json));
                     // 限流、网关临时故障可重试；其余（如 401 令牌错、404 地址错）重试无意义
                     return RETRY_CODES.contains(response.code()) ? null : "";
                 }
-                JSONObject jsonObject = new JSONObject(json);
-                String content = JsonUtil.getValueByPath(jsonObject, "choices.[0].message.content");
-                return content == null ? "" : content;
+                return OpenAiRelay.answer(json);
             }
         } catch (IOException e) {
             // 超时、连接中断等 IO 异常可重试
@@ -466,7 +428,7 @@ public class CustomAI implements AnswerAIInterface {
 
     /** 日志用：URL 去掉查询串并截断（部分网关会把令牌放在 query 里） */
     private String safeUrl() {
-        String result = url;
+        String result = relay.url.toString();
         int queryIndex = result.indexOf('?');
         if (queryIndex >= 0) {
             result = result.substring(0, queryIndex);

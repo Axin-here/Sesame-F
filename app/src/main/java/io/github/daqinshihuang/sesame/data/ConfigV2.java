@@ -588,6 +588,24 @@ public class ConfigV2 {
         }
     }
 
+    static String migrateAiProtocol(String json) {
+        if (json == null || !json.contains("customAIUrl") || !json.contains("/responses")) return json;
+        try {
+            JsonNode root = JsonUtil.readTree(json);
+            JsonNode ai = root.path("modelFieldsMap").path("AnswerAI");
+            if (ai instanceof ObjectNode && !ai.has("customAIProtocol")) {
+                String url = ai.path("customAIUrl").path("value").asText("").trim().split("[?#]", 2)[0];
+                if (url.replaceFirst("/+$", "").endsWith("/responses")) {
+                    ((ObjectNode) ai).putObject("customAIProtocol").put("value", 1);
+                    return root.toString();
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 保留原文，由常规加载流程处理损坏的配置。
+        }
+        return json;
+    }
+
     /** 把全局覆盖层应用到当前内存配置：只覆盖文件里出现的字段，其余保留账号自己的值。 */
     private static void applyGlobalOverlay() {
         try {
@@ -595,7 +613,7 @@ public class ConfigV2 {
             if (file == null || !file.exists()) {
                 return;
             }
-            String text = FileUtil.readFromFile(file);
+            String text = migrateAiProtocol(FileUtil.readFromFile(file));
             if (StringUtil.isEmpty(text)) {
                 return;
             }
@@ -627,6 +645,7 @@ public class ConfigV2 {
     }
 
     static String migrateModelConfigJson(String json) {
+        json = migrateAiProtocol(json);
         return migrateYouthPrivilegeDedupJson(
                 migrateGoldenBeansMergeJson(migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json))));
     }
