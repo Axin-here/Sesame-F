@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
 import android.content.Intent
+import io.github.daqinshihuang.sesame.util.FileUtil
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -28,10 +29,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FlipToBack
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -84,7 +86,7 @@ import io.github.daqinshihuang.sesame.util.idMap.CooperationIdMap
 import io.github.daqinshihuang.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
+import androidx.compose.foundation.layout.heightIn
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.basic.Text
@@ -239,7 +241,29 @@ fun SelectionEditContent(
     // 手动添加的条目（目前仅会员权益库）：追加进候选列表并自动勾选，退出时随勾选一起落盘
     var manualOptions by remember { mutableStateOf(listOf<IdAndName>()) }
     var removedBenefitIds by remember { mutableStateOf(setOf<String>()) }
-    val options = (initialState.first.filter { initial ->
+    var refreshed by remember { mutableStateOf<List<IdAndName>?>(null) }
+    var refreshRequest by remember { mutableStateOf(0) }
+    LaunchedEffect(refreshRequest) {
+        if (refreshRequest == 0) return@LaunchedEffect
+        val previous = withContext(Dispatchers.IO) {
+            FileUtil.getMemberBenefitIdMapFile(userId ?: "")?.lastModified()
+        }
+        repeat(12) {
+            delay(1000)
+            val updated = withContext(Dispatchers.IO) {
+                val stamp = FileUtil.getMemberBenefitIdMapFile(userId ?: "")?.lastModified()
+                if (stamp == previous && it != 11) null else {
+                    MemberBenefitIdMap.load(userId ?: "")
+                    MemberBenefit.getAllList()
+                }
+            }
+            if (updated != null) {
+                refreshed = updated
+                return@LaunchedEffect
+            }
+        }
+    }
+    val options = ((refreshed ?: initialState.first).filter { initial ->
         manualOptions.none { manual -> manual.id == initial.id }
     } + manualOptions).filterNot { it.id in removedBenefitIds }
     val selectedIds = initialState.second
@@ -280,9 +304,21 @@ fun SelectionEditContent(
     // 「兑换」是真花钱/积分的操作：同一商品 3 秒内只放行一次，避免手滑连点重复提交兑换
     val exchangeGuard = remember { mutableMapOf<String, Long>() }
 
-    val filteredOptions = remember(options, searchQuery, onlySelected, sel) {
+    var category by rememberSaveable { mutableStateOf("全部") }
+    val categories = remember(options, isMemberBenefitList) {
+        if (!isMemberBenefitList) emptyMap() else options.associate { opt ->
+            opt.id to benefitCategory(MemberBenefitIdMap.getPoint(opt.id),
+                MemberBenefitIdMap.getYuan(opt.id), MemberBenefitIdMap.getStrategyType(opt.id))
+        }
+    }
+    val filteredOptions = remember(options, searchQuery, onlySelected, sel, category, categories) {
         val keyword = searchQuery.trim()
         options.filter { opt ->
+            if (isMemberBenefitList && category != "全部") {
+                if (category == "限时抢兑") {
+                    if (MemberGrabRules.grabHour(MemberBenefitIdMap.getGrabHour(opt.id)) <= 0) return@filter false
+                } else if (categories[opt.id] != category) return@filter false
+            }
             if (onlySelected && opt.id !in sel) return@filter false
             if (keyword.isEmpty()) return@filter true
             SelectionPagePolicy.matchesSearch(
@@ -419,7 +455,7 @@ fun SelectionEditContent(
     }
 
     /** 搜索弹窗点「确定」：按名称匹配权益库并勾选；库里没有就请宿主按名称向服务端代查。 */
-    fun addBenefitByName(rawName: String) {
+    fun addBenefitByName(rawName: String, chosenId: String?) {
         val name = rawName.trim()
         if (name.isEmpty()) {
             ToastUtil.show(activity, "请填写商品名称")
@@ -427,7 +463,7 @@ fun SelectionEditContent(
         }
         MemberBenefitIdMap.load(userId ?: "")
         // 展示名可能带「（150积分 · 10点）」后缀，所以除了全名还要按「去后缀」与原始名称匹配
-        val resolvedId = options.firstOrNull { it.name == name }?.id
+        val resolvedId = chosenId ?: options.firstOrNull { it.name == name }?.id
             ?: options.firstOrNull { (MemberBenefitIdMap.getRealName(it.id) ?: it.name) == name }?.id
             ?: options.firstOrNull { it.name.substringBefore("（").trim() == name }?.id
             ?: MemberBenefitIdMap.getBenefitId(name)
@@ -533,7 +569,8 @@ fun SelectionEditContent(
                         if (isMemberBenefitList) {
                             top.yukonga.miuix.kmp.basic.IconButton(onClick = {
                                 HostBridge.send(activity, "memberExchange", null, "fetch", null, false)
-                                ToastUtil.show(activity, "已请求刷新权益库，请稍候重新进入本页")
+                                refreshRequest++
+                                ToastUtil.show(activity, "已请求刷新权益库，列表将自动更新")
                             }) {
                                 top.yukonga.miuix.kmp.basic.Icon(
                                     imageVector = Icons.Filled.Refresh,
@@ -552,7 +589,6 @@ fun SelectionEditContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
@@ -601,6 +637,8 @@ fun SelectionEditContent(
             }
             // 手动添加商品改名走右上角搜索弹窗（与 Xu 版一致），页面顶部不再放输入框
             if (isMemberBenefitList) {
+                BenefitChips(listOf("全部", "0元兑", "积分加钱", "现金兑", "限时抢兑", "待确认"), category) { category = it }
+                LaunchedEffect(category, onlySelected) { lazyListState.scrollToItem(0) }
                 // 权益卡片：左勾选 + 缩略图 + 名称/价格 + 右「兑换」，每行一张卡片
                 LazyColumn(
                     state = lazyListState,
@@ -649,7 +687,7 @@ fun SelectionEditContent(
                         item {
                             Text(
                                 if (onlySelected && sel.isEmpty()) SelectionPagePolicy.emptySelectedHint()
-                                else "暂无权益数据：先运行一次会员任务抓取权益库，或点右上角刷新",
+                                else if (options.isNotEmpty()) "当前筛选下暂无权益" else "暂无权益数据，请点右上角刷新",
                                 fontSize = 13.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 modifier = Modifier
@@ -768,9 +806,10 @@ fun SelectionEditContent(
             title = "${liveField.name ?: "会员权益"}(名称)",
             options = options,
             onDismiss = { searchDialogVisible = false },
-            onConfirm = { name ->
+            onConfirm = { name, chosenId ->
                 searchDialogVisible = false
-                addBenefitByName(name)
+                category = "全部"
+                addBenefitByName(name, chosenId)
             }
         )
     }
@@ -880,6 +919,9 @@ private fun benefitPriceText(benefitId: String): String {
     val point = MemberBenefitIdMap.getPoint(benefitId)
     val yuan = MemberBenefitIdMap.getYuan(benefitId)
     val price = when {
+        benefitCategory(point, yuan, MemberBenefitIdMap.getStrategyType(benefitId)) == "0元兑" ->
+            if (point.toBigDecimalOrNull()?.signum() == 1) "${point}积分 · 0元兑" else "0元兑"
+        point == "0" && yuan.toBigDecimalOrNull()?.signum() == 1 -> "${yuan}元"
         point.isNotEmpty() && yuan.isNotEmpty() -> "${point}积分 + ${yuan}元"
         point.isNotEmpty() -> "${point}积分"
         yuan.isNotEmpty() -> "${yuan}元"
@@ -932,7 +974,7 @@ private fun BenefitCardRow(
     val scheme = MiuixTheme.colorScheme
     // 候选项的 name 可能仍是「名称（19999积分 + 1元 · 10点）」的展示名，兜底时要先去掉括号后缀，
     // 否则卡片上会同时出现名称里的价格和下面的价格行
-    val rawName = MemberBenefitIdMap.getRealName(option.id) ?: option.name.substringBefore("（")
+    val rawName = MemberBenefitIdMap.getRealName(option.id)?.takeIf { it.isNotBlank() } ?: option.name
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -954,8 +996,8 @@ private fun BenefitCardRow(
             Text(
                 text = rawName,
                 fontSize = 15.sp,
-                color = scheme.onBackground,
-                maxLines = 2,
+                color = scheme.onSurface,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis
             )
             val price = benefitPriceText(option.id)
@@ -986,8 +1028,9 @@ private fun MemberBenefitSearchDialog(
     title: String,
     options: List<IdAndName>,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
+    onConfirm: (String, String?) -> Unit
 ) {
+    var chosenId by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     Dialog(onDismissRequest = onDismiss) {
         val listShape = RoundedCornerShape(16.dp)
@@ -1000,11 +1043,9 @@ private fun MemberBenefitSearchDialog(
                 color = MiuixTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(12.dp))
-            TextField(
+            LiquidGlassSearchField(
                 value = query,
-                onValueChange = { query = it },
-                label = "商品名称",
-                colors = liquidTextFieldColors(),
+                onValueChange = { query = it; chosenId = null },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
@@ -1016,13 +1057,14 @@ private fun MemberBenefitSearchDialog(
                     options.filter {
                         (MemberBenefitIdMap.getRealName(it.id) ?: it.name)
                             .contains(keyword, ignoreCase = true)
-                    }.take(80)
+                    }
                 }
             }
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(240.dp)
+                    .heightIn(max = 240.dp)
+                    .weight(1f, fill = false)
                     .clip(listShape)
                     .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.035f))
                     .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f), listShape)
@@ -1046,8 +1088,10 @@ private fun MemberBenefitSearchDialog(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
+                                    .background(if (chosenId == opt.id) MiuixTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
                                     .clickable {
                                         // 点候选：把名称回填输入框，再点确定即选中
+                                        chosenId = opt.id
                                         query = name
                                     }
                                     .padding(horizontal = 8.dp, vertical = 9.dp)
@@ -1079,10 +1123,23 @@ private fun MemberBenefitSearchDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GlassPillButton(text = "取消", onClick = onDismiss)
-                GlassPillButton(text = "确定", onClick = { onConfirm(query) }, emphasized = true)
+                GlassPillButton(text = "确定", onClick = { onConfirm(query, chosenId) }, emphasized = true)
             }
         }
     }
 }
 
-
+@Composable
+private fun BenefitChips(labels: List<String>, active: String, select: (String) -> Unit) {
+    val scheme = MiuixTheme.colorScheme
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(10.dp, 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        labels.forEach { label ->
+            val selected = label == active
+            Text(label, fontSize = 14.sp, color = if (selected) scheme.onPrimary else scheme.onSurface,
+                modifier = Modifier.clip(RoundedCornerShape(50))
+                    .background(if (selected) scheme.primary else scheme.onSurface.copy(alpha = .08f))
+                    .clickable { select(label) }.padding(14.dp, 9.dp))
+        }
+    }
+}
