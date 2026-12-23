@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -305,10 +307,13 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     // 只有「被其他字段依赖」的父字段变动才可能改变可见性。其余字段（如普通文本框）
     // 每次输入都重建整份扁平行，77 字段的组里就表现为「输入框打一个字就消失」。
     val dependencyCodes = remember(group) {
-        Model.getGroupModelConfig(group).values
+        val codes = Model.getGroupModelConfig(group).values
             .flatMap { it.fields.values }
             .mapNotNull { it.dependsOn?.takeIf { code -> code.isNotEmpty() } }
-            .toSet()
+            .toMutableSet()
+        // 模型总开关也参与折叠：关闭后其余设置项自动收起，避免每个模块铺开几十行
+        codes.add("enable")
+        codes.toSet()
     }
     // 字段对象由 ConfigV2 单例持有，引用稳定；仅当分组或依赖版本变化时才重建。
     val rows = remember(group, depVersion) {
@@ -402,6 +407,18 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     onBack = { activity.saveAndFinish() },
                     onExecute = onExecute,
                     actions = {
+                        // 本分组在支付宝里有对应页面时给一个快捷入口；用图标而不是文字，和行内按钮风格统一
+                        alipayPageForGroup(group)?.let { pageUrl ->
+                            top.yukonga.miuix.kmp.basic.IconButton(
+                                onClick = { openAlipayPage(activity, pageUrl) }
+                            ) {
+                                top.yukonga.miuix.kmp.basic.Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "打开支付宝" + group.getName(),
+                                    tint = MiuixTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 imageVector = Icons.Filled.Search,
@@ -423,6 +440,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 val list = ArrayList<Pair<String?, MutableList<GroupFieldsRow.Field>>>()
                 var title: String? = null
                 var fields = ArrayList<GroupFieldsRow.Field>()
+                // 非搜索状态：模块总开关关闭时只保留开关本身，其余字段折叠起来。
+                // 搜索时不过滤，保证全局搜索仍能直接定位到已关闭模块里的配置项。
+                val modelEnabled = Model.getModelConfigMap().mapValues { (_, mc) ->
+                    mc.getModelField("enable")?.value as? Boolean ?: true
+                }
                 rows.forEach { row ->
                     when (row) {
                         is GroupFieldsRow.Header -> {
@@ -431,7 +453,9 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                             fields = ArrayList()
                         }
                         is GroupFieldsRow.Field -> {
-                            if (query.isBlank() || fieldMatchesSearch(query, row.field)) {
+                            val enabled = modelEnabled[row.modelCode] ?: true
+                            val folded = query.isBlank() && !enabled && row.field.code != "enable"
+                            if (!folded && (query.isBlank() || fieldMatchesSearch(query, row.field))) {
                                 fields.add(row)
                             }
                         }
@@ -570,12 +594,49 @@ private fun GroupFieldRow(
             }
             else -> {
                 // 只写内存，落盘统一在 saveAndFinish() / onBackPressed() 完成
-                FieldItem(
-                    field = field,
-                    onFieldChanged = onDependencyChanged,
-                    onGlobalChanged = { activity.globalChanged = true },
-                    initialExpanded = initialExpanded
-                )
+                // 模块开关行若有对应的支付宝活动页，在开关左侧压一个图标按钮直接拉起小程序；
+                // 分组右上角已有总入口时不再重复显示，避免同一页出现两个相同入口
+                val group = ModelGroup.entries.find { it.name == groupCode }
+                val pageUrl = if (field.code == "enable" && alipayPageForGroup(group) == null) {
+                    alipayPageForModel(row.modelCode)
+                } else {
+                    null
+                }
+                if (pageUrl == null) {
+                    FieldItem(
+                        field = field,
+                        onFieldChanged = onDependencyChanged,
+                        onGlobalChanged = { activity.globalChanged = true },
+                        initialExpanded = initialExpanded
+                    )
+                } else {
+                    // 行的内外边距与分割线由库的 SwitchPreference 自己画，按钮只能压在行上层；
+                    // 右侧留 76dp 给开关，保证按钮不挡拨动区域
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        FieldItem(
+                            field = field,
+                            onFieldChanged = onDependencyChanged,
+                            onGlobalChanged = { activity.globalChanged = true },
+                            initialExpanded = initialExpanded
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 76.dp)
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { openAlipayPage(activity, pageUrl) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "打开支付宝" + (field.name ?: ""),
+                                tint = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
