@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.ui.theme.online
 
 import android.content.Context
 import io.github.daqinshihuang.sesame.BuildConfig
+import io.github.daqinshihuang.sesame.ui.settings.ThemeOnlinePolicy
 import io.github.daqinshihuang.sesame.ui.theme.ThemeImportException
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
 import io.github.daqinshihuang.sesame.ui.theme.ThemeParser
@@ -685,8 +686,23 @@ object ThemeOnlineRepository {
     }
 
     private suspend fun downloadFullForPreview(context: Context, fileUrl: String): File {
-        val target = File(context.cacheDir, "theme_online/full/${sha1Hex(fileUrl)}.sftheme")
+        val dir = File(context.cacheDir, "theme_online/full")
+        val target = File(dir, "${sha1Hex(fileUrl)}.sftheme")
+        pruneDownloadCache(dir, target.absolutePath)
         return ThemeOnlineNetwork.downloadToFile(fileUrl, target, MAX_PACKAGE_BYTES)
+    }
+
+    /** 清理下载缓存目录里过期的 .sftheme 与残留的 .part（当前目标文件跳过） */
+    private fun pruneDownloadCache(dir: File, keepPath: String?) {
+        val now = System.currentTimeMillis()
+        val maxAge = ThemeOnlinePolicy.downloadCacheMaxAgeMs()
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val inUse = keepPath != null && file.absolutePath == keepPath
+            if (ThemeOnlinePolicy.shouldDeleteDownloadCache(file.name, file.lastModified(), now, maxAge, inUse)) {
+                file.delete()
+            }
+        }
     }
 
     private fun readEntryFromZipFile(file: File, name: String, maxBytes: Long): ByteArray {
@@ -729,7 +745,9 @@ object ThemeOnlineRepository {
         if (!entry.canInstall) throw ThemeImportException(entry.parseError ?: "主题包不可用")
         val app = context.applicationContext
         ThemeOnlineNetwork.init(app)
-        val target = File(app.cacheDir, "theme_online/download/${sha1Hex(entry.fileUrl)}.sftheme")
+        val downloadDir = File(app.cacheDir, "theme_online/download")
+        val target = File(downloadDir, "${sha1Hex(entry.fileUrl)}.sftheme")
+        pruneDownloadCache(downloadDir, target.absolutePath)
         val file = ThemeOnlineNetwork.downloadToFile(entry.fileUrl, target, MAX_PACKAGE_BYTES, handle, onProgress)
         if (entry.size > 0L && file.length() != entry.size) {
             file.delete()

@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.daqinshihuang.sesame.ui.settings.ThemeOnlinePolicy
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.PreparedThemeImport
 import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
@@ -60,9 +62,11 @@ import io.github.daqinshihuang.sesame.ui.theme.online.ThemeOnlinePrefs
 import io.github.daqinshihuang.sesame.ui.theme.online.ThemeOnlineRepository
 import io.github.daqinshihuang.sesame.ui.theme.online.formatSize
 import io.github.daqinshihuang.sesame.util.ToastUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -192,12 +196,13 @@ private fun ThemeOnlineRoot() {
         val newList = subscriptions.filterNot { it == url }
         subscriptions = newList
         sources = sources.filterNot { it.url == url }
+        if (pendingOpenDirect == url) pendingOpenDirect = null
         ThemeOnlinePrefs(context).saveSubscriptionUrls(newList)
         val snapshot = ThemeOnlineRepository.CacheSnapshot(System.currentTimeMillis(), official, sources)
         scope.launch {
             withContext(Dispatchers.IO) { ThemeOnlineRepository.saveCache(context, snapshot) }
         }
-        ToastUtil.show(context, "已删除订阅")
+        ToastUtil.show(context, ThemeOnlinePolicy.removeDoneToast())
     }
 
     val dark = LocalHostThemeStyle.current?.dark ?: (MiuixTheme.colorScheme.surface.luminance() < 0.35f)
@@ -555,9 +560,9 @@ private fun OnlineThemeDetailPage(
             result.onSuccess { saved ->
                 ThemePrefs.refreshInstalled(context)
                 ThemePrefs.setThemeId(context, saved.prefId)
-                ToastUtil.show(context, "已安装并应用「${saved.name}」")
+                ToastUtil.show(context, ThemeOnlinePolicy.installedToast(saved.name))
             }.onFailure { t ->
-                ToastUtil.show(context, t.message ?: "保存主题失败")
+                ToastUtil.show(context, t.message ?: ThemeOnlinePolicy.commitErrorFallback())
             }
         }
     }
@@ -588,7 +593,7 @@ private fun OnlineThemeDetailPage(
                             }
                         }
                     )
-                    ThemeStore.prepareImport(context, file)
+                    prepareImportFromDownload(context, file)
                 }
             }
             downloading = false
@@ -600,10 +605,12 @@ private fun OnlineThemeDetailPage(
                     commitPrepared(prepared)
                 }
             }.onFailure { t ->
+                // 页面销毁导致协程取消时不再当作下载失败弹提示
+                if (t is CancellationException) return@onFailure
                 if (t is ThemeOnlineCancelledException) {
-                    ToastUtil.show(context, "已取消下载")
+                    ToastUtil.show(context, ThemeOnlinePolicy.cancelledToast())
                 } else {
-                    downloadError = t.message ?: "安装失败"
+                    downloadError = t.message ?: ThemeOnlinePolicy.installErrorFallback()
                     ToastUtil.show(context, downloadError)
                 }
             }
@@ -821,6 +828,15 @@ private fun OnlineThemeDetailPage(
     }
 }
 
+// 从下载的完整主题包准备导入；完整包只是中转，结束后（无论成功失败）删除，避免缓存目录累积
+private fun prepareImportFromDownload(context: Context, file: File): PreparedThemeImport {
+    return try {
+        ThemeStore.prepareImport(context, file)
+    } finally {
+        file.delete()
+    }
+}
+
 @Composable
 private fun OnlineSubscriptionsPage(
     subscriptions: List<String>,
@@ -831,6 +847,7 @@ private fun OnlineSubscriptionsPage(
     onRetry: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
+    var pendingRemove by remember { mutableStateOf<String?>(null) }
     Column(
         Modifier
             .fillMaxSize()
@@ -941,7 +958,7 @@ private fun OnlineSubscriptionsPage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                     ) {
                         ThemeActionButton(text = "重试", enabled = !refreshing, onClick = onRetry)
-                        ThemeActionButton(text = "删除", onClick = { onRemove(url) })
+                        ThemeActionButton(text = "删除", onClick = { pendingRemove = url })
                     }
                 }
             }
@@ -952,6 +969,19 @@ private fun OnlineSubscriptionsPage(
             fontSize = 12.sp,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+
+    pendingRemove?.let { target ->
+        ConfirmDialog(
+            title = ThemeOnlinePolicy.removeTitle(),
+            text = ThemeOnlinePolicy.removeText(target),
+            confirmText = "删除",
+            onConfirm = {
+                pendingRemove = null
+                onRemove(target)
+            },
+            onDismiss = { pendingRemove = null }
         )
     }
 }
