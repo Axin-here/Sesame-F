@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.data.AppConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.settings.CloudBackupPolicy
 import io.github.daqinshihuang.sesame.util.CloudBackupManager
 import io.github.daqinshihuang.sesame.util.CloudBackupScheduler
 import io.github.daqinshihuang.sesame.util.ToastUtil
@@ -114,10 +115,14 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     var trend by remember { mutableStateOf(AppConfig.INSTANCE.cloudBackupTrend ?: true) }
     var busy by remember { mutableStateOf(false) }
     var lastResult by remember { mutableStateOf(lastResultText()) }
-    val accounts = remember { CloudBackupManager.listLocalAccounts() }
+    // 账号列表要逐个读各账号 self.json，放到 IO 线程加载，避免首帧在主线程扫目录
+    var accounts by remember { mutableStateOf<List<CloudBackupManager.AccountInfo>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        accounts = withContext(Dispatchers.IO) { CloudBackupManager.listLocalAccounts() }
+    }
 
     /** 把界面上的值写回 appConfig.json 并重排定时，不做输入校验 */
-    fun writeConfig() {
+    fun writeConfig(): Boolean {
         val config = AppConfig.INSTANCE
         config.cloudBackupEnabled = enabled
         config.cloudBackupAfterTask = afterTask
@@ -128,7 +133,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
         config.cloudBackupRemoteDir = remoteDir.trim()
         config.cloudBackupDailyTime = dailyTime.trim()
         config.cloudBackupDeviceName = deviceName.trim()
-        config.cloudBackupKeepCount = keepCountText.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+        config.cloudBackupKeepCount = CloudBackupPolicy.parseKeepCount(keepCountText)
         config.cloudBackupGlobalConfig = globalConfig
         config.cloudBackupAccountConfig = accountConfig
         config.cloudBackupAccountSelection = accountSelection
@@ -138,40 +143,42 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
         config.cloudBackupTrend = trend
         // 兼容旧版本读取的粗粒度字段：任一任务配置分类开启即视为开启
         config.cloudBackupTaskConfig = globalConfig || accountConfig || blacklist
-        AppConfig.save()
+        val saved = AppConfig.save()
+        if (!saved) {
+            ToastUtil.show(context, CloudBackupPolicy.saveFailedToast())
+        }
         CloudBackupScheduler.reschedule(context)
         // 宿主也要拿到新开关，任务结束时才会触发备份
         HostBridge.send(context, "reloadConfig", null, null, false)
+        return saved
     }
 
     /** 写盘前校验地址、时间与保留数量；校验不过返回 false，不写盘 */
     fun persist(): Boolean {
         val trimmedUrl = url.trim()
-        if (trimmedUrl.isNotEmpty() && !trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
-            ToastUtil.show(context, "地址需以 http:// 或 https:// 开头")
+        val urlError = CloudBackupPolicy.validateUrl(trimmedUrl)
+        if (urlError != null) {
+            ToastUtil.show(context, urlError)
             return false
         }
         val timeText = dailyTime.trim()
-        if (enabled && scheduledEnabled) {
-            val normalized = CloudBackupScheduler.normalizeDailyTimeText(timeText)
-            if (normalized == null) {
-                ToastUtil.show(context, "定时备份时间格式应为 HH:mm，多个用逗号隔开")
-                return false
-            }
-            dailyTime = normalized
-        } else if (timeText.isNotEmpty()) {
-            val normalized = CloudBackupScheduler.normalizeDailyTimeText(timeText)
-            if (normalized != null) {
-                dailyTime = normalized
-            }
-        }
-        val keepText = keepCountText.trim()
-        if (keepText.isNotEmpty() && (keepText.toIntOrNull() == null || keepText.toInt() < 0)) {
-            ToastUtil.show(context, "保留备份数量需为非负整数，留空表示不限制")
+        val normalized = CloudBackupScheduler.normalizeDailyTimeText(timeText)
+        val timeError = CloudBackupPolicy.timeError(enabled, scheduledEnabled, normalized)
+        if (timeError != null) {
+            ToastUtil.show(context, timeError)
             return false
         }
-        writeConfig()
-        return true
+        if (normalized != null) {
+            dailyTime = normalized
+        }
+        val keepText = keepCountText.trim()
+        val keepError = CloudBackupPolicy.keepCountError(keepText)
+        if (keepError != null) {
+            ToastUtil.show(context, keepError)
+            return false
+        }
+        // 写盘失败时返回 false，避免后续备份/还原/测试在配置未落盘的情况下继续执行
+        return writeConfig()
     }
 
     fun runBackup() {
@@ -179,7 +186,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
             return
         }
         if (url.trim().isEmpty()) {
-            ToastUtil.show(context, "请先填写 WebDAV 地址")
+            ToastUtil.show(context, CloudBackupPolicy.noUrlToast())
             return
         }
         busy = true
@@ -196,7 +203,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
             return
         }
         if (url.trim().isEmpty()) {
-            ToastUtil.show(context, "请先填写 WebDAV 地址")
+            ToastUtil.show(context, CloudBackupPolicy.noUrlToast())
             return
         }
         onOpenRestore()
@@ -207,7 +214,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
             return
         }
         if (url.trim().isEmpty()) {
-            ToastUtil.show(context, "请先填写 WebDAV 地址")
+            ToastUtil.show(context, CloudBackupPolicy.noUrlToast())
             return
         }
         busy = true
@@ -223,7 +230,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                 }
             }
             busy = false
-            ToastUtil.show(context, if (error == null) "连接成功，目录可用" else "连接失败：$error")
+            ToastUtil.show(context, CloudBackupPolicy.connectionToast(error))
         }
     }
 
@@ -440,7 +447,11 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                     title = "保存配置",
                     summary = "保存地址、账号、时间与备份内容，并重排定时",
                     enabled = !busy,
-                    onClick = { if (!busy && persist()) ToastUtil.show(context, "已保存") }
+                    onClick = {
+                        if (!busy && persist()) {
+                            ToastUtil.show(context, CloudBackupPolicy.savedText())
+                        }
+                    }
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -454,7 +465,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                         val zip = io.github.daqinshihuang.sesame.ui.FullBackup.backup(context)
                         ToastUtil.show(
                             context,
-                            if (zip != null) "已备份到 Download/${zip.name}" else "备份失败，请检查文件权限"
+                            CloudBackupPolicy.fullBackupToast(zip?.name)
                         )
                     }
                 )
@@ -527,7 +538,10 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     var accountMappings by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var mappingPickerSource by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<CloudBackupManager.RemoteBackup?>(null) }
-    val localAccounts = remember { CloudBackupManager.listLocalAccounts() }
+    var localAccounts by remember { mutableStateOf<List<CloudBackupManager.AccountInfo>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        localAccounts = withContext(Dispatchers.IO) { CloudBackupManager.listLocalAccounts() }
+    }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -1058,9 +1072,9 @@ private fun lastResultText(): String {
     val config = AppConfig.INSTANCE
     val at = config.cloudBackupLastAt ?: 0L
     val message = config.cloudBackupLastMessage ?: ""
-    if (at <= 0L || message.isEmpty()) {
-        return "还没有备份记录。配置好地址后点「立即备份」，或开启定时备份。"
+    if (!CloudBackupPolicy.hasRecord(at, message)) {
+        return CloudBackupPolicy.emptyRecordText()
     }
     val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(at))
-    return "$time\n$message"
+    return CloudBackupPolicy.formatRecord(time, message)
 }
