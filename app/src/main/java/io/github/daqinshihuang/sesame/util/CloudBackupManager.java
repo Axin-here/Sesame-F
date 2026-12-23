@@ -41,6 +41,7 @@ import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.ModelField;
 import io.github.daqinshihuang.sesame.data.ViewAppInfo;
 import io.github.daqinshihuang.sesame.entity.UserEntity;
+import io.github.daqinshihuang.sesame.ui.settings.CloudRestorePolicy;
 
 /**
  * 云备份：把任务配置、黑名单列表、WebDAV 设置、能量统计与每日统计快照打成一个 zip，上传到用户自己的 WebDAV。
@@ -95,11 +96,18 @@ public final class CloudBackupManager {
         public final boolean success;
         public final boolean skipped;
         public final String message;
+        /** 部分分类写入失败：success 为 true 但并非全部还原，界面应停留展示失败项 */
+        public final boolean partial;
 
         Result(boolean success, boolean skipped, String message) {
+            this(success, skipped, message, false);
+        }
+
+        Result(boolean success, boolean skipped, String message, boolean partial) {
             this.success = success;
             this.skipped = skipped;
             this.message = message;
+            this.partial = partial;
         }
     }
 
@@ -237,9 +245,9 @@ public final class CloudBackupManager {
             prune(client, remoteDir, config);
 
             String message = "备份成功 · " + formatSize(zip.length()) + " · " + reason;
-            record(config, true, message);
+            boolean recorded = record(config, true, message);
             Log.i(TAG, message + " -> " + remotePath);
-            return new Result(true, false, message);
+            return new Result(true, false, CloudRestorePolicy.recordText(recorded, message));
         } catch (Throwable t) {
             String detail = t.getMessage();
             if (detail == null || detail.isEmpty()) {
@@ -268,11 +276,15 @@ public final class CloudBackupManager {
         return new Result(false, false, message);
     }
 
-    private static void record(AppConfig config, boolean success, String message) {
+    private static boolean record(AppConfig config, boolean success, String message) {
         config.setCloudBackupLastAt(System.currentTimeMillis());
         config.setCloudBackupLastSuccess(success);
         config.setCloudBackupLastMessage(message);
-        AppConfig.save();
+        boolean saved = AppConfig.save();
+        if (!saved) {
+            Log.i(TAG, "云备份结果写入记录失败：" + message);
+        }
+        return saved;
     }
 
     private static String buildFileName(boolean manual, String deviceName) {
@@ -1048,7 +1060,9 @@ public final class CloudBackupManager {
         byte[] data = client.get(remotePath);
         File temp = new File(context.getCacheDir(), "cloud-restore-inspect.zip");
         try {
-            FileUtil.write2FileBytes(data, temp);
+            if (!FileUtil.write2FileBytes(data, temp)) {
+                throw new IOException(CloudRestorePolicy.tempWriteFailedText());
+            }
             try (ZipFile zip = new ZipFile(temp)) {
                 validateZip(zip);
                 return buildPreview(zip, remoteName);
@@ -1239,7 +1253,9 @@ public final class CloudBackupManager {
             String remotePath = remoteDir.isEmpty() ? remoteName : remoteDir + "/" + remoteName;
             byte[] data = client.get(remotePath);
             temp = new File(context.getCacheDir(), "cloud-restore.zip");
-            FileUtil.write2FileBytes(data, temp);
+            if (!FileUtil.write2FileBytes(data, temp)) {
+                throw new IOException(CloudRestorePolicy.tempWriteFailedText());
+            }
 
             // 还原前先尽量做一份本机安全备份
             try {
@@ -1251,29 +1267,61 @@ public final class CloudBackupManager {
             ObjectMapper mapper = JsonUtil.copyMapper();
             Set<String> blacklistCodes = blacklistFieldCodes();
             List<String> done = new ArrayList<>();
+            List<String> failed = new ArrayList<>();
             try (ZipFile zip = new ZipFile(temp)) {
                 validateZip(zip);
 
                 if (options.globalConfig) {
                     boolean any = false;
-                    any |= restoreAppConfigMerge(zip, mapper);
-                    any |= restoreFileEntry(zip, "config/global_config_v2.json",
-                            new File(FileUtil.MAIN_DIRECTORY_FILE, "global_config_v2.json"));
-                    any |= restoreFileEntry(zip, "config/config_common.json",
-                            new File(FileUtil.MAIN_DIRECTORY_FILE, "config_common.json"));
-                    any |= restoreFileEntry(zip, "config/accountIndex.json",
-                            FileUtil.getAccountIndexFile());
+                    boolean failedItem = false;
+                    if (zip.getEntry("config/appConfig.json") != null) {
+                        if (restoreAppConfigMerge(zip, mapper)) {
+                            any = true;
+                        } else {
+                            failedItem = true;
+                        }
+                    }
+                    if (zip.getEntry("config/global_config_v2.json") != null) {
+                        if (restoreFileEntry(zip, "config/global_config_v2.json",
+                                new File(FileUtil.MAIN_DIRECTORY_FILE, "global_config_v2.json"))) {
+                            any = true;
+                        } else {
+                            failedItem = true;
+                        }
+                    }
+                    if (zip.getEntry("config/config_common.json") != null) {
+                        if (restoreFileEntry(zip, "config/config_common.json",
+                                new File(FileUtil.MAIN_DIRECTORY_FILE, "config_common.json"))) {
+                            any = true;
+                        } else {
+                            failedItem = true;
+                        }
+                    }
+                    if (zip.getEntry("config/accountIndex.json") != null) {
+                        if (restoreFileEntry(zip, "config/accountIndex.json",
+                                FileUtil.getAccountIndexFile())) {
+                            any = true;
+                        } else {
+                            failedItem = true;
+                        }
+                    }
                     if (any) {
                         done.add("全局配置");
+                    }
+                    if (failedItem) {
+                        failed.add("全局配置");
                     }
                 }
 
                 if (options.accountConfig) {
                     int accountCount = 0;
+                    boolean failedItem = false;
                     if (zip.getEntry("config/default/config_v2.json") != null) {
                         if (restoreAccountConfig(zip, null, null, "config/default/config_v2.json",
                                 options, mapper, blacklistCodes)) {
                             accountCount++;
+                        } else {
+                            failedItem = true;
                         }
                     }
                     for (String uid : options.accountConfigUids) {
@@ -1284,38 +1332,55 @@ public final class CloudBackupManager {
                         String targetUid = options.targetUidFor(uid);
                         if (restoreAccountConfig(zip, uid, targetUid, entryName, options, mapper, blacklistCodes)) {
                             accountCount++;
+                        } else {
+                            failedItem = true;
                         }
                     }
                     if (accountCount > 0) {
                         done.add("账号配置(" + accountCount + ")");
                     }
+                    if (failedItem) {
+                        failed.add("账号配置");
+                    }
                 }
 
                 if (options.blacklist) {
                     int blacklistCount = 0;
-                    if (options.hasDefaultBlacklistSelection
-                            && restoreBlacklistOnly(zip, null, null, mapper, blacklistCodes)) {
-                        blacklistCount++;
+                    boolean failedItem = false;
+                    if (options.hasDefaultBlacklistSelection) {
+                        if (restoreBlacklistOnly(zip, null, null, mapper, blacklistCodes)) {
+                            blacklistCount++;
+                        } else if (zip.getEntry("blacklist/default.json") != null) {
+                            failedItem = true;
+                        }
                     }
                     for (String uid : options.blacklistUids) {
                         String targetUid = options.targetUidFor(uid);
                         if (restoreBlacklistOnly(zip, uid, targetUid, mapper, blacklistCodes)) {
                             blacklistCount++;
+                        } else {
+                            failedItem = true;
                         }
                     }
                     if (blacklistCount > 0) {
                         done.add("黑名单列表(" + blacklistCount + ")");
+                    }
+                    if (failedItem) {
+                        failed.add("黑名单列表");
                     }
                 }
 
                 if (options.webdavSettings) {
                     if (restoreWebdavSettings(context, zip, mapper)) {
                         done.add("WebDAV 设置");
+                    } else if (zip.getEntry("config/webdav_settings.json") != null) {
+                        failed.add("WebDAV 设置");
                     }
                 }
 
                 if (options.statistics) {
                     int statsCount = 0;
+                    boolean failedItem = false;
                     for (String uid : options.statisticsUids) {
                         String entryName = "statistics/" + uid + "/statistics.json";
                         if (zip.getEntry(entryName) == null) {
@@ -1325,15 +1390,21 @@ public final class CloudBackupManager {
                         File target = new File(FileUtil.CONFIG_DIRECTORY_FILE, targetUid + "/statistics.json");
                         if (restoreFileEntry(zip, entryName, target)) {
                             statsCount++;
+                        } else {
+                            failedItem = true;
                         }
                     }
                     if (statsCount > 0) {
                         done.add("能量统计(" + statsCount + ")");
                     }
+                    if (failedItem) {
+                        failed.add("能量统计");
+                    }
                 }
 
                 if (options.trend) {
                     int trendCount = 0;
+                    boolean failedItem = false;
                     Enumeration<? extends ZipEntry> entries = zip.entries();
                     while (entries.hasMoreElements()) {
                         ZipEntry entry = entries.nextElement();
@@ -1354,20 +1425,27 @@ public final class CloudBackupManager {
                                 "history/" + targetUid + "/" + fileName);
                         if (restoreFileEntry(zip, name, target)) {
                             trendCount++;
+                        } else {
+                            failedItem = true;
                         }
                     }
                     if (trendCount > 0) {
                         done.add("趋势历史(" + trendCount + ")");
                     }
+                    if (failedItem) {
+                        failed.add("趋势历史");
+                    }
                 }
             }
             AppConfig.load();
-            if (done.isEmpty()) {
-                return new Result(false, false, "所选内容在备份包中不存在或还原失败");
-            }
-            String message = "还原完成：" + String.join("、", done);
+            String message = CloudRestorePolicy.restoreMessage(done, failed);
+            boolean success = CloudRestorePolicy.restoreSucceeded(done, failed);
+            boolean partial = CloudRestorePolicy.isPartial(done, failed);
             Log.i(TAG, message + " <- " + remoteName);
-            return new Result(true, false, message);
+            if (!success) {
+                return new Result(false, false, message);
+            }
+            return new Result(true, false, message, partial);
         } catch (Throwable t) {
             String detail = t.getMessage();
             if (detail == null || detail.isEmpty()) {
@@ -1591,7 +1669,16 @@ public final class CloudBackupManager {
         }
         settings.remove(remove);
         mapper.readerForUpdating(AppConfig.INSTANCE).readValue(settings.toString());
-        AppConfig.save();
+        if (!AppConfig.save()) {
+            // 写盘失败时把内存里的 AppConfig 退回磁盘状态，避免界面显示已改而实际未生效
+            try {
+                AppConfig.load();
+            } catch (Throwable ignored) {
+                // 回滚失败也只能留在失败分支，不再继续排期或把它算作已还原
+            }
+            Log.i(TAG, "还原 WebDAV 设置写盘失败");
+            return false;
+        }
         CloudBackupScheduler.reschedule(context);
         return true;
     }

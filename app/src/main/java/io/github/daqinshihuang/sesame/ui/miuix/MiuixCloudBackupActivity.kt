@@ -892,7 +892,7 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                     }
                     busy = false
                     ToastUtil.show(context, result.message)
-                    if (result.success) {
+                    if (result.success && !result.partial) {
                         onBack()
                     }
                 }
