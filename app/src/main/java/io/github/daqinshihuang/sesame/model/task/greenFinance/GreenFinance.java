@@ -1,6 +1,7 @@
 package io.github.daqinshihuang.sesame.model.task.greenFinance;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
@@ -29,6 +30,9 @@ public class GreenFinance extends ModelTask {
 
     /** 金币巡查翻页上限：防服务端恒回 lastPage=false 且游标不前进时死循环 */
     private static final int MAX_STEAL_PAGES = 50;
+
+    /** 到期截止日兜底最大补捐轮数，防接口异常时反复请求。 */
+    private static final int MAX_DEADLINE_DONATION_ROUNDS = 3;
 
     /** 模块级风控标记：命中 1009 后当天不再尝试任何经营动作。 */
     private static final String FLAG_RISK = "greenFinance::risk";
@@ -384,83 +388,131 @@ public class GreenFinance extends ModelTask {
             return;
         }
         try {
-            String str = cachedExpirePoint(System.currentTimeMillis(), false);
-            TimeUtil.sleep(300);
-            JSONObject jsonObject = new JSONObject(str);
-            GreenFinanceResultPolicy.Outcome expireOutcome = GreenFinanceResultPolicy.classify(jsonObject);
-            if (!GreenFinanceResultPolicy.isSuccessLike(expireOutcome)) {
-                onFailure(expireOutcome, "greenFinance::donation");
-                Log.i(TAG + ".donation.queryExpireMcaPoint", GreenFinanceResultPolicy.descOf(jsonObject));
+            long now = System.currentTimeMillis();
+            Double amount = readExpireAmount(cachedExpirePoint(now, false), "queryExpireMcaPoint");
+            if (amount == null) {
                 return;
             }
-            String strAmount = JsonUtil.getValueByPath(jsonObject, "result.expirePoint.amount");
-            if (strAmount.isEmpty() || !strAmount.matches("-?\\d+(\\.\\d+)?")) {
-                return;
-            }
-            double amount = Double.parseDouble(strAmount);
             if (amount <= 0) {
                 // 服务端回读：已无过期金币可捐 → 落当日标记，后续运行不再查询
                 flagDay("greenFinance::donation");
                 return;
             }
-            //不管是否可以捐小于非100的倍数了，，第一次捐200，最后按amount-200*n
+            // 日常仍只处理未来 1 天内过期的金币
             Log.i("绿色经营📊1天内过期的金币[" + amount + "]");
-            str = cachedDonationProjects(System.currentTimeMillis(), false);
-            TimeUtil.sleep(300);
-            jsonObject = new JSONObject(str);
-            GreenFinanceResultPolicy.Outcome projectOutcome = GreenFinanceResultPolicy.classify(jsonObject);
-            if (!GreenFinanceResultPolicy.isSuccessLike(projectOutcome)) {
-                onFailure(projectOutcome, "greenFinance::donation");
-                Log.i(TAG + ".donation.queryAllDonationProjectNew", GreenFinanceResultPolicy.descOf(jsonObject));
+            if (!donateExpiring(amount)) {
                 return;
             }
-            JSONArray result = jsonObject.optJSONArray("result");
-            TreeMap<String, String> dicId = new TreeMap<>();
-            for (int i = 0; result != null && i < result.length(); i++) {
-                JSONObject projectJo = (JSONObject) JsonUtil.getValueByPathObject(result.optJSONObject(i),
-                        "mcaDonationProjectResult.[0]");
-                if (projectJo == null) {
-                    continue;
-                }
-                String pId = projectJo.optString("projectId");
-                if (pId.isEmpty()) {
-                    continue;
-                }
-                dicId.put(pId, projectJo.optString("projectName"));
+            Double remaining = readExpireAmount(cachedExpirePoint(now, true), "queryExpireMcaPoint");
+            if (remaining == null) {
+                return;
             }
-            int[] r = calculateDeductions((int) amount, dicId.size());
-            String am = "200";
-            for (int i = 0; i < r[0]; i++) {
-                String id = new ArrayList<>(dicId.keySet()).get(i);
-                String name = dicId.get(id);
-                if (i == r[0] - 1) {
-                    am = String.valueOf(r[1]);
-                }
-                str = GreenFinanceRpcCall.donation(id, am);
-                TimeUtil.sleep(1000);
-                JSONObject donaJo = new JSONObject(str);
-                GreenFinanceResultPolicy.Outcome donaOutcome = GreenFinanceResultPolicy.classify(donaJo);
-                if (!GreenFinanceResultPolicy.isSuccessLike(donaOutcome)) {
-                    onFailure(donaOutcome, "greenFinance::donation");
-                    Log.i(TAG + ".donation." + id, GreenFinanceResultPolicy.descOf(donaJo));
+            if (remaining <= 0) {
+                flagDay("greenFinance::donation");
+                Log.other("绿色经营📊今日捐助完成#过期金币已清零");
+                return;
+            }
+
+            // 兜底只针对「今天结束前也会到期」的金币；只是明天才到期时不追加请求。
+            TimeUtil.sleep(300);
+            Double expiringToday = readExpireAmount(
+                    GreenFinanceRpcCall.queryExpireMcaPointAt(GreenFinanceClock.endOfDay(now)),
+                    "queryExpireMcaPoint.deadline");
+            if (expiringToday == null || expiringToday <= 0) {
+                return;
+            }
+            for (int round = 0; round < MAX_DEADLINE_DONATION_ROUNDS && remaining > 0; round++) {
+                Log.i("绿色经营📊到期截止日仍有[" + remaining + "]金币，执行兜底捐助");
+                if (!donateExpiring(remaining)) {
                     return;
                 }
-                Log.other("绿色经营📊成功捐助[" + name + "]" + am + "金币");
-            }
-            // 回读确认：过期金币清零才认为「今日该捐的已捐完」
-            JSONObject afterJo = new JSONObject(cachedExpirePoint(System.currentTimeMillis(), true));
-            if (GreenFinanceResultPolicy.isSuccessLike(GreenFinanceResultPolicy.classify(afterJo))) {
-                String afterAmount = JsonUtil.getValueByPath(afterJo, "result.expirePoint.amount");
-                if (afterAmount.matches("-?\\d+(\\.\\d+)?")) {
-                    if (Double.parseDouble(afterAmount) <= 0) {
-                        flagDay("greenFinance::donation");
-                        Log.other("绿色经营📊今日捐助完成#过期金币已清零");
-                    }
+                Double latest = readExpireAmount(cachedExpirePoint(System.currentTimeMillis(), true),
+                        "queryExpireMcaPoint.deadline");
+                if (latest == null) {
+                    return;
                 }
+                if (latest >= remaining) {
+                    Log.i("绿色经营📊到期兜底后仍有[" + latest + "]金币，请检查可捐助项目");
+                    return;
+                }
+                remaining = latest;
+            }
+            if (remaining <= 0) {
+                flagDay("greenFinance::donation");
+                Log.other("绿色经营📊到期兜底完成#快过期金币已清零");
+            } else {
+                Log.i("绿色经营📊到期兜底后仍有[" + remaining + "]金币，请检查可捐助项目");
             }
         } catch (Throwable th) {
             Log.err(TAG, "donation err:", th);
         }
+    }
+
+    /** 读取快过期金币数量；请求失败或响应缺少有效数量时返回 null。 */
+    private Double readExpireAmount(String str, String stage) throws JSONException {
+        JSONObject jsonObject = new JSONObject(str);
+        GreenFinanceResultPolicy.Outcome outcome = GreenFinanceResultPolicy.classify(jsonObject);
+        if (!GreenFinanceResultPolicy.isSuccessLike(outcome)) {
+            onFailure(outcome, "greenFinance::donation");
+            Log.i(TAG + ".donation." + stage, GreenFinanceResultPolicy.descOf(jsonObject));
+            return null;
+        }
+        String strAmount = JsonUtil.getValueByPath(jsonObject, "result.expirePoint.amount");
+        if (strAmount.isEmpty() || !strAmount.matches("-?\\d+(\\.\\d+)?")) {
+            return null;
+        }
+        return Double.parseDouble(strAmount);
+    }
+
+    /** 按现有项目分配规则捐出一批快过期金币，全部请求成功才返回 true。 */
+    private boolean donateExpiring(double amount) throws JSONException {
+        String str = cachedDonationProjects(System.currentTimeMillis(), false);
+        TimeUtil.sleep(300);
+        JSONObject jsonObject = new JSONObject(str);
+        GreenFinanceResultPolicy.Outcome projectOutcome = GreenFinanceResultPolicy.classify(jsonObject);
+        if (!GreenFinanceResultPolicy.isSuccessLike(projectOutcome)) {
+            onFailure(projectOutcome, "greenFinance::donation");
+            Log.i(TAG + ".donation.queryAllDonationProjectNew", GreenFinanceResultPolicy.descOf(jsonObject));
+            return false;
+        }
+        JSONArray result = jsonObject.optJSONArray("result");
+        TreeMap<String, String> dicId = new TreeMap<>();
+        for (int i = 0; result != null && i < result.length(); i++) {
+            JSONObject projectJo = (JSONObject) JsonUtil.getValueByPathObject(result.optJSONObject(i),
+                    "mcaDonationProjectResult.[0]");
+            if (projectJo == null) {
+                continue;
+            }
+            String pId = projectJo.optString("projectId");
+            if (!pId.isEmpty()) {
+                dicId.put(pId, projectJo.optString("projectName"));
+            }
+        }
+        if (dicId.isEmpty()) {
+            Log.i(TAG + ".donation", "暂无可捐助项目");
+            return false;
+        }
+        int[] r = calculateDeductions((int) amount, dicId.size());
+        ArrayList<String> ids = new ArrayList<>(dicId.keySet());
+        String am = "200";
+        for (int i = 0; i < r[0]; i++) {
+            String id = ids.get(i);
+            String name = dicId.get(id);
+            if (i == r[0] - 1) {
+                am = String.valueOf(r[1]);
+            }
+            str = GreenFinanceRpcCall.donation(id, am);
+            TimeUtil.sleep(1000);
+            JSONObject donaJo = new JSONObject(str);
+            GreenFinanceResultPolicy.Outcome donaOutcome = GreenFinanceResultPolicy.classify(donaJo);
+            if (!GreenFinanceResultPolicy.isSuccessLike(donaOutcome)) {
+                onFailure(donaOutcome, "greenFinance::donation");
+                Log.i(TAG + ".donation." + id, GreenFinanceResultPolicy.descOf(donaJo));
+                return false;
+            }
+            Log.other("绿色经营📊成功捐助[" + name + "]" + am + "金币");
+        }
+        return true;
     }
 
     /**

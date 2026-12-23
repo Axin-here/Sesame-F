@@ -140,6 +140,15 @@ public class GreenFinanceClockTest {
     }
 
     @Test
+    public void endOfDayUsesBeijingCalendar() {
+        long ts = beijing(2026, 12, 23, 15, 45);
+        assertEquals(beijing(2026, 12, 24, 0, 0) - 1, GreenFinanceClock.endOfDay(ts));
+        // UTC 仍是 12 月 22 日，但北京已到 12 月 23 日，应取北京当天末尾
+        assertEquals(beijing(2026, 12, 24, 0, 0) - 1,
+                GreenFinanceClock.endOfDay(utc(2026, 12, 22, 16, 30)));
+    }
+
+    @Test
     public void hourOfDayFollowsBusinessZone() {
         long ts = beijing(2026, 12, 23, 21, 30);
         assertEquals(21, GreenFinanceClock.hourOfDay(ts));

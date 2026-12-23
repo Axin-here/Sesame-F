@@ -78,11 +78,19 @@ public class GreenFinanceRpcCall extends BasePromoTaskRpcCall {
      * @return 结果
      */
     public static String queryExpireMcaPoint(long day) {
+        return queryExpireMcaPointAt(System.currentTimeMillis() + day * 24 * 60 * 60 * 1000);
+    }
+
+    /**
+     * 查询指定时间前到期的金币。
+     *
+     * @param expireDate 到期截止时刻（毫秒时间戳）
+     */
+    public static String queryExpireMcaPointAt(long expireDate) {
         //{"ariverRpcTraceId":"client`ZWBWO+Zb5kQDAHgksDyLs/tHP11O+Xc_283027","result":{"expirePoint":{"amount":"6762.00","amountInt":"6762","cent":"676200"}},"resultView":"处理成功","success":true}
-        //十天后
         return ApplicationHook.requestString("com.alipay.mcaplatformunit.common.mobile.newservice.GreenFinancePageQueryService.queryExpireMcaPoint",
                 "[{\"custType\":\"MERCHANT\",\"profitType\":\"MYBK_LOAN_DISCOUNT\",\"uid\":\"" + UserIdMap.getCurrentUid() +
-                        "\",\"expireDate\":\"" + (System.currentTimeMillis() + day * 24 * 60 * 60 * 1000) + "\"}]");
+                        "\",\"expireDate\":\"" + expireDate + "\"}]");
     }
 
     /**

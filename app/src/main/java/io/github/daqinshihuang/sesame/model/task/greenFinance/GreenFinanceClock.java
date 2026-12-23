@@ -144,6 +144,11 @@ public final class GreenFinanceClock {
         return isSameWeek(a, b, BUSINESS_TZ);
     }
 
+    /** 业务时区下当天最后一毫秒，用于查询当天截止前到期的金币。 */
+    public static long endOfDay(long nowMillis) {
+        return startOfNextDay(nowMillis) - 1;
+    }
+
     /** 已保存的日 key 是否已过期（不是当前业务日）。null/空白视为过期。 */
     public static boolean isExpired(String dayKey, long nowMillis) {
         return dayKey == null || !todayKey(nowMillis).equals(dayKey.trim());
