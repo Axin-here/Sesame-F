@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.app.*;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
@@ -16,7 +15,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import lombok.Getter;
-import io.github.daqinshihuang.sesame.R;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 
 public class NotificationUtil {
@@ -132,8 +130,7 @@ public class NotificationUtil {
                 builder.setCategory(Notification.CATEGORY_NAVIGATION);
             }
             builder
-                    .setSmallIcon(R.drawable.ic_stat_sesame)
-                    .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.mipmap.ic_launcher))
+                    .setSmallIcon(android.R.drawable.stat_notify_sync)
                     .setAutoCancel(false)
                     .setContentIntent(pi)
                     // 独立分组 + 非摘要：避免被 ROM 与其它同源模块的通知自动折叠成一条堆叠卡片
@@ -501,7 +498,7 @@ public class NotificationUtil {
                         .setPriority(Notification.PRIORITY_HIGH)
                         .setDefaults(Notification.DEFAULT_ALL);
             }
-            alertBuilder.setSmallIcon(R.drawable.ic_stat_sesame)
+            alertBuilder.setSmallIcon(android.R.drawable.stat_notify_sync)
                     .setContentTitle("会员秒杀成功")
                     .setContentText(content)
                     .setStyle(new Notification.BigTextStyle().bigText(content))
