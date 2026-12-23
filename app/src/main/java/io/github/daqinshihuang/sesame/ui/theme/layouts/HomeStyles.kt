@@ -34,26 +34,26 @@ internal enum class HomeStyle(val label:String,val desc:String,val accent:Color,
 }
 internal val LocalHomeStyle = compositionLocalOf { HomeStyle.BLUE }
 
-// Only aggregate daily totals are retained. An absent day stays absent, never interpolated.
+// 合计沿用原历史，单账号按 UID 独立记录。
 internal data class DailyTotals(val collected:Int,val helped:Int,val watered:Int,val times:Int) {
     fun values() = listOf(collected,helped,watered,times)
 }
-internal fun snapshot(a:MiuixMainActivity):DailyTotals? {
+internal fun snapshot(a:MiuixMainActivity, index:Int):DailyTotals? {
     if (a.statisticsPages.size < 2) return null
-    val s = a.statisticsPages.first().statistics
+    val s = a.statisticsPages.getOrNull(index)?.statistics ?: return null
     fun value(type:DataType)=s.dataOf(TimeType.DAY,type)
     return DailyTotals(value(DataType.COLLECTED),value(DataType.HELPED),value(DataType.WATERED),value(DataType.WATERINGCOUNT))
 }
 private const val DAYS_PREFS = "sesame_theme_dashboard_days"
 private const val LEGACY_DAYS_PREFS = "dashboard-days"
 
-private fun daysPrefs(c:Context) = c.applicationContext.getSharedPreferences(DAYS_PREFS,0)
+private fun daysPrefs(c:Context, uid:String?) = c.applicationContext.getSharedPreferences(if(uid==null) DAYS_PREFS else "${DAYS_PREFS}_$uid",0)
 
-internal fun recordDay(c:Context, totals:DailyTotals?) {
+internal fun recordDay(c:Context, uid:String?, totals:DailyTotals?) {
     if(totals==null) return
-    val sp=daysPrefs(c)
+    val sp=daysPrefs(c,uid)
     val legacy=c.applicationContext.getSharedPreferences(LEGACY_DAYS_PREFS,0)
-    if(sp.all.isEmpty() && legacy.all.isNotEmpty()) {
+    if(uid==null && sp.all.isEmpty() && legacy.all.isNotEmpty()) {
         // 一次性迁移旧版本存于全局偏好的历史快照，之后只写主题命名空间
         sp.edit().apply { legacy.all.forEach { (k,v) -> if(v is String) putString(k,v) } }.apply()
     }
@@ -65,9 +65,9 @@ internal fun recordDay(c:Context, totals:DailyTotals?) {
         .forEach { editor.remove(it) }
     editor.apply()
 }
-internal fun history(c:Context):Map<LocalDate,DailyTotals> {
-    val scoped=daysPrefs(c).all
-    val source=if(scoped.isNotEmpty()) scoped else c.applicationContext.getSharedPreferences(LEGACY_DAYS_PREFS,0).all
+internal fun history(c:Context, uid:String?):Map<LocalDate,DailyTotals> {
+    val scoped=daysPrefs(c,uid).all
+    val source=if(uid!=null || scoped.isNotEmpty()) scoped else c.applicationContext.getSharedPreferences(LEGACY_DAYS_PREFS,0).all
     return source.mapNotNull { (key,raw) ->
         // 解析交给策略：不再用 split+toInt 的异常控制流，损坏行直接跳过
         val n=HomeHistoryPolicy.parseRow(raw.toString()) ?: return@mapNotNull null

@@ -1399,6 +1399,8 @@ public class ApplicationHook {
                         + "，账号数：" + AccountSwitchConfig.getAccountSwitchAccounts().size());
                 Toast.show("芝麻粒-F已启用");
                 init = true;
+                // 自动切号时首页可能仍在前台，主动刷新登录账号。
+                sendStatusBroadcast(service);
             }
             offline = false;
             if (exec) {
@@ -3742,6 +3744,12 @@ public class ApplicationHook {
             reply.setPackage(MODULE_PACKAGE_NAME);
             reply.putExtra("token", token);
             reply.putExtra("needsConfigPush", !FileUtil.isSharedStorageUsable());
+            // 仅通过定向配对回包传递实际登录账号，读取失败不能影响探活。
+            try {
+                reply.putExtra("statisticsLoginUid", resolveLoggedUid());
+            } catch (Throwable ignored) {
+                // 账号服务可能尚未就绪。
+            }
             reply.putExtra("frameworkInfoKnown", runtimeFrameworkName != null);
             if (runtimeFrameworkName != null) {
                 reply.putExtra("frameworkName", runtimeFrameworkName);

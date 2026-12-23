@@ -173,7 +173,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
     /** 是否已同意条款：界面与 onResume 共用同一份状态，避免两处判断不一致 */
     private var agreed by mutableStateOf(Agreement.isAccepted())
 
-    /** 统计分页：首项是「全部账号合计」，其后按账号；由 refreshStatistics() 重新读取 */
+    private var statisticsLoginUid: String? = null
+    /** 首页统计分页，由已配对的支付宝进程提供登录账号。 */
     var statisticsPages by mutableStateOf<List<StatisticsPage>>(emptyList())
 
     /** 统计版本号：load / 广播刷新后自增,首页 StatisticsTable 订阅它来触发重组 */
@@ -289,6 +290,11 @@ class MiuixMainActivity : MiuixBaseActivity() {
                                 }, TOKEN_REPAIR_RETRY_DELAY_MS)
                             }
                             return
+                        }
+                        val loginUid = intent.getStringExtra("statisticsLoginUid")
+                        if (loginUid != statisticsLoginUid) {
+                            statisticsLoginUid = loginUid
+                            refreshStatistics()
                         }
                         HostBridge.onStorageStatus(context, intent.getBooleanExtra("needsConfigPush", false))
                         // 模块已被 LSPosed 启用并注入支付宝，标记为已激活
@@ -451,8 +457,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
     fun refreshStatistics() {
         if (!hasPermission) return
         try {
-            // 统计按账号分文件，界面一次读全部账号：首项是合计（默认显示），其后是各账号。
-            // 不再读单例：界面进程没有「当前账号」的概念，读单例只会拿到没有归属的那一份。
+            // 编辑配置也会改变界面进程的 UserIdMap，不能据此判断登录账号。
             val accountOrder = AccountSwitchConfig.getAccountSwitchAccounts()
                 .mapIndexed { index, account -> account.uid to index }
                 .toMap()
@@ -466,7 +471,14 @@ class MiuixMainActivity : MiuixBaseActivity() {
                 )
             )
             val total = Statistics.aggregate(perAccount.map { it.statistics })
-            statisticsPages = listOf(StatisticsPage(null, "全部账号合计", total)) + perAccount
+            val byUid = perAccount.associateBy { it.userId }
+            val order = io.github.daqinshihuang.sesame.ui.home.HomeStatsPolicy.pageOrder(
+                perAccount.mapNotNull { it.userId }, statisticsLoginUid
+            )
+            statisticsPages = order.map { uid ->
+                if (uid == null) StatisticsPage(null, "全部账号合计", total)
+                else byUid[uid] ?: StatisticsPage(uid, statisticsAccountLabel(uid), Statistics())
+            }
             statisticsVersion++
         } catch (e: Exception) {
             Log.printStackTrace(e)
@@ -1015,7 +1027,7 @@ fun StatusRow(label: String, value: String, valueColor: Color? = null) {
     }
 }
 
-/** 首页「数据统计」的一块：标签 + 该账号的数据；列表首项是全部账号合计 */
+/** 首页「数据统计」的一块：标签 + 该账号的数据；userId 为空表示全部账号合计 */
 data class StatisticsPage(val userId: String?, val label: String, val statistics: Statistics)
 
 @Composable
@@ -1026,16 +1038,16 @@ fun StatisticsTable(activity: MiuixMainActivity) {
     if (pages.isEmpty()) {
         return
     }
-    // 左右滑动切换账号，默认停在首项（全部账号合计）。
+    // 左右滑动切换账号，默认停在当前登录账号。
     // 循环滑动：页数取超大值、真实下标取模，滑到最后一页继续滑就回到第一页（两个方向都能一直滑）。
-    // 起始页对齐到 0（合计），并放在中间，使左右两侧都有足够页可滑。
+    // 起始页对齐到 0，并放在中间，使左右两侧都有足够页可滑。
     val initialPage = remember(pages.size) {
         val base = Int.MAX_VALUE / 2
         base - base % pages.size
     }
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { Int.MAX_VALUE })
-    // 每次进入首页都回到首项（合计）：pagerState 自身会记住上次页码，不归位就不算「默认显示合计」
-    LaunchedEffect(pages.size) {
+    // 登录账号变化时归位，同账号刷新数值保留手动翻页。
+    LaunchedEffect(pages.map { it.userId }) {
         pagerState.scrollToPage(initialPage)
     }
     val current = pagerState.currentPage % pages.size

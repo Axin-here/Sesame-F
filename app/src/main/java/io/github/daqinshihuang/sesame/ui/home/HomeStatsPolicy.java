@@ -31,6 +31,19 @@ public final class HomeStatsPolicy {
     private HomeStatsPolicy() {
     }
 
+    /** null 表示合计。已登录时先展示本人，第二页合计，其余账号沿用原排序。 */
+    public static List<String> pageOrder(List<String> sortedUids, String loginUid) {
+        List<String> pages = new ArrayList<>();
+        if (loginUid != null && loginUid.matches("[0-9]{1,32}")) {
+            pages.add(loginUid);
+        }
+        pages.add(null);
+        for (String uid : sortedUids) {
+            if (!uid.equals(pages.get(0))) pages.add(uid);
+        }
+        return pages;
+    }
+
     /** int 相加并饱和到 int 范围：累加值不会被溢出翻负。 */
     public static int saturatingAdd(int a, int b) {
         long sum = (long) a + (long) b;
