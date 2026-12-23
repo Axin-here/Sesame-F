@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.data.TokenConfig
 import io.github.daqinshihuang.sesame.ui.HostBridge
+import io.github.daqinshihuang.sesame.ui.settings.GuideExtensionPolicy
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -61,7 +62,7 @@ class MiuixExtensionsActivity : MiuixBaseActivity() {
                 HostBridge.send(this, "walkPath", null, "addCustomWalkPathId", data, false)
             "setCustomWalkPathIdQueue" ->
                 HostBridge.send(this, "walkPath", null, method, data, false)
-            else -> ToastUtil.show(this, "未知的扩展请求：$type")
+            else -> ToastUtil.show(this, GuideExtensionPolicy.unknownRequestText(type))
         }
     }
 }
@@ -70,6 +71,7 @@ class MiuixExtensionsActivity : MiuixBaseActivity() {
 fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
     val context = LocalContext.current
     var showDishDialog by remember { mutableStateOf(false) }
+    var showClearQueueDialog by remember { mutableStateOf(false) }
     var inputMode by remember { mutableStateOf<String?>(null) }
     var inputText by remember { mutableStateOf("") }
 
@@ -159,6 +161,19 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                 )
             }
 
+            if (showClearQueueDialog) {
+                ConfirmDialog(
+                    title = GuideExtensionPolicy.clearQueueTitle(),
+                    text = GuideExtensionPolicy.clearQueueText(),
+                    onConfirm = {
+                        showClearQueueDialog = false
+                        activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "clearCustomWalkPathIdQueue", null)
+                        ToastUtil.show(context, GuideExtensionPolicy.clearQueueSentText())
+                    },
+                    onDismiss = { showClearQueueDialog = false }
+                )
+            }
+
             if (inputMode != null) {
                 Dialog(onDismissRequest = { inputMode = null }) {
                     GlassDialogCard(contentPadding = PaddingValues(18.dp)) {
@@ -171,6 +186,7 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                             value = inputText,
                             onValueChange = { inputText = it },
                             label = "路径ID",
+                            singleLine = true,
                             colors = liquidTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -182,18 +198,24 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                         ) {
                             if (inputMode == "queue") {
                                 GlassPillButton(text = "清空队列", onClick = {
-                                    activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "clearCustomWalkPathIdQueue", null)
                                     inputMode = null
+                                    showClearQueueDialog = true
                                 })
                             }
                             GlassPillButton(text = "添加", emphasized = true, onClick = {
-                                val text = inputText.trim()
-                                if (inputMode == "list") {
-                                    activity.sendItemsBroadcast("setCustomWalkPathIdList", "addCustomWalkPathId", text)
+                                val error = GuideExtensionPolicy.validateWalkPathId(inputText)
+                                if (error != null) {
+                                    ToastUtil.show(context, error)
                                 } else {
-                                    activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "addCustomWalkPathIdQueue", text)
+                                    val text = GuideExtensionPolicy.normalize(inputText)
+                                    if (inputMode == "list") {
+                                        activity.sendItemsBroadcast("setCustomWalkPathIdList", "addCustomWalkPathId", text)
+                                    } else {
+                                        activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "addCustomWalkPathIdQueue", text)
+                                    }
+                                    ToastUtil.show(context, GuideExtensionPolicy.pathSentText(text))
+                                    inputMode = null
                                 }
-                                inputMode = null
                             })
                         }
                     }
