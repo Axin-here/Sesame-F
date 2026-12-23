@@ -45,6 +45,8 @@ public enum GameTask {
     private final String version;
     private final int requestsPerEgg; // 完成1个🥚要多少次 为了防止网络崩溃 多加1次
     private volatile String cachedToken; // 缓存登录Token
+    /** 缓存 token 所属的账号 uid：账号切换必须失效，避免把上一账号的授权带给新账号 */
+    private volatile String cachedTokenUid;
     /** 上次登录成功的时刻：窗口内复用 Token，避免同一游戏每轮/每次上报都重新登录 */
     private volatile long cachedTokenAt;
 
@@ -155,19 +157,21 @@ public enum GameTask {
             }
 
 
-            // 解析响应JSON
-            JSONObject resJson = new JSONObject(responseText.toString());
-            if (resJson.optInt("code") == 1) {
-                JSONObject data = resJson.optJSONObject("data");
-                if (data != null) {
-                    this.cachedToken = data.optString("token");
-                    this.cachedTokenAt = System.currentTimeMillis();
+            // 响应统一经 ResultPolicy 分级：HTTP 状态与业务结果分开记录，
+            // 原实现把 HTTP 状态码写成「Code」，排查时会误以为业务返回了该码
+            String respBody = responseText.toString();
+            GameReportResultPolicy.Outcome outcome = GameReportResultPolicy.classify(respCode, respBody);
+            if (outcome == GameReportResultPolicy.Outcome.SUCCESS) {
+                JSONObject data = new JSONObject(respBody).optJSONObject("data");
+                String token = data == null ? "" : data.optString("token", "");
+                if (!token.isEmpty()) {
                     // 登录是过程信息（每个游戏各自登录一次），进运行日志，不占「其他记录」
                     Log.record("登录成功✅Token已获取[" + title + "]");
-                    return this.cachedToken;
+                    return token;
                 }
+                Log.error("登录接口⚠️成功响应缺少token[HTTP" + respCode + "]:" + respBody);
             } else {
-                Log.error("登录接口⚠️报错(Code" + respCode + "):" + responseText);
+                Log.error("登录接口⚠️失败[" + outcome + "][HTTP" + respCode + "]:" + respBody);
             }
         } catch (Exception e) {
             Log.error("登录过程🚨抛出异常:" + e.getMessage());
@@ -181,13 +185,29 @@ public enum GameTask {
      * 表现为「其他记录」里反复出现"Token已获取"。
      */
     private String ensureToken() {
+        String uid = UserIdMap.getCurrentUid();
+        long now = System.currentTimeMillis();
         if (cachedToken != null && !cachedToken.isEmpty()
-                && System.currentTimeMillis() - cachedTokenAt < TOKEN_REUSE_MS) {
+                && sameAccount(cachedTokenUid, uid)
+                && now - cachedTokenAt < TOKEN_REUSE_MS) {
             return cachedToken;
         }
-        cachedToken = login();
-        cachedTokenAt = System.currentTimeMillis();
-        return cachedToken;
+        // 账号变化 / 缓存过期：先丢弃旧 token，避免把上一账号的授权带给新账号
+        cachedToken = null;
+        cachedTokenUid = null;
+        String token = login();
+        if (token != null && !token.isEmpty()) {
+            cachedToken = token;
+            cachedTokenUid = uid;
+            cachedTokenAt = now;
+            return token;
+        }
+        return null;
+    }
+
+    /** 账号一致性判断：空 uid 一律视为不一致，避免未登录态下误用其它账号的缓存。 */
+    private static boolean sameAccount(String a, String b) {
+        return a != null && !a.isEmpty() && a.equals(b);
     }
 
     /**
@@ -198,7 +218,7 @@ public enum GameTask {
         int totalNeeded = eggCount * (this.requestsPerEgg + 1); // 多1次确保网络请求不会错误
         final String reportUid = UserIdMap.getCurrentUid();
         new Thread(() -> {
-            if (!java.util.Objects.equals(reportUid, UserIdMap.getCurrentUid())) {
+            if (!sameAccount(reportUid, UserIdMap.getCurrentUid())) {
                 Log.record("任务流程⚠️账号已切换，停止上报");
                 return;
             }
@@ -210,11 +230,11 @@ public enum GameTask {
 
             Log.record("开始执行🚀"+gameType+"游戏任务:目标" + eggCount + "个蛋，需请求" + totalNeeded + "次");
             for (int i = 1; i <= totalNeeded; i++) {
-                if (!java.util.Objects.equals(reportUid, UserIdMap.getCurrentUid())) {
+                if (!sameAccount(reportUid, UserIdMap.getCurrentUid())) {
                     Log.record("任务流程⚠️账号已切换，停止上报");
                     break;
                 }
-                if (!executeSingleReport(gameType,i, totalNeeded)) {
+                if (executeSingleReport(gameType, i, totalNeeded) != GameReportResultPolicy.Outcome.SUCCESS) {
                     // 具体的错误原因已在 executeSingleReport 中详细输出
                     break;
                 }
@@ -270,6 +290,11 @@ public enum GameTask {
             return 0;
         }
         int maxReports = eggCount * this.requestsPerEgg;
+        // 与 report/GameSpecPlayer 统一：空 uid、账号切换都不再继续发外网请求
+        final String reportUid = UserIdMap.getCurrentUid();
+        if (reportUid == null || reportUid.isEmpty()) {
+            return 0;
+        }
         this.cachedToken = ensureToken();
         if (this.cachedToken == null || this.cachedToken.isEmpty()) {
             Log.error("无法获取⚠️有效的Token，放弃上报任务");
@@ -278,7 +303,12 @@ public enum GameTask {
 
         int successfulReports = 0;
         for (int i = 1; i <= maxReports; i++) {
-            if (!executeSingleReport(gameType, i, maxReports, channelOverride)) {
+            if (!sameAccount(reportUid, UserIdMap.getCurrentUid())) {
+                Log.record("任务流程⚠️账号已切换，停止上报");
+                break;
+            }
+            if (executeSingleReport(gameType, i, maxReports, channelOverride)
+                    != GameReportResultPolicy.Outcome.SUCCESS) {
                 break;
             }
             successfulReports++;
@@ -302,13 +332,14 @@ public enum GameTask {
      * 执行单次上报请求
      * @param current 当前请求次数
      * @param total 总请求次数
-     * @return 是否上报成功
+     * @return 本次上报的结果分级
      */
-    private boolean executeSingleReport(String gameType, int current, int total) {
+    private GameReportResultPolicy.Outcome executeSingleReport(String gameType, int current, int total) {
         return executeSingleReport(gameType, current, total, null);
     }
 
-    private boolean executeSingleReport(String gameType, int current, int total, String channelOverride) {
+    private GameReportResultPolicy.Outcome executeSingleReport(String gameType, int current, int total,
+                                                              String channelOverride) {
         try {
             // 同 login()：取不到小程序标记时返回空串，header 值不变
             String mark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, version);
@@ -361,25 +392,28 @@ public enum GameTask {
                 conn.disconnect();
             }
 
-            // 解析响应
-            JSONObject resJson = new JSONObject(responseText.toString());
-            if (resJson.optInt("code") == 1) {
+            // 解析响应：按 HTTP 状态 + 业务体统一分级
+            String respBody = responseText.toString();
+            GameReportResultPolicy.Outcome outcome = GameReportResultPolicy.classify(respCode, respBody);
+            if (outcome == GameReportResultPolicy.Outcome.SUCCESS) {
                 if (current % this.requestsPerEgg == 0) {
                     Log.i("游戏进度📈"+ gameType +"[" + current + "/" + total + "](达成" + (current/this.requestsPerEgg) + "个)");
                 }
-                return true;
-            } else {
-                // Token 可能已失效：清缓存，下次调用重新登录（复用的前提是失败能自愈）
-                cachedToken = null;
-                Log.error("⚠️ 第 " + current + " 次上报业务失败 (HTTP " + respCode + "): " + responseText);
-                return false;
+                return outcome;
             }
+            // 只有登录态失效才清 token：风控/限流/5xx 重新登录只会放大外部请求
+            if (GameReportResultPolicy.shouldClearToken(outcome)) {
+                cachedToken = null;
+                cachedTokenUid = null;
+            }
+            Log.error("⚠️ 第 " + current + " 次上报失败[" + outcome + "][HTTP " + respCode + "]: " + respBody);
+            return outcome;
         } catch (IOException e) {
             Log.error("🚨 第 " + current + " 次请求发生网络崩溃:"+ e);
-            return false;
+            return GameReportResultPolicy.Outcome.NETWORK;
         } catch (Exception e) {
             Log.error("🚨 第 " + current + " 次请求发生异常:"+ e);
-            return false;
+            return GameReportResultPolicy.Outcome.UNKNOWN;
         }
     }
 

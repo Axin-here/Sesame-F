@@ -48,7 +48,8 @@ public final class GameSpecPlayer {
                 Log.record("抓包游戏⚠️账号已切换，停止上报");
                 break;
             }
-            if (!reportOnce(spec, token, gameType, i, required, channelOverride)) {
+            if (reportOnce(spec, token, gameType, i, required, channelOverride)
+                    != GameReportResultPolicy.Outcome.SUCCESS) {
                 break;
             }
             success++;
@@ -82,16 +83,18 @@ public final class GameSpecPlayer {
             conn = open("https://" + GameSpec.DEFAULT_HOST + "/v2/game/login", spec, mark);
             write(conn, body.toString());
             int httpCode = conn.getResponseCode();
-            JSONObject res = new JSONObject(read(conn, httpCode));
-            if (res.optInt("code") == 1) {
-                JSONObject data = res.optJSONObject("data");
+            String respBody = read(conn, httpCode);
+            GameReportResultPolicy.Outcome outcome = GameReportResultPolicy.classify(httpCode, respBody);
+            if (outcome == GameReportResultPolicy.Outcome.SUCCESS) {
+                JSONObject data = new JSONObject(respBody).optJSONObject("data");
                 String token = data == null ? "" : data.optString("token", "");
                 if (!token.isEmpty()) {
                     return token;
                 }
+                Log.error("抓包游戏⚠️登录响应缺少token[" + spec.gid + "]#HTTP=" + httpCode);
+            } else {
+                Log.error("抓包游戏⚠️登录接口返回异常[" + spec.gid + "]#HTTP=" + httpCode + "#" + outcome);
             }
-            Log.error("抓包游戏⚠️登录接口返回异常[" + spec.gid + "]#HTTP=" + httpCode
-                    + "#code=" + res.optInt("code"));
         } catch (Throwable t) {
             Log.error("抓包游戏🚨登录异常[" + spec.gid + "]#" + t.getClass().getSimpleName());
         } finally {
@@ -102,8 +105,8 @@ public final class GameSpecPlayer {
         return null;
     }
 
-    private static boolean reportOnce(GameSpec spec, String token, String gameType, int current, int total,
-                                      String channelOverride) {
+    private static GameReportResultPolicy.Outcome reportOnce(GameSpec spec, String token, String gameType,
+                                                            int current, int total, String channelOverride) {
         HttpURLConnection conn = null;
         try {
             String mark = AlipayMiniMarkHelper.getAlipayMiniMark(spec.appId, spec.version);
@@ -121,23 +124,24 @@ public final class GameSpecPlayer {
             conn.setRequestProperty("authorization", token);
             write(conn, body.toString());
             int httpCode = conn.getResponseCode();
-            JSONObject res = new JSONObject(read(conn, httpCode));
-            if (res.optInt("code") == 1) {
+            String respBody = read(conn, httpCode);
+            GameReportResultPolicy.Outcome outcome = GameReportResultPolicy.classify(httpCode, respBody);
+            if (outcome == GameReportResultPolicy.Outcome.SUCCESS) {
                 if (current % Math.max(1, spec.requestsPerEgg) == 0) {
                     Log.i("抓包游戏📈" + gameType + "[" + current + "/" + total + "]");
                 }
-                return true;
+                return outcome;
             }
-            Log.error("抓包游戏⚠️第" + current + "次上报失败#HTTP=" + httpCode
-                    + "#code=" + res.optInt("code"));
+            Log.error("抓包游戏⚠️第" + current + "次上报失败#" + outcome + "#HTTP=" + httpCode);
+            return outcome;
         } catch (Throwable t) {
             Log.error("抓包游戏🚨第" + current + "次上报异常#" + t.getClass().getSimpleName());
+            return GameReportResultPolicy.Outcome.UNKNOWN;
         } finally {
             if (conn != null) {
                 conn.disconnect();
             }
         }
-        return false;
     }
 
     private static HttpURLConnection open(String url, GameSpec spec, String mark) throws Exception {
