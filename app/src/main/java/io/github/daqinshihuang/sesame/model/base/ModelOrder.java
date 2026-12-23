@@ -9,6 +9,7 @@ import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.ancientTree.AncientTree;
 import io.github.daqinshihuang.sesame.model.task.antAnimalGuess.AntAnimalGuess;
+import io.github.daqinshihuang.sesame.model.task.antBookRead.AntBookRead;
 import io.github.daqinshihuang.sesame.model.task.antDodo.AntDodo;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
@@ -46,6 +47,8 @@ public class ModelOrder {
     static {
         clazzList.add(BaseModel.class);
         clazzList.add(AntForestV2.class);
+        // 读书听书并到森林分组（开关默认关闭），紧挨「无纸阅读 / 读书听书」
+        clazzList.add(AntBookRead.class);
         clazzList.add(FriendCleanupModel.class);
         clazzList.add(AncientTree.class);
         clazzList.add(AntFarm.class);
@@ -73,7 +76,7 @@ public class ModelOrder {
         clazzList.add(LocalTheme.class);
         clazzList.add(LuckCardStatus.class);
         clazzList.add(PromoprodRewards.class);
-        // AntBookRead / OmegakoiTown 为 GR 上游遗留的未完工模块，无配置开关且状态键冲突，
+        // OmegakoiTown 为 GR 上游遗留的未完工模块，无配置开关且状态键冲突，
         // 保持休眠不注册（见 docs/融合说明与冲突解决.md §2.6）。源码保留可编译，需要时再启用。
         clazzList.add(AnswerAI.class);
         // 手动任务是按需点一次的脚本，固定放「其他」分组最下方，避免夹在自动任务中间

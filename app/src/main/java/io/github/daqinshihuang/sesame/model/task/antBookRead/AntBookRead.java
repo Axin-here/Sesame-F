@@ -11,6 +11,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
@@ -22,6 +23,9 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
 public class AntBookRead extends ModelTask {
     private static final String TAG = AntBookRead.class.getSimpleName();
 
+    /** 读书听书自动任务开关：并到森林分组后由用户自行开启，默认关闭 */
+    private BooleanModelField bookRead;
+
     @Override
     public String getName() {
         return "读书听书";
@@ -29,17 +33,22 @@ public class AntBookRead extends ModelTask {
 
     @Override
     public ModelGroup getGroup() {
-        return ModelGroup.OTHER;
+        // 与上游一致：读书听书归在森林分组，紧挨「无纸阅读 / 读书听书」
+        return ModelGroup.FOREST;
     }
 
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
+        modelFields.addField(bookRead = new BooleanModelField("bookRead", "读书听书 | 自动任务", false));
         return modelFields;
     }
 
     @Override
     public Boolean check() {
+        if (!Boolean.TRUE.equals(bookRead.getValue())) {
+            return false;
+        }
         if (TaskCommon.IS_ENERGY_TIME || !TaskCommon.IS_AFTER_8AM) {
             return false;
         }
@@ -49,6 +58,9 @@ public class AntBookRead extends ModelTask {
 
     @Override
     public void run() {
+        if (!Boolean.TRUE.equals(bookRead.getValue())) {
+            return;
+        }
         try {
             RuntimeInfo.getInstance().put("antBookRead", System.currentTimeMillis());
             queryTaskCenterPage();
