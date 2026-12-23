@@ -274,6 +274,38 @@ public final class AccountSwitchConfig {
         return mutateAndWrite(Field.ACCOUNTS, s -> s.setAccountSwitchAccounts(normalized));
     }
 
+    /**
+     * 只调整配置页与首页统计的展示编号，不改变列表本身（即切号执行顺序）。
+     * 未出现在展示顺序里的账号保留在原列表位置，编号归零；新账号追加到切号列表末尾。
+     */
+    public static List<Account> applyDisplayOrder(List<Account> source, List<String> orderedUids) {
+        List<Account> result = normalize(source);
+        LinkedHashMap<String, Account> byUid = new LinkedHashMap<>();
+        for (Account account : result) {
+            byUid.put(account.getUid(), account);
+        }
+        LinkedHashMap<String, Integer> displayOrder = new LinkedHashMap<>();
+        if (orderedUids != null) {
+            for (String rawUid : orderedUids) {
+                String uid = rawUid == null ? null : rawUid.trim();
+                if (!StringUtil.isValidUid(uid) || displayOrder.containsKey(uid)) {
+                    continue;
+                }
+                displayOrder.put(uid, displayOrder.size() + 1);
+            }
+        }
+        for (Account account : result) {
+            Integer number = displayOrder.get(account.getUid());
+            account.setDisplayNumber(number == null ? 0 : number);
+        }
+        for (String uid : displayOrder.keySet()) {
+            if (!byUid.containsKey(uid)) {
+                result.add(new Account(uid, null, null, displayOrder.get(uid), true));
+            }
+        }
+        return result;
+    }
+
     public static synchronized boolean setAccountSwitchFinalAccountUid(String uid) {
         return mutateAndWrite(Field.FINAL_ACCOUNT, s -> s.setAccountSwitchFinalAccountUid(uid));
     }

@@ -70,6 +70,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -474,13 +475,16 @@ class MiuixMainActivity : MiuixBaseActivity() {
         if (!hasPermission) return
         try {
             // 编辑配置也会改变界面进程的 UserIdMap，不能据此判断登录账号。
-            val accountOrder = AccountSwitchConfig.getAccountSwitchAccounts()
-                .mapIndexed { index, account -> account.uid to index }
-                .toMap()
+            val accounts = AccountSwitchConfig.getAccountSwitchAccounts()
+            val accountOrder = accounts.mapIndexed { index, account -> account.uid to index }.toMap()
+            val displayOrder = accounts.mapNotNull { account ->
+                account.uid?.takeIf { account.displayNumber > 0 }?.let { it to account.displayNumber }
+            }.toMap()
             val perAccount = FileUtil.listAccountStatisticsUids().map { uid ->
                 StatisticsPage(uid, statisticsAccountLabel(uid), Statistics.readFrom(uid))
             }.sortedWith(
                 compareBy<StatisticsPage>(
+                    { displayOrder[it.userId] ?: Int.MAX_VALUE },
                     { accountOrder[it.userId] ?: Int.MAX_VALUE },
                     { it.userId?.let(UserIdMap::getAccountIndex) ?: Int.MAX_VALUE },
                     { it.userId.orEmpty() }
@@ -647,6 +651,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
 fun MainScreen(activity: MiuixMainActivity) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    // 与切号顺序页一致：拖动账号时锁住外层滚动，避免滚动容器抢走纵向手势
+    var configDragging by remember { mutableStateOf(false) }
 
     LaunchedEffect(context) { LiquidGlass.ensureLoaded(context) }
     val activeTheme = ThemePrefs.activeTheme
@@ -814,7 +820,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(rememberScrollState(), enabled = !configDragging)
                                 .padding(horizontal = 16.dp, vertical = 12.dp)
                                 // 悬浮底栏时留出高度，最后一项不会被永久遮住；
                                 // 滚动过程中内容从底栏下方穿过，形成玻璃透视区
@@ -823,7 +829,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                             ThemeSectionFontScale(when (selectedTab) { 0 -> "home"; 2 -> "config"; else -> "settings" }) {
                                 when (selectedTab) {
                                     0 -> HomeTab(activity)
-                                    2 -> ConfigTab(activity)
+                                    2 -> ConfigTab(activity) { configDragging = it }
                                     3 -> SettingsTab(activity)
                                 }
                             }
@@ -1587,7 +1593,11 @@ internal fun configAccountRows(): List<Triple<String?, String, String?>> {
     try {
         val accounts = AccountSwitchConfig.getAccountSwitchAccounts().withIndex().associateBy { it.value.uid }
         val dirs = FileUtil.CONFIG_DIRECTORY_FILE.listFiles().orEmpty().filter { it.isDirectory }
-        val ordered = dirs.sortedWith(compareBy({ accounts[it.name]?.index ?: Int.MAX_VALUE }, { it.name }))
+        val ordered = dirs.sortedWith(compareBy(
+            { accounts[it.name]?.value?.displayNumber?.takeIf { n -> n > 0 } ?: Int.MAX_VALUE },
+            { accounts[it.name]?.index ?: Int.MAX_VALUE },
+            { it.name }
+        ))
         val usedNumbers = accounts.values.mapNotNull { it.value.displayNumber.takeIf { n -> n > 0 } }.toMutableSet()
         var nextNumber = 1
         ordered.forEach { dir ->
@@ -1612,8 +1622,11 @@ internal fun configAccountRows(): List<Triple<String?, String, String?>> {
 }
 
 @Composable
-fun ConfigTab(activity: MiuixMainActivity) {
+fun ConfigTab(activity: MiuixMainActivity, onAccountDragChange: (Boolean) -> Unit) {
     val context = LocalContext.current
+    DisposableEffect(Unit) {
+        onDispose { onAccountDragChange(false) }
+    }
     // 删除账号后自增，触发重新扫描账号目录
     var refreshKey by remember { mutableIntStateOf(0) }
     val display = remember(context) { AccountDisplaySettings(context) }
@@ -1634,19 +1647,11 @@ fun ConfigTab(activity: MiuixMainActivity) {
     val accountRowHeight = 76.dp
     val accountRowHeightPx = with(LocalDensity.current) { accountRowHeight.toPx() }
 
-    /** 松手后落盘：按当前显示顺序重排账号列表并重编 1..N，首页数据统计随之同步。 */
+    /** 松手后只更新展示编号；切号列表的 UID 顺序保持不变，首页统计按编号同步。 */
     fun persistAccountOrder() {
         val displayedUids = rows.mapNotNull { it.first }
         val existing = AccountSwitchConfig.getAccountSwitchAccounts()
-        val byUid = existing.associateBy { it.uid }
-        val merged = ArrayList<AccountSwitchConfig.Account>()
-        displayedUids.forEachIndexed { index, uid ->
-            val account = byUid[uid]?.copy() ?: AccountSwitchConfig.Account(uid, null, null)
-            account.displayNumber = index + 1
-            merged.add(account)
-        }
-        // 不在本页展示的账号（还没生成配置目录等）保留在末尾，避免排序时被顺手丢掉
-        existing.forEach { if (it.uid !in displayedUids) merged.add(it) }
+        val merged = AccountSwitchConfig.applyDisplayOrder(existing, displayedUids)
         val saved = AccountSwitchConfig.setAccountSwitchAccounts(merged)
         if (saved) {
             activity.refreshStatistics()
@@ -1659,6 +1664,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
 
     /** 松手和手势被取消都保留最后一次有效顺序，避免切页后回退。 */
     fun finishAccountDrag() {
+        onAccountDragChange(false)
         draggingUid = null
         dragDelta = 0f
         if (draggingMoved) {
@@ -1720,6 +1726,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
                 val dragModifier = Modifier.pointerInput(userId, items.size) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = {
+                            onAccountDragChange(true)
                             draggingUid = userId
                             dragDelta = 0f
                             draggingMoved = false
