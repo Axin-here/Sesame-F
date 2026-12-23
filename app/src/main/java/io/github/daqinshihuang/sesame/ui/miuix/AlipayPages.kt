@@ -12,6 +12,10 @@ private const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
 private fun alipayApp(appId: String): String =
     "alipays://platformapi/startapp?appId=$appId"
 
+/** 支付宝通用 H5 容器：分享口令里的活动页用它打开 */
+private fun alipayH5Page(url: String): String =
+    "alipays://platformapi/startapp?appId=20000067&url=" + Uri.encode(url)
+
 /** 芭芭农场（农场）小程序入口 */
 private const val APP_ORCHARD = "68687599"
 
@@ -54,12 +58,14 @@ internal fun alipayPageForGroup(group: ModelGroup?): String? {
         ModelGroup.ORCHARD -> alipayApp(APP_ORCHARD)
         ModelGroup.GOLDENBEANS -> goldenBeansPage()
         ModelGroup.MEMBER -> alipayApp(APP_ALIPAY_MEMBER)
+        // 绿色经营（经营分组）：吱口令分享解析出的小程序首页
+        ModelGroup.GREEN_FINANCE -> alipayApp("2021003122647783") + "&page=pages/index/index"
         else -> null
     }
 }
 
 /**
- * 单个模块自己的活动首页（用于模块开关右侧的快捷入口按钮）。
+ * 单个模块自己的活动首页（用于小节标题行，或单模块分组顶栏的快捷入口按钮）。
  *
  * 只有确实存在对应活动的模块才返回地址，其余返回 null，界面上不显示按钮。
  *
@@ -86,6 +92,18 @@ internal fun alipayPageForModel(modelCode: String?): String? {
         "DailyCash" ->
             "alipays://platformapi/startapp?appId=2060090000407009&url=" +
                 Uri.encode("https://render.alipay.com/p/yuyan/180020010001297409/index.html?caprMode=sync")
+        // 好家无忧卡（其他分组）：appId 取自 HaoJiaRpcCall 里的 independent_component_program 标识
+        "OtherTask" -> alipayApp("2023082800847098")
+        // 消费金：吱口令分享解析出的小程序首页
+        "ConsumeGold" -> alipayApp("2019112669453030") + "&page=pages/index/index"
+        // 包裹游历：吱口令解析出的 H5 活动页；只保留 caprMode，去掉分享人/时间戳等参数
+        "ParcelJourney" -> alipayH5Page(
+            "https://render.alipay.com/p/yuyan/180020010001284805/index.html?caprMode=sync"
+        )
+        // 好运卡：吱口令解析出的 H5 活动页，去掉口令里的分享人昵称/头像等个人参数
+        "LuckCardStatus" -> alipayH5Page(
+            "https://render.alipay.com/p/c/1800202100000003734/index.html"
+        )
         else -> null
     }
 }

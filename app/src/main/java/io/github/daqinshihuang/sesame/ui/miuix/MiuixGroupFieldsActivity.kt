@@ -282,7 +282,7 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
 private sealed interface GroupFieldsRow {
     val key: String
 
-    data class Header(override val key: String, val title: String) : GroupFieldsRow
+    data class Header(override val key: String, val title: String, val modelCode: String) : GroupFieldsRow
 
     data class Field(
         override val key: String,
@@ -293,6 +293,13 @@ private sealed interface GroupFieldsRow {
     ) : GroupFieldsRow
 }
 
+/** 一个分区：可选的小节标题（多模型分组才有）+ 该分区要显示的行 */
+private data class FieldSection(
+    val title: String?,
+    val modelCode: String?,
+    val fields: MutableList<GroupFieldsRow.Field>
+)
+
 @Composable
 fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, groupCode: String, group: ModelGroup,
                        initialQuery: String? = null, focusField: String? = null) {
@@ -301,6 +308,15 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
     // 用 depVersion 作为 remember 键触发扁平行列表重建。
     var depVersion by remember { mutableStateOf(0) }
+    // 各模块总开关的实时状态：开关一拨就更新，驱动下方设置项即时展开/收起，
+    // 不依赖重新读盘，也不需要退出本页再进来
+    val enableStates = remember(group) {
+        androidx.compose.runtime.mutableStateMapOf<String, Boolean>().apply {
+            Model.getGroupModelConfig(group).values.forEach { mc ->
+                put(mc.getCode(), mc.getModelField("enable")?.value as? Boolean ?: true)
+            }
+        }
+    }
     // 固定一份实例：每次重组都换新 lambda 会让子项无法跳过重组
     val bumpDependency: () -> Unit = remember { { depVersion++ } }
     // 只有「被其他字段依赖」的父字段变动才可能改变可见性。其余字段（如普通文本框）
@@ -323,7 +339,13 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         modelConfigs.forEach { mc ->
             val fields = mc.fields.values.toList()
             if (showHeader) {
-                list.add(GroupFieldsRow.Header(key = "header:${mc.getCode()}", title = mc.name ?: ""))
+                list.add(
+                    GroupFieldsRow.Header(
+                        key = "header:${mc.getCode()}",
+                        title = mc.name ?: "",
+                        modelCode = mc.getCode()
+                    )
+                )
             }
             // 过滤：依赖父字段但父未激活的子字段。isVisible 由各字段自己实现，
             // 个别字段判定抛异常时按「可见」处理——宁可多显示一行，也不能整页空白。
@@ -406,10 +428,13 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     onBack = { activity.saveAndFinish() },
                     onExecute = onExecute,
                     actions = {
-                        // 本分组在支付宝里有对应页面时给一个快捷入口；用图标而不是文字，和行内按钮风格统一
-                        alipayPageForGroup(group)?.let { pageUrl ->
+                        // 单模型分组没有小节标题，入口仍放顶栏；多模型分组的模块入口在各小节标题行
+                        val pageUrl = alipayPageForGroup(group)
+                            ?: Model.getGroupModelConfig(group).values.singleOrNull()
+                                ?.let { alipayPageForModel(it.getCode()) }
+                        pageUrl?.let { url ->
                             top.yukonga.miuix.kmp.basic.IconButton(
-                                onClick = { openAlipayPage(activity, pageUrl) }
+                                onClick = { openAlipayPage(activity, url) }
                             ) {
                                 top.yukonga.miuix.kmp.basic.Icon(
                                     imageVector = OpenInAppIcon,
@@ -434,40 +459,48 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         // 按分区（Header）归组：一个分组 = 一张 CardColumn（四角 16dp 圆角、行无缝），
         // 与一级页「一张卡里排多行」完全一致；行作为 Card 的子项，背景/裁剪/按压观感都由它负责。
         // 注意：必须在这里算（@Composable 上下文），不能放进 LazyColumn 的 content lambda
-        val sections = remember(rows, searchQuery) {
+        // 实时开关快照：作为 remember 的键，开关一拨就重建分区，设置项立刻展开或收起
+        val enableSnapshot = enableStates.toMap()
+        val sections = remember(rows, searchQuery, enableSnapshot) {
                 val query = searchQuery.trim()
-                val list = ArrayList<Pair<String?, MutableList<GroupFieldsRow.Field>>>()
+                val list = ArrayList<FieldSection>()
                 var title: String? = null
+                var sectionModel: String? = null
                 var fields = ArrayList<GroupFieldsRow.Field>()
-                // 非搜索状态：模块总开关关闭时只保留开关本身，其余字段折叠起来。
-                // 搜索时不过滤，保证全局搜索仍能直接定位到已关闭模块里的配置项。
-                val modelEnabled = Model.getModelConfigMap().mapValues { (_, mc) ->
-                    mc.getModelField("enable")?.value as? Boolean ?: true
-                }
                 rows.forEach { row ->
                     when (row) {
                         is GroupFieldsRow.Header -> {
-                            if (fields.isNotEmpty()) list.add(title to fields)
+                            if (fields.isNotEmpty()) list.add(FieldSection(title, sectionModel, fields))
                             title = row.title
+                            sectionModel = row.modelCode
                             fields = ArrayList()
                         }
                         is GroupFieldsRow.Field -> {
-                            val enabled = modelEnabled[row.modelCode] ?: true
-                            val folded = query.isBlank() && !enabled && row.field.code != "enable"
-                            if (!folded && (query.isBlank() || fieldMatchesSearch(query, row.field))) {
+                            val enabled = enableSnapshot[row.modelCode] ?: true
+                            if (query.isNotBlank()) {
+                                // 搜索：不折叠，直接展示全部命中项
+                                if (fieldMatchesSearch(query, row.field)) fields.add(row)
+                            } else if (enabled || row.field.code == "enable") {
+                                // 总开关关闭时只留开关本身，其余设置项收起；打开后立刻全部显示
                                 fields.add(row)
                             }
                         }
                     }
                 }
-                if (fields.isNotEmpty()) list.add(title to fields)
+                if (fields.isNotEmpty()) list.add(FieldSection(title, sectionModel, fields))
                 // 森林有数十个字段，全部放进同一个 LazyColumn item 会形成超高卡片，
                 // 在部分设备上超过可渲染尺寸后整页只剩背景。分块后让每个 item 保持有界高度，
-                // 同时保留同一张卡片内字段连续排列的样式。
-                val chunked = ArrayList<Pair<String?, MutableList<GroupFieldsRow.Field>>>()
-                list.forEach { (sectionTitle, sectionFields) ->
-                    sectionFields.chunked(12).forEachIndexed { index, fieldsChunk ->
-                        chunked.add((if (index == 0) sectionTitle else null) to fieldsChunk.toMutableList())
+                // 同时保留同一张卡片内字段连续排列的样式。标题与折叠按钮只跟第一块。
+                val chunked = ArrayList<FieldSection>()
+                list.forEach { section ->
+                    section.fields.chunked(12).forEachIndexed { index, fieldsChunk ->
+                        chunked.add(
+                            FieldSection(
+                                title = if (index == 0) section.title else null,
+                                modelCode = if (index == 0) section.modelCode else null,
+                                fields = fieldsChunk.toMutableList()
+                            )
+                        )
                     }
                 }
             chunked
@@ -479,8 +512,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         ) {
             if (focusField != null) {
                 LaunchedEffect(sections, focusField) {
-                    val index = sections.indexOfFirst { pair ->
-                        pair.second.any { it.field.code == focusField }
+                    val index = sections.indexOfFirst { section ->
+                        section.fields.any { it.field.code == focusField }
                     }
                     if (index >= 0) listState.animateScrollToItem(index)
                 }
@@ -505,11 +538,37 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     }
                 }
                 items(sections.size) { index ->
-                    val (title, fields) = sections[index]
-                    title?.let { SmallTitle(text = it) }
+                    val section = sections[index]
+                    section.title?.let { title ->
+                        val pageUrl = section.modelCode?.let { alipayPageForModel(it) }
+                        if (pageUrl == null) {
+                            SmallTitle(text = title)
+                        } else {
+                            Box(Modifier.fillMaxWidth()) {
+                                SmallTitle(text = title)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        // SmallTitle 默认左右内边距 28dp，入口右缘与标题内容对齐
+                                        .padding(end = 28.dp)
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { openAlipayPage(activity, pageUrl) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    top.yukonga.miuix.kmp.basic.Icon(
+                                        imageVector = OpenInAppIcon,
+                                        contentDescription = "打开支付宝$title",
+                                        tint = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     // 卡片按 LazyColumn 的分项裁剪，投影画到项外会被裁掉只剩暗边，因此不画投影
                     CardColumn(showShadow = false) {
-                        fields.forEach { fieldRow ->
+                        section.fields.forEach { fieldRow ->
                             key(fieldRow.key) {
                                 GroupFieldRow(
                                     activity = activity,
@@ -518,7 +577,12 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                                     row = fieldRow,
                                     onDependencyChanged =
                                         if (dependencyCodes.contains(fieldRow.field.code)) bumpDependency else null,
-                                    initialExpanded = fieldRow.field.code == focusField
+                                    initialExpanded = fieldRow.field.code == focusField,
+                                    onEnableChanged = if (fieldRow.field.code == "enable") {
+                                        { value: Boolean -> enableStates[fieldRow.modelCode] = value }
+                                    } else {
+                                        null
+                                    }
                                 )
                             }
                         }
@@ -556,7 +620,8 @@ private fun GroupFieldRow(
     groupCode: String,
     row: GroupFieldsRow.Field,
     onDependencyChanged: (() -> Unit)?,
-    initialExpanded: Boolean = false
+    initialExpanded: Boolean = false,
+    onEnableChanged: ((Boolean) -> Unit)? = null
 ) {
     // 不再自己画背景：行的容器由外层 CardColumn（= 库的 Card）统一负责，
     // 与一级页一样是「一张卡里排多行」，行的左右缩进交给行自身的 insideMargin
@@ -593,49 +658,16 @@ private fun GroupFieldRow(
             }
             else -> {
                 // 只写内存，落盘统一在 saveAndFinish() / onBackPressed() 完成
-                // 模块开关行若有对应的支付宝活动页，在开关左侧压一个图标按钮直接拉起小程序；
-                // 分组右上角已有总入口时不再重复显示，避免同一页出现两个相同入口
-                val group = ModelGroup.entries.find { it.name == groupCode }
-                val pageUrl = if (field.code == "enable" && alipayPageForGroup(group) == null) {
-                    alipayPageForModel(row.modelCode)
-                } else {
-                    null
-                }
-                if (pageUrl == null) {
-                    FieldItem(
-                        field = field,
-                        onFieldChanged = onDependencyChanged,
-                        onGlobalChanged = { activity.globalChanged = true },
-                        initialExpanded = initialExpanded
-                    )
-                } else {
-                    // 行的内外边距与分割线由库的 SwitchPreference 自己画，按钮只能压在行上层；
-                    // 右侧留 76dp 给开关，保证按钮不挡拨动区域
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        FieldItem(
-                            field = field,
-                            onFieldChanged = onDependencyChanged,
-                            onGlobalChanged = { activity.globalChanged = true },
-                            initialExpanded = initialExpanded
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 76.dp)
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { openAlipayPage(activity, pageUrl) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            top.yukonga.miuix.kmp.basic.Icon(
-                                imageVector = OpenInAppIcon,
-                                contentDescription = "打开支付宝" + (field.name ?: ""),
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                FieldItem(
+                    field = field,
+                    // 开关拨动后先把最新值同步给页面状态，下方设置项立刻展开/收起
+                    onFieldChanged = {
+                        onDependencyChanged?.invoke()
+                        onEnableChanged?.invoke(field.value as? Boolean ?: true)
+                    },
+                    onGlobalChanged = { activity.globalChanged = true },
+                    initialExpanded = initialExpanded
+                )
             }
         }
     }

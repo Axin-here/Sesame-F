@@ -83,5 +83,8 @@ internal fun RuntimeAccountBar(active: String, names: LogAccountNames, select: (
             delay(3000)
         }
     }
-    FilterChips(groups, active, names::title, select)
+    // 只有一个分类（例如只有「公共及旧版」）时没有筛选意义，不再显示整行标签
+    if (groups.size > 1) {
+        FilterChips(groups, active, names::title, select)
+    }
 }

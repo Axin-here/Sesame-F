@@ -18,7 +18,7 @@ public final class DayDaySave extends IsolatedRewardTask {
 
     @Override
     public String getName() {
-        return "理财稳当当签到";
+        return "理财稳当当";
     }
 
     @Override

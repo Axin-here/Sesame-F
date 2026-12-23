@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -607,15 +606,6 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     onExport = { showExportDialog = true },
                     onClear = { showDeleteDialog = true },
                     actions = {
-                        // 首页没有重启入口，这里补一个：root 可用就强制重启支付宝，
-                        // 否则发模块重载广播并拉起支付宝，探测与执行都在子线程
-                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { AlipayRestart.restart(context) }) {
-                            top.yukonga.miuix.kmp.basic.Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "重启支付宝",
-                                tint = MiuixTheme.colorScheme.onBackground
-                            )
-                        }
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 imageVector = Icons.Filled.Search,
@@ -670,7 +660,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     }
                     CardColumn {
                         BooleanSwitch(
-                            "使用全局配置",
+                            "全局配置",
                             globalMode,
                             summary = "开启后本账号以账号配置为底，叠加全局配置里改过的项目"
                         ) {
@@ -712,7 +702,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 if (!ConfigV2.isGlobalPage(userId)) {
                     CardColumn {
                         ArrowPreference(
-                            title = "从最近备份恢复",
+                            title = "备份恢复",
                             summary = "用最近一份滚动备份覆盖当前配置（当前配置会先备份）",
                             onClick = { showRestoreDialog = true }
                         )
@@ -1055,17 +1045,6 @@ private fun FieldItemBody(
                     }
                 }
             )
-            if (modified && defaultValue != null) {
-                TextButton(text = IntegerFieldPolicy.resetText(defaultValue) ?: "恢复默认值", onClick = {
-                    sliderValue = IntegerFieldPolicy.clamp(defaultValue, rangeStart, rangeEnd).toFloat()
-                    if (globalField != null) {
-                        applyGlobal(defaultValue.toString())
-                    } else {
-                        field.setConfigValue(defaultValue.toString())
-                        onFieldChanged?.invoke()
-                    }
-                })
-            }
         }
 
         field.type in listOf("STRING", "TEXT") && field.code in TIME_WINDOW_CODES -> {

@@ -29,7 +29,7 @@ public final class VideoRewards extends ModelTask {
 
     @Override
     public String getName() {
-        return "视频红包钱包查询";
+        return "视频红包";
     }
 
     @Override

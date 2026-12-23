@@ -670,7 +670,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
     SmallTitle("支付宝", items.size-1, Icons.Rounded.AccountBalanceWallet)
     CardColumn {
         ArrowPreference(
-            title = "账号显示设置",
+            title = "账号设置",
             summary = (if (display.showNumber) "显示编号" else "隐藏编号") +
                 when {
                     !display.showRoles -> " · 隐藏主号和小号"

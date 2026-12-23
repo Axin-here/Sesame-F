@@ -26,7 +26,7 @@ public final class ConfigDeletePolicy {
     }
 
     public static String confirmText(String displayName) {
-        return "确认删除「" + displayName + "」的配置？删除前会自动备份一份，可在「从最近备份恢复」中找回。";
+        return "确认删除「" + displayName + "」的配置？删除前会自动备份一份，可在「备份恢复」中找回。";
     }
 
     public static String deletedText(String displayName) {

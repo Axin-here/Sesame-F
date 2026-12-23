@@ -63,6 +63,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.animation.core.Animatable
@@ -71,12 +72,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
@@ -88,9 +91,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -131,6 +136,7 @@ import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 
 /** GitHub 检测到新版更新：首页 banner 版本号后显示「有新版」；检测回调置位触发重组 */
@@ -1546,7 +1552,7 @@ internal fun AccountDisplayDialog(
     Dialog(onDismissRequest = { settings.editing = false }) {
         GlassDialogCard(contentPadding = PaddingValues(vertical = 10.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("账号显示设置", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                Text("账号设置", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onBackground)
                 SwitchPreference(title = "显示账号编号", checked = settings.showNumber,
                     onCheckedChange = { show -> settings.changeNumberVisibility(show); onDisplayChanged() })
@@ -1611,13 +1617,43 @@ fun ConfigTab(activity: MiuixMainActivity) {
     // 删除账号后自增，触发重新扫描账号目录
     var refreshKey by remember { mutableIntStateOf(0) }
     val display = remember(context) { AccountDisplaySettings(context) }
-    val rows = remember(refreshKey, activity.permissionRefreshKey) { configAccountRows() }
+    // 账号行顺序可在本页长按拖动调整：rows 可变，拖动时就地重排，松手后落盘
+    var rows by remember(refreshKey, activity.permissionRefreshKey) { mutableStateOf(configAccountRows()) }
     val primary = rows.firstOrNull { it.first != null && it.first == display.visiblePrimaryUid }
     val items = rows.map { (uid, title, summary) ->
         Triple(uid, title, if (uid == null || summary == null) summary else
             NativeTabPolicy.displaySummary(summary, display.showNumber, uid, primary?.first))
     }
     if (display.editing) AccountDisplayDialog(display, items) { activity.refreshStatistics() }
+
+    // 长按拖动排序状态：跨过半行就与相邻账号交换（「默认」不是账号，固定在首位不参与）
+    var draggingUid by remember { mutableStateOf<String?>(null) }
+    var dragDelta by remember { mutableFloatStateOf(0f) }
+    var draggingMoved by remember { mutableStateOf(false) }
+    var accountRowHeightPx by remember { mutableFloatStateOf(0f) }
+
+    /** 松手后落盘：按当前显示顺序重排账号列表并重编 1..N，首页数据统计随之同步。 */
+    fun persistAccountOrder() {
+        val displayedUids = rows.mapNotNull { it.first }
+        val existing = AccountSwitchConfig.getAccountSwitchAccounts()
+        val byUid = existing.associateBy { it.uid }
+        val merged = ArrayList<AccountSwitchConfig.Account>()
+        displayedUids.forEachIndexed { index, uid ->
+            val account = byUid[uid]?.copy() ?: AccountSwitchConfig.Account(uid, null, null)
+            account.displayNumber = index + 1
+            merged.add(account)
+        }
+        // 不在本页展示的账号（还没生成配置目录等）保留在末尾，避免排序时被顺手丢掉
+        existing.forEach { if (it.uid !in displayedUids) merged.add(it) }
+        val saved = AccountSwitchConfig.setAccountSwitchAccounts(merged)
+        if (saved) {
+            activity.refreshStatistics()
+        } else {
+            ToastUtil.show(context, "账号排序保存失败，请检查存储权限")
+        }
+        // 成败都按磁盘重扫一次：成功取到新编号，失败回到原顺序
+        refreshKey++
+    }
 
     // 删除确认：只有点了左滑露出的「删除」才弹，避免误触不可恢复操作
     var pendingDelete by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
@@ -1635,7 +1671,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
     SmallTitle(text = "支付宝")
     CardColumn {
         ArrowPreference(
-            title = "账号显示设置",
+            title = "账号设置",
             summary = (if (display.showNumber) "显示编号" else "隐藏编号") +
                 when {
                     !display.showRoles -> " · 隐藏主号和小号"
@@ -1655,7 +1691,8 @@ fun ConfigTab(activity: MiuixMainActivity) {
                 )
             }
         )
-        items.forEach { (userId, title, summary) ->
+        items.forEach { row ->
+            val (userId, title, summary) = row
             val openSettings = {
                 val intent = Intent(context, MiuixSettingsActivity::class.java)
                 if (userId != null) intent.putExtra("userId", userId)
@@ -1665,21 +1702,73 @@ fun ConfigTab(activity: MiuixMainActivity) {
                 // 「默认」不是账号，只提供进入配置
                 ArrowPreference(title = title, summary = summary, onClick = openSettings)
             } else {
-                SwipeRevealRow(
-                    rowKey = userId,
-                    revealedKey = revealedUid,
-                    onRevealChange = { revealedUid = it },
-                    onDelete = {
-                        revealedUid = null
-                        // 宿主运行中它的注入进程会持续写账号目录，删完立刻被重建，所以直接拒绝
-                        if (FileUtil.isHostRunning()) {
-                            ToastUtil.show(context, "支付宝正在运行，请先在系统里强制停止支付宝，再删除账号")
-                        } else {
-                            pendingDelete = Triple(userId, title, summary)
+                val isDragging = draggingUid == userId
+                val dragModifier = Modifier.pointerInput(userId, items.size, refreshKey) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            draggingUid = userId
+                            dragDelta = 0f
+                            draggingMoved = false
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragDelta += amount.y
+                            val from = rows.indexOfFirst { it.first == userId }
+                            val rowHeight = accountRowHeightPx
+                            // 第 0 行是「默认」，账号只能在其下方互换
+                            if (from <= 0 || rowHeight <= 0f) {
+                                return@detectDragGesturesAfterLongPress
+                            }
+                            if (dragDelta > rowHeight / 2f && from < rows.lastIndex) {
+                                rows = rows.toMutableList().also { it.add(from + 1, it.removeAt(from)) }
+                                dragDelta -= rowHeight
+                                draggingMoved = true
+                            } else if (dragDelta < -rowHeight / 2f && from > 1) {
+                                rows = rows.toMutableList().also { it.add(from - 1, it.removeAt(from)) }
+                                dragDelta += rowHeight
+                                draggingMoved = true
+                            }
+                        },
+                        onDragEnd = {
+                            draggingUid = null
+                            dragDelta = 0f
+                            if (draggingMoved) {
+                                draggingMoved = false
+                                persistAccountOrder()
+                            }
+                        },
+                        onDragCancel = {
+                            draggingUid = null
+                            dragDelta = 0f
+                            draggingMoved = false
                         }
+                    )
+                }
+                key(userId) {
+                    SwipeRevealRow(
+                        rowKey = userId,
+                        revealedKey = revealedUid,
+                        onRevealChange = { revealedUid = it },
+                        onDelete = {
+                            revealedUid = null
+                            // 宿主运行中它的注入进程会持续写账号目录，删完立刻被重建，所以直接拒绝
+                            if (FileUtil.isHostRunning()) {
+                                ToastUtil.show(context, "支付宝正在运行，请先在系统里强制停止支付宝，再删除账号")
+                            } else {
+                                pendingDelete = Triple(userId, title, summary)
+                            }
+                        },
+                        modifier = Modifier
+                            .onSizeChanged { if (it.height > 0) accountRowHeightPx = it.height.toFloat() }
+                            .zIndex(if (isDragging) 1f else 0f)
+                            .graphicsLayer {
+                                translationY = if (isDragging) dragDelta else 0f
+                            }
+                            .background(if (isDragging) MiuixTheme.colorScheme.surface else Color.Transparent)
+                            .then(dragModifier)
+                    ) {
+                        ArrowPreference(title = title, summary = summary, onClick = openSettings)
                     }
-                ) {
-                    ArrowPreference(title = title, summary = summary, onClick = openSettings)
                 }
             }
         }
@@ -1840,13 +1929,32 @@ private fun saveAppConfigOrToast(context: Context, item: String? = null): Boolea
 fun SettingsTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
 
-    Text(
-        text = "设置",
-        fontSize = 32.sp,
-        fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-    )
+    Box(Modifier.fillMaxWidth()) {
+        Text(
+            text = "设置",
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
+        )
+        // 重启入口放在设置页大标题右侧；右缘留 16dp，与下方 ArrowPreference 的箭头对齐
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 16.dp)
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { AlipayRestart.restart(context) },
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = "重启支付宝",
+                modifier = Modifier.size(24.dp),
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(MiuixTheme.colorScheme.onBackground)
+            )
+        }
+    }
 
     SmallTitle(text = "功能")
     CardColumn {
