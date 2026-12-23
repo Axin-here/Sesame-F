@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -606,6 +607,15 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     onExport = { showExportDialog = true },
                     onClear = { showDeleteDialog = true },
                     actions = {
+                        // 首页没有重启入口，这里补一个：root 可用就强制重启支付宝，
+                        // 否则发模块重载广播并拉起支付宝，探测与执行都在子线程
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { AlipayRestart.restart(context) }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "重启支付宝",
+                                tint = MiuixTheme.colorScheme.onBackground
+                            )
+                        }
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = { searchExpanded = true }) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 imageVector = Icons.Filled.Search,
