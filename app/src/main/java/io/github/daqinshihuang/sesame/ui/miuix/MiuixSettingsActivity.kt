@@ -47,6 +47,9 @@ import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.data.ConfigPreload
 import io.github.daqinshihuang.sesame.data.ConfigV2
 import io.github.daqinshihuang.sesame.data.config.ConfigSearchIndex
+import io.github.daqinshihuang.sesame.ui.settings.SettingSearchPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SettingTimeCodec
+import io.github.daqinshihuang.sesame.ui.settings.TimeSlotPolicy
 import io.github.daqinshihuang.sesame.data.GlobalConfigField
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.data.Model
@@ -170,14 +173,14 @@ private val TIME_LIST_CODES = setOf("execAtTimeList", "wakenAtTimeList", "accoun
 private val TIME_WINDOW_CODES = setOf("accountSwitchLockWindow", "allowRunTime", "runTimeWindow")
 
 private fun showTimePicker(context: Context, initial: String, onPicked: (String) -> Unit) {
-    val digits = initial.filter(Char::isDigit)
-    val hour = digits.take(2).toIntOrNull()?.coerceIn(0, 23)
-        ?: Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    val minute = digits.drop(2).take(2).toIntOrNull()?.coerceIn(0, 59)
-        ?: Calendar.getInstance().get(Calendar.MINUTE)
+    // 原实现直接 filter 出数字再 take(2)："8:00" 会变成 "800" → 前两位 "80" → 被夹成 23 点，
+    // 于是每次打开都是 23:00。改由 SettingTimeCodec 按冒号/位数统一解析，非法值回退当前时间。
+    val now = Calendar.getInstance()
+    val fallback = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+    val parsed = SettingTimeCodec.parseMinutes(initial, fallback)
     TimePickerDialog(context, { _, pickedHour, pickedMinute ->
-        onPicked("%02d%02d".format(Locale.US, pickedHour, pickedMinute))
-    }, hour, minute, true).show()
+        onPicked(SettingTimeCodec.format(pickedHour * 60 + pickedMinute))
+    }, parsed / 60, parsed % 60, true).show()
 }
 
 @Composable
@@ -191,13 +194,13 @@ private fun TimeListEditor(
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(text = time, modifier = Modifier.weight(1f), color = MiuixTheme.colorScheme.onBackground)
                 TextButton(text = "删除", onClick = {
-                    onChange(times.toMutableList().also { it.removeAt(index) })
+                    onChange(TimeSlotPolicy.removeAt(times, index))
                 })
             }
         }
         TextButton(text = "添加时间", onClick = {
             showTimePicker(context, times.lastOrNull().orEmpty()) { picked ->
-                if (picked !in times) onChange((times + picked).sorted())
+                onChange(TimeSlotPolicy.add(times, picked, TimeSlotPolicy.MAX_SLOTS))
             }
         })
     }
@@ -317,9 +320,12 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     var searchQuery by remember { mutableStateOf("") }
     val query = searchQuery.trim()
     // 命中项连同归属一起攒好，用于结果行显示与跳转
-    val hits = remember(query) {
-        if (query.isEmpty()) emptyList() else buildFieldHits(query)
+    val normalizedQuery = SettingSearchPolicy.normalizeQuery(query)
+    val allHits = remember(normalizedQuery) {
+        if (normalizedQuery.isEmpty()) emptyList() else buildFieldHits(normalizedQuery)
     }
+    // 命中可能上百条，一次性铺满 Column 会明显卡顿：只渲染前 60 条并提示缩小范围
+    val hits = remember(allHits) { SettingSearchPolicy.limit(allHits, SettingSearchPolicy.MAX_RESULTS) }
     // 搜索默认收起，只在右上角留图标；展开后顶栏整体换成「返回 + 搜索框」，与日志页一致
     var searchExpanded by remember { mutableStateOf(false) }
     Scaffold(
@@ -376,6 +382,10 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                 onClick = { activity.openFieldHit(hit) }
                             )
                         }
+                    }
+                    if (SettingSearchPolicy.isTruncated(allHits.size, hits.size)) {
+                        Spacer(Modifier.height(8.dp))
+                        SmallTitle(text = SettingSearchPolicy.truncatedHint(allHits.size, hits.size))
                     }
                 }
                 Spacer(Modifier.height(12.dp))
