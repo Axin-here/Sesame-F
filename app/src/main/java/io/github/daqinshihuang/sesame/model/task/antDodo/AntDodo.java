@@ -62,6 +62,34 @@ public class AntDodo extends ModelTask {
         return new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "dodo_enddate_" + safeUid + ".txt");
     }
 
+    /** 当日赠卡预算：按账号缓存，文件按 uid 独立存放，key 含北京时间业务日 */
+    private String giftBudgetUid;
+    private DodoGiftBudget giftBudget;
+
+    private DodoGiftBudget giftBudget() {
+        String uid = UserIdMap.getCurrentUid();
+        final String safeUid = (uid == null || uid.isEmpty()) ? "default" : uid;
+        if (giftBudget != null && safeUid.equals(giftBudgetUid)) {
+            return giftBudget;
+        }
+        final java.io.File file = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE,
+                "dodo_gift_budget_" + safeUid + ".json");
+        DodoGiftBudget.Store store = new DodoGiftBudget.Store() {
+            @Override
+            public String read() {
+                return FileUtil.readFromFile(file);
+            }
+
+            @Override
+            public void write(String content) {
+                FileUtil.write2File(content, file);
+            }
+        };
+        giftBudgetUid = safeUid;
+        giftBudget = new DodoGiftBudget(store, safeUid, System.currentTimeMillis());
+        return giftBudget;
+    }
+
     @Override
     public String getName() {
         return "物种";
@@ -1219,7 +1247,13 @@ public class AntDodo extends ModelTask {
             if (!bookId.equals(jo.getString("bookId"))) {
                 return;
             }
-            giftToFriend(animal, targetUserId);
+            DodoGiftBudget budget = giftBudget();
+            if (!budget.canGift(targetUserId, System.currentTimeMillis())) {
+                return;
+            }
+            if (Boolean.TRUE.equals(giftToFriend(animal, targetUserId))) {
+                budget.markGift(targetUserId, System.currentTimeMillis());
+            }
         } catch (Throwable t) {
             Log.err(TAG, "checkAnimalAndGiftToFriend err:", t);
         }
@@ -1251,6 +1285,7 @@ public class AntDodo extends ModelTask {
         try {
             boolean hasMore;
             int pageStart = 0;
+            DodoGiftBudget budget = giftBudget();
             do {
                 JSONObject jo = new JSONObject(queryBookListWithRetry(9, pageStart));
                 // 重试后仍是临时 SYSTEM_ERROR 时跳过本轮，不打错误日志。
@@ -1269,6 +1304,11 @@ public class AntDodo extends ModelTask {
                     String collectProgress = jo.getString("collectProgress");
                     if (collectProgress.startsWith("0/") || !isQueryBookInfo(jo, 1)) {
                         continue;
+                    }
+                    if (!budget.canGift(targetUserId, System.currentTimeMillis())) {
+                        Log.record("赠送卡片⏹️今日已达赠卡上限：" + budget.totalToday(System.currentTimeMillis())
+                                + "/" + budget.dailyLimit());
+                        return;
                     }
                     String bookId = jo.getJSONObject("animalBookResult").getString("bookId");
                     giftToFriend(bookId, targetUserId);
@@ -1290,6 +1330,7 @@ public class AntDodo extends ModelTask {
                 return;
             }
             int star = FantasticLevelType.stars[giftToFriendFantasticLevelType.getValue()];
+            DodoGiftBudget budget = giftBudget();
             for (int i = 0; i < animalForUserList.length(); i++) {
                 JSONObject animalForUser = animalForUserList.getJSONObject(i);
                 if (animalForUser.optInt("star") < star) {
@@ -1301,9 +1342,14 @@ public class AntDodo extends ModelTask {
                 }
                 JSONObject animal = animalForUser.getJSONObject("animal");
                 for (int j = 0; j < count; j++) {
+                    // 重复卡多时一轮可能上百次 social，按每日总量 + 单好友上限收口
+                    if (!budget.canGift(targetUserId, System.currentTimeMillis())) {
+                        return;
+                    }
                     if (!giftToFriend(animal, targetUserId)) {
                         return;
                     }
+                    budget.markGift(targetUserId, System.currentTimeMillis());
                     TimeUtil.sleep(500L);
                 }
             }
