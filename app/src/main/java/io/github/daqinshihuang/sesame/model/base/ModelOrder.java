@@ -65,7 +65,6 @@ public class ModelOrder {
         clazzList.add(ConsumeGold.class);
         clazzList.add(goldenbeans.class);
         clazzList.add(OtherTask.class);
-        clazzList.add(ManualTaskModel.class);
         clazzList.add(FriendManage.class);
         clazzList.add(FriendAddModel.class);
         clazzList.add(VideoRewards.class);
@@ -77,6 +76,8 @@ public class ModelOrder {
         // AntBookRead / OmegakoiTown 为 GR 上游遗留的未完工模块，无配置开关且状态键冲突，
         // 保持休眠不注册（见 docs/融合说明与冲突解决.md §2.6）。源码保留可编译，需要时再启用。
         clazzList.add(AnswerAI.class);
+        // 手动任务是按需点一次的脚本，固定放「其他」分组最下方，避免夹在自动任务中间
+        clazzList.add(ManualTaskModel.class);
 
         ExtensionsHandle.handleAlphaRequest("ModelOrder", "addExtensionsClass", clazzList);
     }
