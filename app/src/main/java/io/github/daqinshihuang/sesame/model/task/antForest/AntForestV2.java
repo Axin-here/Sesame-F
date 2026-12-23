@@ -169,7 +169,6 @@ public class AntForestV2 extends ModelTask {
     private BooleanModelField youthPrivilegeTask;
     private BooleanModelField youthPrivilegeDraw;
     SelectModelField ecoLifeOptions;
-    private BooleanModelField readForest;
 
     static int totalCollected = 0;
     static int totalHelpCollected = 0;
@@ -308,7 +307,6 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(greenLife = new BooleanModelField("greenLife", "森林集市", false));
         modelFields.addField(marketBrowseTask = new BooleanModelField("marketBrowseTask", "绿植浏览", false));
         modelFields.addField(greenRent = new BooleanModelField("greenRent", "绿色租赁", false));
-        modelFields.addField(readForest = new BooleanModelField("readForest", "无纸阅读 / 读书听书", false));
         modelFields.addField(youthPrivilegeGroup = new BooleanModelField("youthPrivilegeGroup", "青春特权", false));
         modelFields.addField(youthPrivilege = new BooleanModelField("youthPrivilege", "青春特权 | 森林道具", false).setDependsOn("youthPrivilegeGroup"));
         modelFields.addField(youthPrivilegeSignIn = new BooleanModelField("youthPrivilegeSignIn", "青春特权 | 签到", false).setDependsOn("youthPrivilegeGroup"));
@@ -697,11 +695,6 @@ public class AntForestV2 extends ModelTask {
                     energy.queryForestEnergy("FEEDS");
                     // 医疗健康 电子小票 4g*10能量
                     energy.queryForestEnergy("BILL");
-                }
-
-                // 无纸阅读: 读免费书攒绿色能量
-                if (readForest.getValue()) {
-                    ReadForestTask.execute();
                 }
 
                 if (AntForestDress.isEnabled()) {

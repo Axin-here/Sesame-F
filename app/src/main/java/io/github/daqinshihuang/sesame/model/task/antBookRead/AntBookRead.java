@@ -15,6 +15,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
+import io.github.daqinshihuang.sesame.model.task.antForest.ReadForestTask;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
 import io.github.daqinshihuang.sesame.util.Statistics;
@@ -23,7 +24,9 @@ import io.github.daqinshihuang.sesame.util.StringUtil;
 public class AntBookRead extends ModelTask {
     private static final String TAG = AntBookRead.class.getSimpleName();
 
-    /** 读书听书自动任务开关：并到森林分组后由用户自行开启，默认关闭 */
+    /** 无纸阅读：读免费书攒森林能量，当日满额后停止 */
+    private BooleanModelField readForest;
+    /** 读书听书官方小程序的阅读时长、任务领奖与宝箱 */
     private BooleanModelField bookRead;
 
     @Override
@@ -33,24 +36,27 @@ public class AntBookRead extends ModelTask {
 
     @Override
     public ModelGroup getGroup() {
-        // 与上游一致：读书听书归在森林分组，紧挨「无纸阅读 / 读书听书」
+        // 无纸阅读与官方读书听书任务合并在同一个配置小节，仍可独立开关
         return ModelGroup.FOREST;
     }
 
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
+        modelFields.addField(readForest = new BooleanModelField("readForest", "无纸阅读 | 森林能量", false));
         modelFields.addField(bookRead = new BooleanModelField("bookRead", "读书听书 | 自动任务", false));
         return modelFields;
     }
 
     @Override
     public Boolean check() {
-        if (!Boolean.TRUE.equals(bookRead.getValue())) {
+        boolean forestRead = Boolean.TRUE.equals(readForest.getValue());
+        boolean autoTask = Boolean.TRUE.equals(bookRead.getValue());
+        if ((!forestRead && !autoTask) || TaskCommon.IS_ENERGY_TIME || !TaskCommon.IS_AFTER_8AM) {
             return false;
         }
-        if (TaskCommon.IS_ENERGY_TIME || !TaskCommon.IS_AFTER_8AM) {
-            return false;
+        if (forestRead) {
+            return true;
         }
         long executeTime = RuntimeInfo.getInstance().getLong("antBookRead", 0);
         return System.currentTimeMillis() - executeTime >= 21600000;
@@ -58,16 +64,20 @@ public class AntBookRead extends ModelTask {
 
     @Override
     public void run() {
-        if (!Boolean.TRUE.equals(bookRead.getValue())) {
-            return;
+        long now = System.currentTimeMillis();
+        long executeTime = RuntimeInfo.getInstance().getLong("antBookRead", 0);
+        if (Boolean.TRUE.equals(bookRead.getValue()) && now - executeTime >= 21600000) {
+            try {
+                RuntimeInfo.getInstance().put("antBookRead", now);
+                queryTaskCenterPage();
+                queryTask();
+                queryTreasureBox();
+            } catch (Throwable t) {
+                Log.err(TAG, "start.run err:", t);
+            }
         }
-        try {
-            RuntimeInfo.getInstance().put("antBookRead", System.currentTimeMillis());
-            queryTaskCenterPage();
-            queryTask();
-            queryTreasureBox();
-        } catch (Throwable t) {
-            Log.err(TAG, "start.run err:", t);
+        if (Boolean.TRUE.equals(readForest.getValue())) {
+            ReadForestTask.execute();
         }
     }
 

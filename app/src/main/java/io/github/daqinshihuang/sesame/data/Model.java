@@ -142,6 +142,8 @@ public abstract class Model {
             } catch (Exception | LinkageError e) {
                 // 单个模型构造失败不能中断其余模型的注册：原先只捕 ReflectiveOperationException，
                 // 构造器抛运行时异常会冒泡出 initAllModel，其后的模型全部不注册、任务链整段缺失。
+                // 同步写运行日志：否则只进 error 文件时，配置里的模型被当成废弃键清理却很难定位。
+                Log.record("模型初始化失败[" + modelClazz.getSimpleName() + "]: " + e);
                 Log.printStackTrace(e);
             }
         }

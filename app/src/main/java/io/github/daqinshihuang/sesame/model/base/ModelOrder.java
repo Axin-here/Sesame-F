@@ -47,7 +47,7 @@ public class ModelOrder {
     static {
         clazzList.add(BaseModel.class);
         clazzList.add(AntForestV2.class);
-        // 读书听书并到森林分组（开关默认关闭），紧挨「无纸阅读 / 读书听书」
+        // 无纸阅读与读书听书自动任务统一归入「读书听书」配置小节
         clazzList.add(AntBookRead.class);
         clazzList.add(FriendCleanupModel.class);
         clazzList.add(AncientTree.class);

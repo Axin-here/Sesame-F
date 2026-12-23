@@ -48,6 +48,49 @@ public class ConfigV2MigrationTest {
     }
 
     @Test
+    public void movesLegacyForestReadIntoBookReadAndEnablesIt() throws Exception {
+        String legacy = "{\"modelFieldsMap\":{"
+                + "\"AntForestV2\":{\"readForest\":{\"value\":true}},"
+                + "\"AntBookRead\":{\"enable\":{\"value\":false},\"bookRead\":{\"value\":false}}}}";
+
+        JsonNode migrated = mapper.readTree(ConfigV2.migrateModelConfigJson(legacy));
+        JsonNode groups = migrated.path("modelFieldsMap");
+        JsonNode target = groups.path("AntBookRead");
+
+        assertFalse(groups.path("AntForestV2").has("readForest"));
+        assertTrue(target.path("readForest").path("value").asBoolean());
+        assertTrue(target.path("enable").path("value").asBoolean());
+        assertFalse(target.path("bookRead").path("value").asBoolean());
+    }
+
+    @Test
+    public void keepsExistingBookReadConfigurationAuthoritative() throws Exception {
+        String current = "{\"modelFieldsMap\":{"
+                + "\"AntForestV2\":{\"readForest\":{\"value\":true}},"
+                + "\"AntBookRead\":{\"enable\":{\"value\":false},"
+                + "\"readForest\":{\"value\":false},\"bookRead\":{\"value\":true}}}}";
+
+        JsonNode migrated = mapper.readTree(ConfigV2.migrateModelConfigJson(current));
+        JsonNode groups = migrated.path("modelFieldsMap");
+        JsonNode target = groups.path("AntBookRead");
+
+        assertFalse(groups.path("AntForestV2").has("readForest"));
+        assertFalse(target.path("readForest").path("value").asBoolean());
+        assertFalse(target.path("enable").path("value").asBoolean());
+        assertTrue(target.path("bookRead").path("value").asBoolean());
+    }
+
+    @Test
+    public void bookReadModelRegistersMergedFields() {
+        assertTrue(io.github.daqinshihuang.sesame.model.base.ModelOrder.getClazzList()
+                .contains(io.github.daqinshihuang.sesame.model.task.antBookRead.AntBookRead.class));
+        ModelConfig config = new ModelConfig(
+                new io.github.daqinshihuang.sesame.model.task.antBookRead.AntBookRead());
+        assertTrue(config.hasModelField("readForest"));
+        assertTrue(config.hasModelField("bookRead"));
+    }
+
+    @Test
     public void ignoresFormattingOnlyDifferences() {
         String compact = "{\"modelFieldsMap\":{\"AntFarm\":{\"enable\":{\"value\":true}}}}";
         String formatted = "{\n  \"modelFieldsMap\" : {\n    \"AntFarm\" : {\n"

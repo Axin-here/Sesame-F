@@ -660,8 +660,50 @@ public class ConfigV2 {
 
     static String migrateModelConfigJson(String json) {
         json = migrateAiProtocol(json);
-        return migrateYouthPrivilegeDedupJson(
-                migrateGoldenBeansMergeJson(migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json))));
+        return migrateBookReadMergeJson(migrateYouthPrivilegeDedupJson(
+                migrateGoldenBeansMergeJson(migrateYouthPrivilegeSplitJson(migrateParcelJourneyJson(json)))));
+    }
+
+    /**
+     * 无纸阅读从森林大组并入「读书听书」小节：搬走原 readForest 值；
+     * 原功能已开启时同时打开新小节总开关，避免升级后静默停用。
+     */
+    private static String migrateBookReadMergeJson(String json) {
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            JsonNode parsed = mapper.readTree(json);
+            if (!(parsed instanceof ObjectNode)) {
+                return json;
+            }
+            JsonNode groupsNode = parsed.get("modelFieldsMap");
+            if (!(groupsNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode groups = (ObjectNode) groupsNode;
+            JsonNode forestNode = groups.get("AntForestV2");
+            if (!(forestNode instanceof ObjectNode)) {
+                return json;
+            }
+            ObjectNode forest = (ObjectNode) forestNode;
+            JsonNode legacyRead = forest.remove("readForest");
+            if (legacyRead == null) {
+                return json;
+            }
+            ObjectNode bookRead = groups.get("AntBookRead") instanceof ObjectNode
+                    ? (ObjectNode) groups.get("AntBookRead") : groups.putObject("AntBookRead");
+            // 已有新字段说明迁移过或用户后来手动调整过，新配置优先，旧键只清理
+            if (!bookRead.has("readForest")) {
+                bookRead.set("readForest", legacyRead);
+                if (legacyRead.path("value").asBoolean(false)) {
+                    ObjectNode enable = bookRead.get("enable") instanceof ObjectNode
+                            ? (ObjectNode) bookRead.get("enable") : bookRead.putObject("enable");
+                    enable.put("value", true);
+                }
+            }
+            return mapper.writeValueAsString(parsed);
+        } catch (Exception ignored) {
+            return json;
+        }
     }
 
     /**
