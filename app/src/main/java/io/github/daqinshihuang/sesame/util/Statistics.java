@@ -9,6 +9,9 @@ import java.util.Calendar;
 import java.util.List;
 
 import io.github.daqinshihuang.sesame.R;
+import io.github.daqinshihuang.sesame.ui.home.HomeClock;
+import io.github.daqinshihuang.sesame.ui.home.HomeStatsCache;
+import io.github.daqinshihuang.sesame.ui.home.HomeStatsPolicy;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import androidx.annotation.Keep;
 import lombok.Data;
@@ -262,21 +265,43 @@ public class Statistics {
      * 否则界面一浏览就会给所有账号铺出空统计文件，令下文的一次性迁移判据失效。
      */
     public static Statistics readFrom(String userId) {
-        Statistics statistics = new Statistics();
         try {
             File file = FileUtil.getStatisticsFile(userId);
             if (!file.exists()) {
-                return statistics;
+                return new Statistics();
             }
+            long now = System.currentTimeMillis();
+            String dayKey = HomeClock.todayKey(now);
+            String cacheKey = "stats:" + userId;
+            long modified = file.lastModified();
+            long length = file.length();
+            // 文件未变（mtime + 长度 + 北京业务日一致）直接复用上次解析结果，省掉读盘与 Jackson 解析；
+            // 缓存里那份只读，返回给调用方的始终是深拷贝
+            Statistics cached = HomeStatsCache.get(cacheKey, modified, length, dayKey);
+            if (cached != null) {
+                return copyOf(cached);
+            }
+            Statistics statistics = new Statistics();
             String json = FileUtil.readFromFile(file);
             JsonUtil.copyMapper().readerForUpdating(statistics).readValue(json);
             // 只动内存地按当前时间归零：模块当天还没跑时，首页不该还显示昨天的「今日」
             statistics.updateDayOf(Calendar.getInstance());
+            HomeStatsCache.put(cacheKey, modified, length, dayKey, statistics);
+            return copyOf(statistics);
         }
         catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
-        return statistics;
+        return new Statistics();
+    }
+
+    /** 深拷贝：缓存里那份只读，返回给调用方的必须能自由使用 */
+    private static Statistics copyOf(Statistics src) {
+        Statistics copy = new Statistics();
+        copy.year.copyFrom(src.year);
+        copy.month.copyFrom(src.month);
+        copy.day.copyFrom(src.day);
+        return copy;
     }
 
     /**
@@ -362,6 +387,8 @@ public class Statistics {
             Log.debug(TAG + ", 保存 statistics.json");
         }
         FileUtil.write2File(JsonUtil.toFormatJsonString(INSTANCE), FileUtil.getStatisticsFile(uid));
+        // 写盘后主动失效：同一毫秒内写入、且长度未变时 mtime 判据可能失灵
+        HomeStatsCache.invalidate("stats:" + uid);
     }
     
     public static Boolean updateDay(Calendar nowCalendar) {
@@ -426,11 +453,21 @@ public class Statistics {
 
         /** 供「全部账号合计」相加；time 不是计数，由调用方单独取最大值 */
         void add(TimeStatistics other) {
-            collected += other.collected;
-            helped += other.helped;
-            watered += other.watered;
-            wateredcount += other.wateredcount;
-            wateringcount += other.wateringcount;
+            // 合计多账号时逐字段饱和相加：普通 int 相加在累计量很大时会翻负
+            collected = HomeStatsPolicy.saturatingAdd(collected, other.collected);
+            helped = HomeStatsPolicy.saturatingAdd(helped, other.helped);
+            watered = HomeStatsPolicy.saturatingAdd(watered, other.watered);
+            wateredcount = HomeStatsPolicy.saturatingAdd(wateredcount, other.wateredcount);
+            wateringcount = HomeStatsPolicy.saturatingAdd(wateringcount, other.wateringcount);
+        }
+
+        void copyFrom(TimeStatistics other) {
+            time = other.time;
+            collected = other.collected;
+            helped = other.helped;
+            watered = other.watered;
+            wateredcount = other.wateredcount;
+            wateringcount = other.wateringcount;
         }
     }
     

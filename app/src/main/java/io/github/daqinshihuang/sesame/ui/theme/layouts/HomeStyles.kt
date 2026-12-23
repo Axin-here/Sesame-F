@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import io.github.daqinshihuang.sesame.ui.home.HomeClock
+import io.github.daqinshihuang.sesame.ui.home.HomeHistoryPolicy
 import io.github.daqinshihuang.sesame.util.Statistics.DataType
 import io.github.daqinshihuang.sesame.util.Statistics.TimeType
 import java.time.LocalDate
@@ -55,18 +57,21 @@ internal fun recordDay(c:Context, totals:DailyTotals?) {
         // 一次性迁移旧版本存于全局偏好的历史快照，之后只写主题命名空间
         sp.edit().apply { legacy.all.forEach { (k,v) -> if(v is String) putString(k,v) } }.apply()
     }
-    val today=LocalDate.now()
-    val editor=sp.edit().putString(today.toString(),totals.values().joinToString(","))
-    if(sp.all.size>365) sp.all.keys.filter { it < today.minusDays(365).toString() }.forEach { editor.remove(it) }
+    // 日期 key 统一走北京业务日：原先用设备默认时区，跨时区/跨天时与统计的日界不一致
+    val today=HomeClock.todayKey(System.currentTimeMillis())
+    val editor=sp.edit().putString(today,HomeHistoryPolicy.encodeRow(totals.values().toIntArray()))
+    // 原实现只在总条数 >365 时才清理，且按字符串比较；改为每次写入都清掉 365 天之前的日期
+    HomeHistoryPolicy.staleKeys(sp.all.keys, LocalDate.parse(today), HomeHistoryPolicy.KEEP_DAYS)
+        .forEach { editor.remove(it) }
     editor.apply()
 }
 internal fun history(c:Context):Map<LocalDate,DailyTotals> {
     val scoped=daysPrefs(c).all
     val source=if(scoped.isNotEmpty()) scoped else c.applicationContext.getSharedPreferences(LEGACY_DAYS_PREFS,0).all
     return source.mapNotNull { (key,raw) ->
-        runCatching {
-            val n=raw.toString().split(',').map { it.toInt() }
-            LocalDate.parse(key) to DailyTotals(n[0],n[1],n[2],n[3])
-        }.getOrNull()
+        // 解析交给策略：不再用 split+toInt 的异常控制流，损坏行直接跳过
+        val n=HomeHistoryPolicy.parseRow(raw.toString()) ?: return@mapNotNull null
+        val day=runCatching { LocalDate.parse(key) }.getOrNull() ?: return@mapNotNull null
+        day to DailyTotals(n[0],n[1],n[2],n[3])
     }.toMap()
 }
