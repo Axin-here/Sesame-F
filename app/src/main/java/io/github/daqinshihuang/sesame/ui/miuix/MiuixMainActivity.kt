@@ -27,6 +27,7 @@ import io.github.daqinshihuang.sesame.ui.settings.AppearanceBindingPolicy
 import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
 import io.github.daqinshihuang.sesame.ui.settings.IconVisibilityPolicy
 import io.github.daqinshihuang.sesame.ui.settings.PermissionRefreshPolicy
+import io.github.daqinshihuang.sesame.ui.settings.MainCallbackPolicy
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -180,6 +181,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
     var statisticsVersion by mutableStateOf(0)
 
     private val handler = Handler(Looper.getMainLooper())
+    /** 页面存活标记：后台回调与延迟任务投递前必须校验，防止对已销毁页面产生副作用 */
+    @Volatile private var taskAlive = true
     private var isClick = false
     // 标记是否已通过系统设置页请求过权限，用于 onResume 中检测用户是否已授权
     var hasRequestedPermission by mutableStateOf(false)
@@ -201,6 +204,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
     init {
         titleRunner = Runnable {
+            if (!MainCallbackPolicy.shouldDeliverUi(taskAlive, isFinishing, isDestroyed)) return@Runnable
             if (uiRunType == RunType.MODEL) {
                 runTypeProbeTimes = 0
                 return@Runnable
@@ -328,6 +332,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
         // runType 被模块置为 MODEL（onModuleLoaded）时立即刷新界面，无需手动加载配置
         ViewAppInfo.setRunTypeListener {
             runOnUiThread {
+                if (!MainCallbackPolicy.shouldDeliverUi(taskAlive, isFinishing, isDestroyed)) return@runOnUiThread
                 if (ViewAppInfo.getRunType() == RunType.MODEL) {
                     handler.removeCallbacks(titleRunner)
                 }
@@ -337,10 +342,12 @@ class MiuixMainActivity : MiuixBaseActivity() {
         updateSubTitle(ViewAppInfo.getRunType())
         // GitHub 更新检测：发现新版时在首页横幅正中显示「有新版」
         AppUpdateManager.checkOnLaunch(this) {
-            hasUpdateState.value = true
+            if (MainCallbackPolicy.shouldDeliverUi(taskAlive, isFinishing, isDestroyed)) hasUpdateState.value = true
         }
         GitHubApkVerifier.verifyAsync(this) { state ->
-            runOnUiThread { githubBuildState.value = state }
+            runOnUiThread {
+                if (MainCallbackPolicy.shouldDeliverUi(taskAlive, isFinishing, isDestroyed)) githubBuildState.value = state
+            }
         }
         val intentFilter = IntentFilter()
         intentFilter.addAction(BuildConfig.APPLICATION_ID + ".status")
@@ -381,7 +388,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
         checkPermissionAndRefresh()
         // 进程常驻时只走 onResume：这里按 30 分钟节流补一次更新检查，否则新版一直不提示
         AppUpdateManager.maybeCheckOnResume(this) {
-            hasUpdateState.value = true
+            if (MainCallbackPolicy.shouldDeliverUi(taskAlive, isFinishing, isDestroyed)) hasUpdateState.value = true
         }
     }
 
@@ -401,7 +408,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
         Thread({
             val frameworkRunType = ViewAppInfo.checkRunType()
             runOnUiThread {
-                if (generation != runTypeProbeGeneration) return@runOnUiThread
+                if (!MainCallbackPolicy.shouldDeliverProbe(
+                        generation, runTypeProbeGeneration, taskAlive, isFinishing, isDestroyed
+                    )) return@runOnUiThread
                 if (frameworkRunType == RunType.MODEL) {
                     ViewAppInfo.setRunTypeByCode(RunType.MODEL.getCode())
                     runTypeProbeTimes = 0
@@ -598,6 +607,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
     }
 
     override fun onDestroy() {
+        taskAlive = false
         super.onDestroy()
         handler.removeCallbacks(titleRunner)
         runTypeProbeGeneration++
