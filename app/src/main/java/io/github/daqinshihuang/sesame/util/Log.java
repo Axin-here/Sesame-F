@@ -19,10 +19,18 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
+import io.github.daqinshihuang.sesame.util.log.LogNoisePolicy;
+import io.github.daqinshihuang.sesame.util.log.LogRedactor;
+import io.github.daqinshihuang.sesame.util.log.LogSegmentPolicy;
+
 public class Log {
 
     static {
-        XLog.init(LogLevel.ALL);
+        try {
+            XLog.init(LogLevel.ALL);
+        } catch (Throwable ignored) {
+            // 控制台初始化失败不拖垮宿主：文件日志仍会在首次写入时惰性初始化
+        }
     }
 
     public static final ThreadLocal<SimpleDateFormat> DATE_FORMAT_THREAD_LOCAL = new ThreadLocal<SimpleDateFormat>() {
@@ -56,16 +64,77 @@ public class Log {
      * runtime 日志文件的共用打印机。
      * <p>5 个 tag（RUNTIME / FOREST / GOLDENBEANS / FARM / OTHER）共写同一个 runtime 文件，
      * 共用一组缓冲与后台 worker，避免多个 printer 同时写同一文件带来的行交错与线程浪费。
+     * <p>惰性创建：宿主冷启动时 {@code LOG_DIRECTORY_FILE} 可能尚未赋值，类加载阶段
+     * 直接取 {@code .getPath()} 会让整个 Log 类初始化失败；改为首次真正写入时再建。
      */
-    private static final Printer RUNTIME_FILE_PRINTER = new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
-            .fileNameGenerator(new CustomDateFileNameGenerator("runtime"))
-            .backupStrategy(new NeverBackupStrategy())
-            .cleanStrategy(new NeverCleanStrategy())
-            .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
-            .build();
+    private static volatile Printer runtimePrinter;
 
-    /** 通用运行日志（不在模块上下文时使用），tag 为 RUNTIME */
-    private static final Logger runtimeLogger = XLog.tag("RUNTIME").printers(RUNTIME_FILE_PRINTER).build();
+    /**
+     * 建一个写独立日志文件的打印机。
+     * <p>目录未就绪（宿主存储尚未挂载）或创建失败时返回 null，由调用方跳过写入：
+     * 日志是旁路，任何情况下都不该把异常抛给业务线程。
+     */
+    private static Printer newFilePrinter(String fileName, String flattenerFormat) {
+        try {
+            if (FileUtil.LOG_DIRECTORY_FILE == null) {
+                return null;
+            }
+            return new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
+                    .fileNameGenerator(new CustomDateFileNameGenerator(fileName))
+                    .backupStrategy(new NeverBackupStrategy())
+                    .cleanStrategy(new NeverCleanStrategy())
+                    .flattener(new PatternFlattener(flattenerFormat))
+                    .build();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Printer runtimePrinter() {
+        Printer printer = runtimePrinter;
+        if (printer != null) {
+            return printer;
+        }
+        synchronized (Log.class) {
+            printer = runtimePrinter;
+            if (printer != null) {
+                return printer;
+            }
+            try {
+                printer = newFilePrinter("runtime", "{d HH:mm:ss.SSS} {t}: {m}");
+                if (printer == null) {
+                    return null;
+                }
+                runtimePrinter = printer;
+                return printer;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+    }
+
+    /** 通用运行日志（不在模块上下文时使用），tag 为 RUNTIME；惰性创建 */
+    private static volatile Logger runtimeLogger;
+
+    private static Logger runtimeLogger() {
+        Logger logger = runtimeLogger;
+        if (logger != null) {
+            return logger;
+        }
+        synchronized (Log.class) {
+            logger = runtimeLogger;
+            if (logger != null) {
+                return logger;
+            }
+            Printer printer = runtimePrinter();
+            if (printer == null) {
+                return null;
+            }
+            logger = XLog.tag("RUNTIME").printers(printer).build();
+            runtimeLogger = logger;
+            return logger;
+        }
+    }
 
     /**
      * 总记录：汇总各模块的结果型短句，技术过程、报文和堆栈不写入。
@@ -80,12 +149,10 @@ public class Log {
             synchronized (Log.class) {
                 logger = totalLogger;
                 if (logger == null) {
-                    Printer printer = new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
-                            .fileNameGenerator(new CustomDateFileNameGenerator("total"))
-                            .backupStrategy(new NeverBackupStrategy())
-                            .cleanStrategy(new NeverCleanStrategy())
-                            .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
-                            .build();
+                    Printer printer = newFilePrinter("total", "{d HH:mm:ss.SSS} {t}: {m}");
+                    if (printer == null) {
+                        return null;
+                    }
                     logger = XLog.tag("TOTAL").printers(printer).build();
                     totalLogger = logger;
                 }
@@ -105,12 +172,10 @@ public class Log {
         }
         Logger logger = MODULE_FILE_LOGGERS.get(moduleCode);
         if (logger == null) {
-            Printer printer = new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
-                    .fileNameGenerator(new CustomDateFileNameGenerator("module-" + moduleCode))
-                    .backupStrategy(new NeverBackupStrategy())
-                    .cleanStrategy(new NeverCleanStrategy())
-                    .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {m}"))
-                    .build();
+            Printer printer = newFilePrinter("module-" + moduleCode, "{d HH:mm:ss.SSS} {m}");
+            if (printer == null) {
+                return null;
+            }
             logger = XLog.tag(moduleCode).printers(printer).build();
             Logger previous = MODULE_FILE_LOGGERS.putIfAbsent(moduleCode, logger);
             if (previous != null) {
@@ -122,14 +187,22 @@ public class Log {
 
     private static void writeTotalLog(String msg) {
         if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.isModuleLogEnabled("TOTAL")) {
-            totalLogger().i(msg);
+            Logger logger = totalLogger();
+            if (logger != null) {
+                logger.i(msg);
+            }
         }
     }
 
     /** 运行过程中的结果型短句复制到总记录；独立模块同时复制到自己的分类文件。 */
     private static void writeExtraFiles(String s) {
+        // 兼容入口：调用方传原始文本时在这里脱敏一次
+        writeExtraPrepared(withUser(s));
+    }
+
+    /** 与 {@link #writeExtraFiles(String)} 相同，但入参已脱敏：热路径只脱敏一次。 */
+    private static void writeExtraPrepared(String msg) {
         try {
-            String msg = withUser(s);
             writeTotalLog(msg);
             String tag = MODULE_TAG.get();
             Logger moduleLogger = moduleLoggerOf(tag);
@@ -141,8 +214,28 @@ public class Log {
         }
     }
 
-    /** 切号日志（Sesame-F 融合补回，供 switchLog 使用），tag 为 SWITCH */
-    private static final Logger switchLogger = XLog.tag("SWITCH").printers(RUNTIME_FILE_PRINTER).build();
+    /** 切号日志（Sesame-F 融合补回，供 switchLog 使用），tag 为 SWITCH；随 runtime 打印机惰性创建 */
+    private static volatile Logger switchLogger;
+
+    private static Logger switchLogger() {
+        Logger logger = switchLogger;
+        if (logger != null) {
+            return logger;
+        }
+        synchronized (Log.class) {
+            logger = switchLogger;
+            if (logger != null) {
+                return logger;
+            }
+            Printer printer = runtimePrinter();
+            if (printer == null) {
+                return null;
+            }
+            logger = XLog.tag("SWITCH").printers(printer).build();
+            switchLogger = logger;
+            return logger;
+        }
+    }
 
     /**
      * 当前线程所属模块（{@code ModelGroup.getCode()}，如 FOREST/FARM/…）。
@@ -156,12 +249,19 @@ public class Log {
 
     private static Logger runtimeLoggerOf(String tag) {
         if (StringUtil.isEmpty(tag)) {
-            return runtimeLogger;
+            return runtimeLogger();
         }
         Logger logger = RUNTIME_TAG_LOGGERS.get(tag);
         if (logger == null) {
-            logger = XLog.tag(tag).printers(RUNTIME_FILE_PRINTER).build();
-            RUNTIME_TAG_LOGGERS.put(tag, logger);
+            Printer printer = runtimePrinter();
+            if (printer == null) {
+                return null;
+            }
+            logger = XLog.tag(tag).printers(printer).build();
+            Logger previous = RUNTIME_TAG_LOGGERS.putIfAbsent(tag, logger);
+            if (previous != null) {
+                logger = previous;
+            }
         }
         return logger;
     }
@@ -201,45 +301,13 @@ public class Log {
         runtimeFileLoggingEnabled = false;
     }
 
-    /** 技术 tag 前缀：Hook、接口层和类名过程播报不属于日常结果记录。 */
-    private static final java.util.regex.Pattern TECH_TAG_PREFIX = java.util.regex.Pattern.compile(
-            "^(\\[[^\\]]{0,16}\\])?[A-Za-z][A-Za-z0-9_$.]{1,32}(, |: |:|：| |[\\u4e00-\\u9fa5])");
-
-    /** 总记录与模块分类只保留结果型短句，详细过程仍留在运行日志。 */
+    /**
+     * 总记录与模块分类只保留结果型短句，详细过程仍留在运行日志。
+     * <p>判定交给 {@link LogNoisePolicy}：60 多个关键字编成 Aho-Corasick 自动机，
+     * 一次线性扫描替代原先逐条 {@code contains}，语义与基线逐条等价（关键字表已逐项核对）。
+     */
     public static boolean isRecordNoise(String s) {
-        if (s == null || s.isEmpty()) {
-            return true;
-        }
-        // 首字符非 '[' 且非英文字母时，TECH_TAG_PREFIX 正则必不命中，跳过正则，省去高频日志的正则开销
-        char c0 = s.charAt(0);
-        boolean maybeTech = c0 == '[' || (c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z');
-        if (s.length() > 400 || s.indexOf('\n') >= 0
-                || (maybeTech && TECH_TAG_PREFIX.matcher(s).find())) {
-            return true;
-        }
-        return s.contains("http://") || s.contains("https://") || s.contains("alipays://")
-                || s.contains("-> {") || s.contains("响应=") || s.contains("返回 code=")
-                || s.contains("error:") || s.contains("Error:")
-                || s.contains("MtopUtil") || s.contains("MtopService")
-                || s.contains("MtopTrace") || s.contains("HttpTrace") || s.contains("观察点")
-                || s.contains("已挂载") || s.contains("dry-run") || s.contains("dry‑run")
-                || s.contains("mk1") || s.contains("CaptchaDialogUtil") || s.contains("rdsCaptchaHandle")
-                || s.contains("Hook") || s.contains("BinderProxy") || s.contains("间隔限制")
-                || s.contains("设置定时唤醒") || s.contains("capture hooks")
-                || s.contains("loadClass") || s.contains("ClassLoader") || s.contains("Registering handler")
-                || s.contains("过滑块") || s.contains("{\"") || s.contains("| method:")
-                || s.contains("rpc response") || s.contains("服务器时间") || s.contains("能量成熟时间")
-                || s.contains("收取耗时") || s.contains("🔍探测") || s.contains("subjectAltNames")
-                || s.contains("Content-Type:") || s.contains("Set-Cookie")
-                || s.contains("查询进度") || s.contains("抽奖[第") || s.contains("保护罩查询")
-                || s.contains("刷新进度[") || s.contains("广播") || s.contains("broadcast")
-                || s.contains("Broadcast") || s.contains("intent:Intent") || s.contains("Intent {")
-                || s.contains("Activity 显示") || s.contains("send active status")
-                || s.contains("🔬") || s.contains("🕶️") || s.contains("🫥")
-                || s.contains("注入脚本") || s.contains("注入页面") || s.contains("探针")
-                || s.contains("点击回执") || s.contains("页面自检") || s.contains("🎯 上报任务")
-                || s.contains("🎯 打开任务页") || s.contains("已开始计时")
-                || s.contains("\tat ") || s.contains("at io.github.");
+        return LogNoisePolicy.isNoise(s);
     }
 
     /** 只写运行日志，不复制到总记录或模块分类。 */
@@ -248,17 +316,26 @@ public class Log {
                 || !Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog())) {
             return;
         }
-        runtimeLoggerOf(MODULE_TAG.get()).i(withUser(s));
+        Logger logger = runtimeLoggerOf(MODULE_TAG.get());
+        if (logger != null) {
+            logger.i(withUser(s));
+        }
     }
 
     /** 写运行日志，并把非技术内容复制到总记录及独立模块分类。 */
     private static void runtimeWrite(String s) {
-        if (!runtimeFileLoggingEnabled) {
+        if (!runtimeFileLoggingEnabled
+                || !Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog())) {
             return;
         }
-        runtimeOnly(s);
+        // 热路径只脱敏一次：运行日志、总记录、分类文件共用同一份已脱敏文本
+        String msg = withUser(s);
+        Logger logger = runtimeLoggerOf(MODULE_TAG.get());
+        if (logger != null) {
+            logger.i(msg);
+        }
         if (!isRecordNoise(s)) {
-            writeExtraFiles(s);
+            writeExtraPrepared(msg);
         }
     }
 
@@ -273,12 +350,10 @@ public class Log {
     private static Logger categoryLogger(String name, String tag) {
         Logger logger = CATEGORY_LOGGERS.get(name);
         if (logger == null) {
-            Printer printer = new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
-                    .fileNameGenerator(new CustomDateFileNameGenerator(name))
-                    .backupStrategy(new NeverBackupStrategy())
-                    .cleanStrategy(new NeverCleanStrategy())
-                    .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
-                    .build();
+            Printer printer = newFilePrinter(name, "{d HH:mm:ss.SSS} {t}: {m}");
+            if (printer == null) {
+                return null;
+            }
             logger = XLog.tag(tag).printers(printer).build();
             Logger previous = CATEGORY_LOGGERS.putIfAbsent(name, logger);
             if (previous != null) {
@@ -369,46 +444,13 @@ public class Log {
      * 日志里**不写 uid、也不写昵称**，避免日志被分享/导出时把账号信息带出去。
      * <p>查看器按「时间 tag: 正文」解析，前缀会落在正文里，不影响解析。
      */
-    /** 手机号脱敏：1[3-9] 开头、前后非数字的 11 位号码 → 138****1234（保留前3后4） */
-    private static final Pattern PHONE_MASK_PATTERN = Pattern.compile("(?<!\\d)(1[3-9]\\d)(\\d{4})(\\d{4})(?!\\d)");
-
     /**
-     * 邮箱脱敏：仅保留首字符与域名 → a***@example.com。
-     * <p>仅对不超过 {@link #MAX_MASK_LENGTH} 的日志生效；超长日志（完整 RPC 响应）已提前跳过，
-     * 此正则只在短串上运行，贪婪回溯开销被限制在毫秒级，不会卡死打日志线程。
-     */
-    private static final Pattern EMAIL_MASK_PATTERN = Pattern.compile("([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})");
-
-    /**
-     * 凭据字段脱敏：token / openid / 授权码 / 会话等键值对，整值打码（保留键名便于定位）。
-     * <p>只匹配 JSON 风格 {@code "key":"value"} 的字符串值，键名精确匹配、值需 ≥4 字符，
-     * 避免误伤普通长数字；值用 {@code [^"]{4,}} 线性扫描，无回溯风险。
-     */
-    private static final Pattern CREDENTIAL_MASK_PATTERN = Pattern.compile(
-            "(\"(?:token|accessToken|access_token|ssoToken|sessionId|session_id|authCode|auth_code|openid|openId|alispCode|alisp_code|refreshToken|refresh_token|idToken|id_token|jsCode|js_code|secret|password)\"\\s*:\\s*\")([^\"]{4,})(\")");
-
-    /** 超过该长度的日志跳过正则脱敏：完整 RPC 响应等超长串本身不含可脱敏语义，只徒增开销与回溯风险。 */
-    private static final int MAX_MASK_LENGTH = 2048;
-
-    /**
-     * 日志出口统一脱敏：手机号保留前3后4、邮箱仅保留首字符与域名。
-     * <p>先邮箱后手机号：手机号邮箱（如 139****1234@163.com）的本地部分在邮箱阶段即被打码。
-     * <p>前后边界 (?<!\\d) / (?!\\d) 限定 11 位整串，避免误伤订单号、时间戳、版本号与普通长数字。
+     * 日志出口统一脱敏：手机号保留前3后4、邮箱仅保留首字符与域名、凭据整值打码。
+     * <p>交给 {@link LogRedactor}：手机号改手写扫描（不再每条含 1 的日志都跑正则），
+     * 并补齐 {@code token=xxx} / {@code Authorization: Bearer} / {@code Cookie:} 三种裸头形态。
      */
     private static String maskSensitive(String msg) {
-        if (msg == null || msg.isEmpty() || msg.length() > MAX_MASK_LENGTH) {
-            return msg;
-        }
-        if (msg.indexOf('@') >= 0) {
-            msg = EMAIL_MASK_PATTERN.matcher(msg).replaceAll("$1***@$2");
-        }
-        if (msg.indexOf('1') >= 0) {
-            msg = PHONE_MASK_PATTERN.matcher(msg).replaceAll("$1****$3");
-        }
-        if (msg.indexOf('"') >= 0) {
-            msg = CREDENTIAL_MASK_PATTERN.matcher(msg).replaceAll("$1***$3");
-        }
-        return msg;
+        return LogRedactor.mask(msg);
     }
 
     private static String withUser(String msg) {
@@ -467,7 +509,10 @@ public class Log {
         if (!io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableInfoLog()) {
             return;
         }
-        infoLogger().i(withUser(s));
+        Logger logger = infoLogger();
+        if (logger != null) {
+            logger.i(withUser(s));
+        }
     }
 
     /** 本线程在「代际作废」期间被静音的错误日志条数 */
@@ -507,7 +552,10 @@ public class Log {
         }
         String msg = withUser(s);
         if (toError) {
-            errorLogger().i(msg);
+            Logger logger = errorLogger();
+            if (logger != null) {
+                logger.i(msg);
+            }
         }
         if (toRuntime) {
             runtimeLoggerOf(MODULE_TAG.get()).i(msg);
@@ -677,7 +725,10 @@ public class Log {
         if (!io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog()) {
             return;
         }
-        debugLogger().d(withUser(s));
+        Logger logger = debugLogger();
+        if (logger != null) {
+            logger.d(withUser(s));
+        }
     }
 
     /** 详细过程日志：仅在开启「运行日志」时落盘，避免把分类页刷成长文本。 */
@@ -686,7 +737,10 @@ public class Log {
             if (!io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog()) {
                 return;
             }
-            runtimeLogger.i(withUser(s));
+            Logger logger = runtimeLogger();
+            if (logger != null) {
+                logger.i(withUser(s));
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -698,7 +752,10 @@ public class Log {
                     || (Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameAutoCapture())
                     && Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameCaptureActive()));
             if (enabled) {
-                debugLogger().d(withUser(s));
+                Logger logger = debugLogger();
+                if (logger != null) {
+                    logger.d(withUser(s));
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -829,17 +886,7 @@ public class Log {
      */
     public static class CustomDateFileNameGenerator implements FileNameGenerator {
 
-        /** 单段最长保留时长：24 小时，正常情况下一天最多一个文件 */
-        private static final long SEGMENT_ROLL_MS = 24 * 60 * 60 * 1000L;
-
-        /** 单段大小上限：4 MB，写满后才切段 */
-        private static final long SEGMENT_MAX_BYTES = 4L * 1024 * 1024;
-
-        /** 只在最近一天内的文件上续写，避免把很久以前的名字重新唤醒 */
-        private static final long ADOPT_MAX_AGE_MS = 24 * 60 * 60 * 1000L;
-
-        /** 大小检查间隔：每条日志都 stat 一次太浪费，2 秒检查一次足够 */
-        private static final long SIZE_CHECK_INTERVAL_MS = 2_000L;
+        /** 分段/续写阈值统一由 {@link LogSegmentPolicy} 提供，避免两处各写一套数字 */
 
         private final String name;
         private final SimpleDateFormat fileNameFormat =
@@ -847,7 +894,7 @@ public class Log {
 
         private long segmentStart = 0L;
         private String currentName;
-        private long lastSizeCheck;
+        private long lastProbeAt;
 
         public CustomDateFileNameGenerator(String name) {
             this.name = name;
@@ -877,18 +924,18 @@ public class Log {
                         newest = file;
                     }
                 }
-                if (newest == null || newest.length() >= SEGMENT_MAX_BYTES) {
+                if (newest == null || LogSegmentPolicy.sizeRoll(newest.length())) {
                     return;
                 }
                 String stamp = newest.getName()
                         .substring(name.length() + 1, newest.getName().length() - 4);
                 long start = fileNameFormat.parse(stamp).getTime();
-                if (System.currentTimeMillis() - start >= ADOPT_MAX_AGE_MS) {
+                if (!LogSegmentPolicy.canAdopt(newest.length(), System.currentTimeMillis() - start)) {
                     return;
                 }
                 segmentStart = start;
                 currentName = newest.getName();
-                lastSizeCheck = System.currentTimeMillis();
+                lastProbeAt = System.currentTimeMillis();
             } catch (Throwable ignored) {
                 // 文件名解析失败就按新文件开始，不影响日志写入
             }
@@ -901,11 +948,16 @@ public class Log {
 
         @Override
         public synchronized String generateFileName(int logLevel, long timestamp) {
-            // 当前指向的分段若已被清理（clearLog 删除），先作废再重新沿用
-            if (currentName != null
-                    && !new File(FileUtil.LOG_DIRECTORY_FILE, currentName).exists()) {
-                currentName = null;
-                segmentStart = 0L;
+            // 存在性与大小探测合并到同一个 2 秒窗口：原先每条日志都要 stat 一次当前分段
+            boolean probe = LogSegmentPolicy.probeDue(timestamp, lastProbeAt);
+            if (probe) {
+                lastProbeAt = timestamp;
+                // 当前指向的分段若已被清理（clearLog 删除），先作废再重新沿用
+                if (currentName != null
+                        && !new File(FileUtil.LOG_DIRECTORY_FILE, currentName).exists()) {
+                    currentName = null;
+                    segmentStart = 0L;
+                }
             }
             // 构造时（类加载阶段）外部存储可能尚未就绪，adoptLatestSegment 会扑空；
             // 到真正第一次写日志时再补扫一次，尽量沿用最新同前缀文件，避免冷启动每轮都新建一个空文件。
@@ -913,23 +965,16 @@ public class Log {
                 adoptLatestSegment();
             }
             boolean roll = currentName == null
-                    || timestamp - segmentStart >= SEGMENT_ROLL_MS
-                    || sizeLimitReached(timestamp);
+                    || LogSegmentPolicy.timeRoll(segmentStart, timestamp)
+                    || (probe && LogSegmentPolicy.sizeRoll(
+                            new File(FileUtil.LOG_DIRECTORY_FILE, currentName).length()));
             if (roll) {
                 // 同一毫秒内连续切段时 +1ms，保证文件名不重复且仍按时间递增
-                segmentStart = currentName == null ? timestamp : Math.max(timestamp, segmentStart + 1);
+                segmentStart = LogSegmentPolicy.rollStart(currentName != null, segmentStart, timestamp);
                 currentName = name + "." + fileNameFormat.format(new Date(segmentStart)) + ".log";
-                lastSizeCheck = timestamp;
+                lastProbeAt = timestamp;
             }
             return currentName;
-        }
-
-        private boolean sizeLimitReached(long now) {
-            if (currentName == null || now - lastSizeCheck < SIZE_CHECK_INTERVAL_MS) {
-                return false;
-            }
-            lastSizeCheck = now;
-            return new File(FileUtil.LOG_DIRECTORY_FILE, currentName).length() >= SEGMENT_MAX_BYTES;
         }
     }
 
@@ -937,7 +982,11 @@ public class Log {
     // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
     public static void switchLog(String s) {
         if (runtimeFileLoggingEnabled) {
-            switchLogger.i(withUser(s));
+            Logger logger = switchLogger();
+            if (logger == null) {
+                return;
+            }
+            logger.i(withUser(s));
         }
     }
 }
