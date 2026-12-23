@@ -3,6 +3,8 @@ package io.github.daqinshihuang.sesame.model.common.rpcCall;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.model.base.TaskCommon;
+import io.github.daqinshihuang.sesame.model.task.greenFinance.GreenFinanceResultPolicy;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 
@@ -60,45 +62,79 @@ public class BasePromoTaskRpcCall {
         try {
             String s = taskQuery(appletId);
             JSONObject jo = new JSONObject(s);
-            if (!jo.optBoolean("success")) {
-                Log.i(tag + ".doTask.taskQuery", jo.optString("resultDesc"));
+            GreenFinanceResultPolicy.Outcome queryOutcome = GreenFinanceResultPolicy.classify(jo);
+            if (!GreenFinanceResultPolicy.isSuccessLike(queryOutcome)) {
+                if (queryOutcome == GreenFinanceResultPolicy.Outcome.RISK_CONTROL) {
+                    TaskCommon.noteRiskControl(tag);
+                }
+                Log.i(tag + ".doTask.taskQuery", GreenFinanceResultPolicy.descOf(jo));
                 return;
             }
-            JSONObject result = jo.getJSONObject("result");
-            JSONArray taskDetailList = result.getJSONArray("taskDetailList");
+            JSONObject result = jo.optJSONObject("result");
+            JSONArray taskDetailList = result == null ? null : result.optJSONArray("taskDetailList");
+            if (taskDetailList == null) {
+                return;
+            }
             for (int i = 0; i < taskDetailList.length(); i++) {
-                JSONObject taskDetail = taskDetailList.getJSONObject(i);
+                JSONObject taskDetail = taskDetailList.optJSONObject(i);
+                if (taskDetail == null) {
+                    continue;
+                }
                 //EVENT_TRIGGER、USER_TRIGGER
-                String type = taskDetail.getString("sendCampTriggerType");
+                String type = taskDetail.optString("sendCampTriggerType", "");
                 if (!"USER_TRIGGER".equals(type) && !"EVENT_TRIGGER".equals(type)) {
                     continue;
                 }
 
-                String status = taskDetail.getString("taskProcessStatus");
-                String taskId = taskDetail.getString("taskId");
+                String status = taskDetail.optString("taskProcessStatus", "");
+                String taskId = taskDetail.optString("taskId", "");
+                if (taskId.isEmpty()) {
+                    continue;
+                }
                 if ("TO_RECEIVE".equals(status)) {
                     //领取奖品，任务待领奖
-                    s = taskTrigger(taskId, "receive", appletId);
+                    s = taskTrigger(appletId, "receive", taskId);
                     jo = new JSONObject(s);
-                    if (!jo.optBoolean("success")) {
-                        Log.i(tag + ".doTask.receive", jo.optString("resultDesc"));
+                    GreenFinanceResultPolicy.Outcome receiveOutcome = GreenFinanceResultPolicy.classify(jo);
+                    if (!GreenFinanceResultPolicy.isSuccessLike(receiveOutcome)) {
+                        if (receiveOutcome == GreenFinanceResultPolicy.Outcome.RISK_CONTROL) {
+                            TaskCommon.noteRiskControl(tag);
+                        }
+                        Log.i(tag + ".doTask.receive", GreenFinanceResultPolicy.descOf(jo));
+                        if (GreenFinanceResultPolicy.shouldStopLoop(receiveOutcome)) {
+                            return;
+                        }
                         continue;
                     }
                 } else if ("NONE_SIGNUP".equals(status)) {
                     //没有报名的，先报名，再完成
-                    s = taskTrigger(taskId, "signup", appletId);
+                    s = taskTrigger(appletId, "signup", taskId);
                     jo = new JSONObject(s);
-                    if (!jo.optBoolean("success")) {
-                        Log.i(tag + ".doTask.signup", jo.optString("resultDesc"));
+                    GreenFinanceResultPolicy.Outcome signupOutcome = GreenFinanceResultPolicy.classify(jo);
+                    if (!GreenFinanceResultPolicy.isSuccessLike(signupOutcome)) {
+                        if (signupOutcome == GreenFinanceResultPolicy.Outcome.RISK_CONTROL) {
+                            TaskCommon.noteRiskControl(tag);
+                        }
+                        Log.i(tag + ".doTask.signup", GreenFinanceResultPolicy.descOf(jo));
+                        if (GreenFinanceResultPolicy.shouldStopLoop(signupOutcome)) {
+                            return;
+                        }
                         continue;
                     }
                 }
                 if ("SIGNUP_COMPLETE".equals(status) || "NONE_SIGNUP".equals(status)) {
                     //已报名，待完成，去完成
-                    s = taskTrigger(taskId, "send", appletId);
+                    s = taskTrigger(appletId, "send", taskId);
                     jo = new JSONObject(s);
-                    if (!jo.optBoolean("success")) {
-                        Log.i(tag + ".doTask.send", jo.optString("resultDesc"));
+                    GreenFinanceResultPolicy.Outcome sendOutcome = GreenFinanceResultPolicy.classify(jo);
+                    if (!GreenFinanceResultPolicy.isSuccessLike(sendOutcome)) {
+                        if (sendOutcome == GreenFinanceResultPolicy.Outcome.RISK_CONTROL) {
+                            TaskCommon.noteRiskControl(tag);
+                        }
+                        Log.i(tag + ".doTask.send", GreenFinanceResultPolicy.descOf(jo));
+                        if (GreenFinanceResultPolicy.shouldStopLoop(sendOutcome)) {
+                            return;
+                        }
                         continue;
                     }
                 } else if (!"TO_RECEIVE".equals(status)) {
