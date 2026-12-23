@@ -48,6 +48,22 @@ public final class CloudBackupPolicy {
         return Math.max(parsed, 0);
     }
 
+    /**
+     * 远端目录只填相对路径。
+     * <p>粘贴完整地址会被当成相对路径拼到地址后面（{@code /dav/https:/host/...}），
+     * 结果 MKCOL 能过、PUT 却 404，报错还看不出原因。
+     */
+    public static String remoteDirError(String dir) {
+        if (dir == null) return null;
+        String value = dir.trim();
+        if (value.isEmpty()) return null;
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return "远端目录只需填相对路径（如 backup），不要填完整地址";
+        }
+        return null;
+    }
+
     public static String saveFailedToast() {
         return "「云端备份配置」保存失败，请检查存储权限";
     }
@@ -58,6 +74,43 @@ public final class CloudBackupPolicy {
 
     public static String connectionToast(String error) {
         return error == null ? "连接成功，目录可用" : "连接失败：" + error;
+    }
+
+    /**
+     * 远端目录复核失败。
+     * <p>「测试连接」只证明根地址与账号可用；部分服务端不接受 MKCOL（返回 405）却不报错，
+     * 目录其实没建出来，随后的 PUT 就只剩一个没有上下文的 404。这里给出可执行的提示。
+     */
+    public static String dirUnavailableMessage(String dir, int code) {
+        String path = dir == null || dir.isEmpty() ? "根目录" : "「" + dir + "」";
+        String hint;
+        if (code == 404) {
+            hint = "目录不存在，请先在 WebDAV 里手动创建该目录";
+        } else if (code == 401 || code == 403) {
+            hint = "账号没有该目录的写权限";
+        } else if (code == 405 || code == 409) {
+            hint = "服务器不允许自动创建目录，请先手动创建";
+        } else {
+            hint = "请检查地址与目录配置";
+        }
+        return "远端" + path + "不可用（HTTP " + code + "）：" + hint;
+    }
+
+    /** 上传失败：把常见状态码翻译成能直接照做的提示。 */
+    public static String uploadFailedMessage(int code) {
+        String hint;
+        if (code == 404) {
+            hint = "远端目录不存在或路径被服务端拒绝";
+        } else if (code == 401 || code == 403) {
+            hint = "账号无写权限";
+        } else if (code == 409) {
+            hint = "上级目录不存在";
+        } else if (code == 507) {
+            hint = "云端空间不足";
+        } else {
+            hint = "请稍后重试或检查服务器配置";
+        }
+        return "上传失败：" + code + "（" + hint + "）";
     }
 
     public static String savedText() {

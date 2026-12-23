@@ -23,6 +23,8 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 
+import io.github.daqinshihuang.sesame.ui.settings.CloudBackupPolicy;
+
 /**
  * 极简 WebDAV 客户端：只覆盖云备份需要的 MKCOL / PUT / PROPFIND / DELETE。
  * <p>坚果云、AList、自建 WebDAV 都按 RFC 4918 实现，这些方法足够。
@@ -109,10 +111,12 @@ public final class WebDavClient {
         }
     }
 
-    /** 逐级创建目录；已存在（405）视为成功 */
+    /** 逐级创建目录；已存在（405）视为成功，最后必须复核目录真的可用 */
     public void ensureDirectory(String relativeDir) throws IOException {
         String path = trimSlashes(relativeDir);
         if (path.isEmpty()) {
+            // 没有远端子目录时，PUT 直接落在根目录上：先确认根目录可用
+            verify();
             return;
         }
         StringBuilder current = new StringBuilder();
@@ -125,6 +129,32 @@ public final class WebDavClient {
             }
             current.append(segment);
             mkcol(current.toString());
+        }
+        // MKCOL 返回 405/3xx 时无法确认目录真的建好（部分服务端根本不支持 MKCOL），
+        // 不在这里复核的话，后面 PUT 只会得到一个没有上下文的「上传失败：404」。
+        verifyDirectory(path);
+    }
+
+    /** 目录是否可用：对目标目录发一次 Depth:0 的 PROPFIND，不存在会得到 404 */
+    private void verifyDirectory(String relative) throws IOException {
+        Request request = new Request.Builder()
+                .url(urlFor(relative))
+                .method("PROPFIND", RequestBody.create(PROPFIND_BODY, XML))
+                .header("Depth", "0")
+                .header("Authorization", authorizationOrEmpty())
+                .build();
+        try (Response response = client.newCall(request).execute()) {
+            checkAuth(response);
+            int code = response.code();
+            if (code == 200 || code == 207) {
+                return;
+            }
+            // 少数精简实现不支持对目录 PROPFIND：无法复核时按原行为放行，不阻断上传
+            if (code == 405 || code == 501) {
+                Log.debug(TAG + " 目录复核不支持 PROPFIND(" + code + ")，跳过: " + relative);
+                return;
+            }
+            throw new IOException(CloudBackupPolicy.dirUnavailableMessage(relative, code));
         }
     }
 
@@ -158,7 +188,7 @@ public final class WebDavClient {
         try (Response response = client.newCall(request).execute()) {
             checkAuth(response);
             if (!response.isSuccessful()) {
-                throw new IOException("上传失败：" + response.code());
+                throw new IOException(CloudBackupPolicy.uploadFailedMessage(response.code()));
             }
         }
     }

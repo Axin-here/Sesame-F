@@ -74,4 +74,33 @@ public class CloudBackupPolicyTest {
         assertEquals("请先填写 WebDAV 地址", CloudBackupPolicy.noUrlToast());
         assertEquals("已保存", CloudBackupPolicy.savedText());
     }
+
+    @Test
+    public void remoteDirMustBeRelative() {
+        assertNull(CloudBackupPolicy.remoteDirError(""));
+        assertNull(CloudBackupPolicy.remoteDirError(null));
+        assertNull(CloudBackupPolicy.remoteDirError("backup"));
+        assertNull(CloudBackupPolicy.remoteDirError("backup/sub"));
+        assertEquals("远端目录只需填相对路径（如 backup），不要填完整地址",
+                CloudBackupPolicy.remoteDirError("https://dav.example.com/dav/backup"));
+        assertEquals("远端目录只需填相对路径（如 backup），不要填完整地址",
+                CloudBackupPolicy.remoteDirError("  HTTP://dav.example.com/backup "));
+    }
+
+    @Test
+    public void dirUnavailableMessageExplainsStatus() {
+        assertEquals("远端「备份」不可用（HTTP 404）：目录不存在，请先在 WebDAV 里手动创建该目录",
+                CloudBackupPolicy.dirUnavailableMessage("备份", 404));
+        assertEquals("远端根目录不可用（HTTP 403）：账号没有该目录的写权限",
+                CloudBackupPolicy.dirUnavailableMessage("", 403));
+        assertEquals("远端「a」不可用（HTTP 405）：服务器不允许自动创建目录，请先手动创建",
+                CloudBackupPolicy.dirUnavailableMessage("a", 405));
+    }
+
+    @Test
+    public void uploadFailedMessageKeepsCodeAndHint() {
+        assertEquals("上传失败：404（远端目录不存在或路径被服务端拒绝）", CloudBackupPolicy.uploadFailedMessage(404));
+        assertEquals("上传失败：409（上级目录不存在）", CloudBackupPolicy.uploadFailedMessage(409));
+        assertEquals("上传失败：507（云端空间不足）", CloudBackupPolicy.uploadFailedMessage(507));
+    }
 }

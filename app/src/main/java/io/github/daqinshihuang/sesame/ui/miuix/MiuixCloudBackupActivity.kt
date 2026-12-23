@@ -161,6 +161,10 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
             ToastUtil.show(context, urlError)
             return false
         }
+        CloudBackupPolicy.remoteDirError(remoteDir)?.let {
+            ToastUtil.show(context, it)
+            return false
+        }
         val timeText = dailyTime.trim()
         val normalized = CloudBackupScheduler.normalizeDailyTimeText(timeText)
         val timeError = CloudBackupPolicy.timeError(enabled, scheduledEnabled, normalized)
