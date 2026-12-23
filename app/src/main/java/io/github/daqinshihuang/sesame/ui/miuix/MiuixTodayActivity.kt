@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.daqinshihuang.sesame.ui.settings.TodayStatusPolicy
 import io.github.daqinshihuang.sesame.util.TodayReportClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,6 +45,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,6 +80,8 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
         if (loading || clearing) {
             return
         }
+        // 开始新一轮拉取时先清掉旧错误，避免刷新期间仍挂着上次的「宿主未响应」
+        error = null
         loading = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -97,6 +101,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
         if (loading || clearing) {
             return
         }
+        error = null
         clearing = true
         scope.launch {
             val clearError = withContext(Dispatchers.IO) {
@@ -128,7 +133,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                     IconButton(onClick = { refreshAndClearCooldowns() }) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
-                            contentDescription = if (loading || clearing) "清除接口冷却并刷新中" else "清除接口冷却并刷新",
+                            contentDescription = TodayStatusPolicy.refreshDescription(loading || clearing),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -145,18 +150,34 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            SmallTitle(text = "状态·" + statusTitle(report, error, loading))
+            SmallTitle(
+                text = "状态·" + TodayStatusPolicy.statusTitle(
+                    report != null, report?.suspended == true, report?.online == true, error, loading
+                )
+            )
             CardColumn {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
+                    // report 是委托状态，取本地快照才能智能转换
+                    val snapshot = report
                     Text(
-                        text = statusSummary(report, error, loading),
+                        text = TodayStatusPolicy.statusSummary(
+                            snapshot != null,
+                            snapshot?.version,
+                            if (snapshot != null && snapshot.generatedAt > 0) timeOf(snapshot.generatedAt) else "",
+                            error,
+                            loading
+                        ),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 12.sp
                     )
+                    if (TodayStatusPolicy.shouldShowRetry(report != null, error, loading, clearing)) {
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(text = TodayStatusPolicy.retryText(), onClick = { load() })
+                    }
                     Text(
                         text = "进入页面自动拉取一次，手动刷新点右上角",
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -297,7 +318,9 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                             CompactRow(
                                 title = emptyModulePageText(category),
                                 value = if (category == ModulePage.ALL) {
-                                    emptyHint(report, error, loading)
+                                    TodayStatusPolicy.emptyHint(
+                                        report != null, report?.online == true, error, loading
+                                    )
                                 } else {
                                     ""
                                 }
@@ -532,49 +555,6 @@ private fun cooldownSource(raw: String): String {
     val method = raw.substringBefore(" / ").substringAfterLast('.').ifBlank { raw }
     val scope = raw.substringAfter(" / ", "").substringBefore('|').trim()
     return if (scope.isBlank()) method else "$method · $scope"
-}
-
-/** 顶部状态：优先报错误，其次是限停/离线，最后才是正常 */
-private fun statusTitle(
-    report: TodayReportClient.Report?,
-    error: String?,
-    loading: Boolean
-): String = when {
-    report == null && error != null -> "宿主未响应"
-    report == null && loading -> "读取中…"
-    report == null -> "暂无数据"
-    report.suspended -> "风控限停中"
-    !report.online -> "宿主离线"
-    else -> "正常"
-}
-
-private fun statusSummary(
-    report: TodayReportClient.Report?,
-    error: String?,
-    loading: Boolean
-): String = when {
-    report == null && error != null -> "模块版本未知·$error"
-    report == null && loading -> "模块版本读取中…"
-    report == null -> "模块版本未知·请确认宿主已配对"
-    error != null -> "模块版本v${report.version.ifBlank { "未知" }}·清除或刷新失败：$error"
-    else -> buildString {
-        append("模块版本v").append(report.version.ifBlank { "未知" })
-        if (report.generatedAt > 0) {
-            append("·更新于 ").append(timeOf(report.generatedAt))
-        }
-    }
-}
-
-private fun emptyHint(
-    report: TodayReportClient.Report?,
-    error: String?,
-    loading: Boolean
-): String = when {
-    error != null && report == null -> "取不到数据，无法判断"
-    error != null -> "刷新失败，以下是上次数据"
-    loading -> "读取中…"
-    report != null && !report.online -> "宿主离线，任务未执行"
-    else -> "本次启动以来还没有模块跑过，或宿主刚重启"
 }
 
 private fun moduleSummary(module: TodayReportClient.Module): String {

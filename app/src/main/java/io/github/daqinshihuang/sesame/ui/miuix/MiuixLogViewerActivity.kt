@@ -219,11 +219,6 @@ enum class LogTab(val label: String, val types: List<LogType>) {
         fun updateOrder(order: List<LogTab>) {
             AppConfig.INSTANCE.logTabOrder = (order + entries).distinct().joinToString(",") { it.name }
         }
-
-        fun saveOrder(order: List<LogTab>) {
-            updateOrder(order)
-            AppConfig.save()
-        }
     }
 }
 
