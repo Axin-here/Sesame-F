@@ -48,6 +48,7 @@ import io.github.daqinshihuang.sesame.util.compat.XC_MethodReplacement;
 import io.github.daqinshihuang.sesame.BuildConfig;
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.ui.settings.BlacklistResetPolicy;
+import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
@@ -297,7 +298,9 @@ public class ApplicationHook {
                     ModelTask.stopAllTask();
                     // 任务停止后把当前账号的内存配置落盘，保证切完号后 UI 从磁盘读到的是最新配置
                     try {
-                        ConfigV2.save(UserIdMap.getCurrentUid(), false);
+                        if (!ConfigSaveResultPolicy.isSaved(ConfigV2.save(UserIdMap.getCurrentUid(), false))) {
+                            Log.record(ConfigSaveResultPolicy.switchSaveFailedText());
+                        }
                     } catch (Throwable t) {
                         Log.printStackTrace(TAG + "#切号前保存配置失败", t);
                     }

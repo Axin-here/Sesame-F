@@ -10,6 +10,7 @@ import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
+import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelField;
 
@@ -424,8 +425,10 @@ public class Status {
                 if (wateredFriendField != null) {
                     wateredFriendField.setObjectValue(configWateredFriendList);
                     String currentUid = UserIdMap.getCurrentUid();
-                    ConfigV2.save(currentUid, true);
-                    Log.forest("填入被水🍯完成新增" + addedCount + "个更新" + updatedCount + "个清除" + removedCount + "个");
+                    boolean saved = ConfigSaveResultPolicy.isSaved(ConfigV2.save(currentUid, true));
+                    Log.forest(saved
+                            ? "填入被水🍯完成新增" + addedCount + "个更新" + updatedCount + "个清除" + removedCount + "个"
+                            : ConfigSaveResultPolicy.wateredListSaveFailedText());
                 }
             }
         } catch (Exception e) {

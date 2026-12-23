@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 
 import io.github.daqinshihuang.sesame.data.ViewAppInfo;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
+import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
@@ -175,8 +176,10 @@ public class FriendCleanupModel extends ModelTask {
             if (!wasDryRun) {
                 // 真正执行过一轮删除后自动回到预演，避免下一轮继续误删；下次要删除需手动关闭
                 dryRun.setValue(true);
-                ConfigV2.save(runUid, false);
-                Log.record("好友清理：仅预演开关已自动打开（本轮执行完删除）");
+                boolean saved = ConfigSaveResultPolicy.isSaved(ConfigV2.save(runUid, false));
+                Log.record(saved
+                        ? "好友清理：仅预演开关已自动打开（本轮执行完删除）"
+                        : ConfigSaveResultPolicy.friendCleanupSaveFailedText());
             }
         } catch (io.github.daqinshihuang.sesame.util.TaskCancelledException e) {
             throw e;

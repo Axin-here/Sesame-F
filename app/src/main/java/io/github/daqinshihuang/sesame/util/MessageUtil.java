@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.daqinshihuang.sesame.data.ConfigV2;
+import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
@@ -1127,8 +1128,8 @@ public class MessageUtil {
                 changed = true;
             }
             AutoBlackListMap.save();
-            if (changed) {
-                ConfigV2.save(UserIdMap.getCurrentUid(), false);
+            if (changed && !ConfigSaveResultPolicy.isSaved(ConfigV2.save(UserIdMap.getCurrentUid(), false))) {
+                Log.err(TAG, ConfigSaveResultPolicy.expiredBlacklistSaveFailedText(), null);
             }
         } catch (Throwable t) {
             Log.err(TAG, "sweepExpiredBlackList err:", t);
@@ -1202,8 +1203,8 @@ public class MessageUtil {
                     }
                 }
             }
-            if (changed) {
-                ConfigV2.save(UserIdMap.getCurrentUid(), false);
+            if (changed && !ConfigSaveResultPolicy.isSaved(ConfigV2.save(UserIdMap.getCurrentUid(), false))) {
+                Log.err(TAG, ConfigSaveResultPolicy.releasedDefaultsSaveFailedText(), null);
             }
         } catch (Throwable t) {
             Log.err(TAG, "sweepReleasedDefaults err:", t);
