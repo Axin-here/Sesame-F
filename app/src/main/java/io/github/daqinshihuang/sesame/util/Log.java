@@ -307,7 +307,12 @@ public class Log {
      * 一次线性扫描替代原先逐条 {@code contains}，语义与基线逐条等价（关键字表已逐项核对）。
      */
     public static boolean isRecordNoise(String s) {
-        return LogNoisePolicy.isNoise(s);
+        try {
+            return LogNoisePolicy.isNoise(s);
+        } catch (Throwable t) {
+            // 自动机初始化/判定异常时按「噪声」处理：宁可总记录少写一条，也不让日志链路崩掉
+            return true;
+        }
     }
 
     /** 只写运行日志，不复制到总记录或模块分类。 */
@@ -450,7 +455,12 @@ public class Log {
      * 并补齐 {@code token=xxx} / {@code Authorization: Bearer} / {@code Cookie:} 三种裸头形态。
      */
     private static String maskSensitive(String msg) {
-        return LogRedactor.mask(msg);
+        try {
+            return LogRedactor.mask(msg);
+        } catch (Throwable t) {
+            // 脱敏失败宁可原样落盘，也不让打日志的动作抛出异常
+            return msg;
+        }
     }
 
     private static String withUser(String msg) {
@@ -907,7 +917,11 @@ public class Log {
          */
         private void adoptLatestSegment() {
             try {
-                File[] files = FileUtil.LOG_DIRECTORY_FILE.listFiles();
+                File dir = FileUtil.LOG_DIRECTORY_FILE;
+                if (dir == null) {
+                    return;
+                }
+                File[] files = dir.listFiles();
                 if (files == null) {
                     return;
                 }
@@ -948,13 +962,18 @@ public class Log {
 
         @Override
         public synchronized String generateFileName(int logLevel, long timestamp) {
+            // 目录可能在运行期被重置（切存储/清数据）：取一次局部变量并判空，
+            // 否则 new File(null, name) 会 NPE 并把异常抛进 XLog 的后台写线程
+            final File dir = FileUtil.LOG_DIRECTORY_FILE;
+            if (dir == null) {
+                return currentName;
+            }
             // 存在性与大小探测合并到同一个 2 秒窗口：原先每条日志都要 stat 一次当前分段
             boolean probe = LogSegmentPolicy.probeDue(timestamp, lastProbeAt);
             if (probe) {
                 lastProbeAt = timestamp;
                 // 当前指向的分段若已被清理（clearLog 删除），先作废再重新沿用
-                if (currentName != null
-                        && !new File(FileUtil.LOG_DIRECTORY_FILE, currentName).exists()) {
+                if (currentName != null && !new File(dir, currentName).exists()) {
                     currentName = null;
                     segmentStart = 0L;
                 }
@@ -966,8 +985,7 @@ public class Log {
             }
             boolean roll = currentName == null
                     || LogSegmentPolicy.timeRoll(segmentStart, timestamp)
-                    || (probe && LogSegmentPolicy.sizeRoll(
-                            new File(FileUtil.LOG_DIRECTORY_FILE, currentName).length()));
+                    || (probe && LogSegmentPolicy.sizeRoll(new File(dir, currentName).length()));
             if (roll) {
                 // 同一毫秒内连续切段时 +1ms，保证文件名不重复且仍按时间递增
                 segmentStart = LogSegmentPolicy.rollStart(currentName != null, segmentStart, timestamp);
