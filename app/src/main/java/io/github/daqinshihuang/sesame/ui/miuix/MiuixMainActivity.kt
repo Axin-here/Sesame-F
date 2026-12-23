@@ -479,6 +479,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
         val serial = "账号" + UserIdMap.getAccountIndex(uid)
         val name = UserIdMap.get(uid)?.showName?.trim().takeUnless { it.isNullOrEmpty() }
             ?: UserIdMap.getMaskName(uid)?.trim().orEmpty()
+        val showNumber = getSharedPreferences("config_account_display", Context.MODE_PRIVATE)
+            .getBoolean("show_number", true)
+        if (!showNumber) return if (name.isEmpty() || name == serial) "未命名账号" else name
         return if (name.isEmpty() || name == serial) serial else "$name · $serial"
     }
 
@@ -1515,7 +1518,8 @@ internal class AccountDisplaySettings(context: Context) {
 @Composable
 internal fun AccountDisplayDialog(
     settings: AccountDisplaySettings,
-    items: List<Triple<String?, String, String?>>
+    items: List<Triple<String?, String, String?>>,
+    onDisplayChanged: () -> Unit = {}
 ) {
     Dialog(onDismissRequest = { settings.editing = false }) {
         GlassDialogCard(contentPadding = PaddingValues(vertical = 10.dp)) {
@@ -1523,7 +1527,7 @@ internal fun AccountDisplayDialog(
                 Text("账号显示设置", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onBackground)
                 SwitchPreference(title = "显示账号编号", checked = settings.showNumber,
-                    onCheckedChange = settings::changeNumberVisibility)
+                    onCheckedChange = { show -> settings.changeNumberVisibility(show); onDisplayChanged() })
                 SwitchPreference(
                     title = "显示主号和小号",
                     summary = "关闭后隐藏配置页和日志中的标记，保留主号选择",
@@ -1538,7 +1542,7 @@ internal fun AccountDisplayDialog(
                     items.forEach { (uid, title, summary) ->
                         if (uid != null) RadioButtonPreference(
                             title = title, summary = summary, selected = uid == settings.primaryUid,
-                            onClick = { settings.choosePrimary(uid) })
+                            onClick = { settings.choosePrimary(uid); onDisplayChanged() })
                     }
                 }
                 Text("完成", color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
@@ -1591,7 +1595,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
         Triple(uid, title, if (uid == null || summary == null) summary else
             NativeTabPolicy.displaySummary(summary, display.showNumber, uid, primary?.first))
     }
-    if (display.editing) AccountDisplayDialog(display, items)
+    if (display.editing) AccountDisplayDialog(display, items) { activity.refreshStatistics() }
 
     // 删除确认：只有点了左滑露出的「删除」才弹，避免误触不可恢复操作
     var pendingDelete by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
