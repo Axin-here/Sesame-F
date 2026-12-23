@@ -91,6 +91,7 @@ import io.github.daqinshihuang.sesame.ui.settings.SettingSavePolicy
 import io.github.daqinshihuang.sesame.ui.settings.FieldActionPolicy
 import io.github.daqinshihuang.sesame.ui.settings.IntegerFieldPolicy
 import io.github.daqinshihuang.sesame.ui.settings.ReadTextPolicy
+import io.github.daqinshihuang.sesame.ui.settings.NativeTabPolicy
 import io.github.daqinshihuang.sesame.ui.settings.SearchResultPolicy
 import io.github.daqinshihuang.sesame.ui.settings.TimeFieldPolicy
 import java.text.SimpleDateFormat
@@ -121,6 +122,8 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
 
     /** 后台加载完成标记：置 true 触发界面重组（主线程先出加载态，避免进页面卡顿） */
     internal var configLoaded by mutableStateOf(false)
+    internal var accountHeader: Pair<String, String>? = null
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,6 +143,14 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
             try {
                 Model.ensureInitAllModel()
                 ConfigPreload.prepare(userId)
+                val uid = userId
+                if (!uid.isNullOrBlank() && !ConfigV2.isGlobalPage(uid)) {
+                    val self = UserIdMap.peekSelf(uid)
+                    val saved = io.github.daqinshihuang.sesame.data.AccountSwitchConfig
+                        .getAccountSwitchAccounts().firstOrNull { it.uid == uid }
+                    accountHeader = NativeTabPolicy.displayLabel(self?.nickName, saved?.name, uid) to
+                        NativeTabPolicy.maskedLogin(saved?.loginId, self?.account)
+                }
             } catch (t: Throwable) {
                 ok = false
                 Log.printStackTrace(t)
@@ -578,7 +589,12 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 )
             } else {
                 LogTopBar(
-                    title = if (ConfigV2.isGlobalPage(userId)) "全局配置" else "配置设置",
+                    title = activity.accountHeader?.first ?: when {
+                        ConfigV2.isGlobalPage(userId) -> "全局配置"
+                        userId.isNullOrBlank() -> "默认配置"
+                        else -> "配置设置"
+                    },
+                    subtitle = activity.accountHeader?.second,
                     onBack = { activity.saveAndFinish() },
                     onImport = {
                         if (ImportExportPolicy.shouldWarnImport(ConfigV2.hasFieldChanges())) {

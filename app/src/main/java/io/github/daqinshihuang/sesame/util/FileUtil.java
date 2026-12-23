@@ -1271,7 +1271,7 @@ public class FileUtil {
      */
     public static List<File> getLogFiles(String prefix) {
         List<File> result = new ArrayList<>();
-        File[] files = LOG_DIRECTORY_FILE.listFiles();
+        File[] files = RuntimeLogs.list(LOG_DIRECTORY_FILE);
         if (files == null) {
             return result;
         }
@@ -1282,7 +1282,7 @@ public class FileUtil {
                 result.add(file);
             }
         }
-        result.sort(Comparator.comparing(File::getName));
+        result.sort(Comparator.comparing(f -> RuntimeLogs.chronological(f.getName())));
         return result;
     }
 
@@ -1292,7 +1292,7 @@ public class FileUtil {
         return files.isEmpty() ? null : files.get(files.size() - 1);
     }
     public static void clearLog() {
-        File[] files = LOG_DIRECTORY_FILE.listFiles();
+        File[] files = RuntimeLogs.list(LOG_DIRECTORY_FILE);
         if (files == null) {
             return;
         }
@@ -1318,7 +1318,7 @@ public class FileUtil {
             }
             // 分段名 forest.20261208-201012.345.log / 旧名 forest.2026-12-08.log：
             // 日期在第一个点之后。此前误把前缀当日期解析，导致所有非当天日志被直接删除
-            Date fileDate = parseLogFileDate(file.getName());
+            Date fileDate = parseLogFileDate(RuntimeLogs.chronological(file.getName()));
             if (fileDate == null || fileDate.getTime() >= cutoffMillis) {
                 // 解析不出日期的一律不删，避免误删同目录的其它文件
                 continue;
@@ -1683,7 +1683,7 @@ public class FileUtil {
      */
     public static void clearLog(String logName) {
         try {
-            File[] files = LOG_DIRECTORY_FILE.listFiles();
+            File[] files = RuntimeLogs.list(LOG_DIRECTORY_FILE);
             if (files == null) {
                 return;
             }
