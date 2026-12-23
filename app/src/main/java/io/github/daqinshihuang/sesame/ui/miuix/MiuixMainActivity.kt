@@ -1630,7 +1630,9 @@ fun ConfigTab(activity: MiuixMainActivity) {
     var draggingUid by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
     var draggingMoved by remember { mutableStateOf(false) }
-    var accountRowHeightPx by remember { mutableFloatStateOf(0f) }
+    // 与切号顺序页一致使用固定行高，避免不同摘要高度让拖动阈值不断变化
+    val accountRowHeight = 76.dp
+    val accountRowHeightPx = with(LocalDensity.current) { accountRowHeight.toPx() }
 
     /** 松手后落盘：按当前显示顺序重排账号列表并重编 1..N，首页数据统计随之同步。 */
     fun persistAccountOrder() {
@@ -1653,6 +1655,16 @@ fun ConfigTab(activity: MiuixMainActivity) {
         }
         // 成败都按磁盘重扫一次：成功取到新编号，失败回到原顺序
         refreshKey++
+    }
+
+    /** 松手和手势被取消都保留最后一次有效顺序，避免切页后回退。 */
+    fun finishAccountDrag() {
+        draggingUid = null
+        dragDelta = 0f
+        if (draggingMoved) {
+            draggingMoved = false
+            persistAccountOrder()
+        }
     }
 
     // 删除确认：只有点了左滑露出的「删除」才弹，避免误触不可恢复操作
@@ -1702,8 +1714,10 @@ fun ConfigTab(activity: MiuixMainActivity) {
                 // 「默认」不是账号，只提供进入配置
                 ArrowPreference(title = title, summary = summary, onClick = openSettings)
             } else {
+                // key 必须同时包住 pointerInput 与整行：换位只移动这个 UID 的组合，不重启手势
+                key(userId) {
                 val isDragging = draggingUid == userId
-                val dragModifier = Modifier.pointerInput(userId, items.size, refreshKey) {
+                val dragModifier = Modifier.pointerInput(userId, items.size) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = {
                             draggingUid = userId
@@ -1729,23 +1743,11 @@ fun ConfigTab(activity: MiuixMainActivity) {
                                 draggingMoved = true
                             }
                         },
-                        onDragEnd = {
-                            draggingUid = null
-                            dragDelta = 0f
-                            if (draggingMoved) {
-                                draggingMoved = false
-                                persistAccountOrder()
-                            }
-                        },
-                        onDragCancel = {
-                            draggingUid = null
-                            dragDelta = 0f
-                            draggingMoved = false
-                        }
+                        onDragEnd = { finishAccountDrag() },
+                        onDragCancel = { finishAccountDrag() }
                     )
                 }
-                key(userId) {
-                    SwipeRevealRow(
+                SwipeRevealRow(
                         rowKey = userId,
                         revealedKey = revealedUid,
                         onRevealChange = { revealedUid = it },
@@ -1759,7 +1761,8 @@ fun ConfigTab(activity: MiuixMainActivity) {
                             }
                         },
                         modifier = Modifier
-                            .onSizeChanged { if (it.height > 0) accountRowHeightPx = it.height.toFloat() }
+                            .fillMaxWidth()
+                            .height(accountRowHeight)
                             .zIndex(if (isDragging) 1f else 0f)
                             .graphicsLayer {
                                 translationY = if (isDragging) dragDelta else 0f
