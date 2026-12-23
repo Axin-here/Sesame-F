@@ -106,12 +106,7 @@ public class GameCenter {
                 return doP2eDrawGold();
             }
         });
-        // 赚现金提现：按需求暂停，不自动提交
-        // allHandled &= step("p2eCashExchange", new Step() {
-        //     public boolean run() {
-        //         return doP2eCashExchange();
-        //     }
-        // });
+        // 零点兑换由独立定时器处理，普通任务不触发。
         if (allHandled) {
             Status.flagToday(FLAG_GAME_CENTER_DONE);
             Log.i("游戏中心🎮[全部处理完成]");
@@ -1024,7 +1019,7 @@ public class GameCenter {
 
     // ------------------------------------------------------------- 7. 赚现金提现
 
-    private static boolean doP2eCashExchange() {
+    public static synchronized boolean runMidnightCash(java.util.function.BooleanSupplier claim) {
         JSONObject home = json(GameCenterRpcCall.queryP2eHomePage());
         if (!ok(home)) {
             return p2eFailure("赚现金提现前状态查询", home);
@@ -1065,7 +1060,7 @@ public class GameCenter {
         long balance = asset == null ? -1 : parseLong(asset.optString("goldAmount", ""));
         JSONObject confirm = prize.optJSONObject("confirmPopup");
         long need = confirm == null ? -1 : parseLong(confirm.optString("consumeGold", ""));
-        if (balance < 0 || need < 0) {
+        if (balance < 0 || need <= 0) {
             Log.i("游戏中心🎮[赚现金提现]#服务端余额或门槛字段缺失");
             return false;
         }
@@ -1075,6 +1070,10 @@ public class GameCenter {
         }
         if (!hasExchangeContract(prize)) {
             Log.i("游戏中心🎮[赚现金提现]#服务端缺少动态提交参数");
+            return false;
+        }
+        if (!claim.getAsBoolean()) {
+            Log.i("游戏中心🎮[零点兑换]#账号、时段或记录状态变化，已取消");
             return false;
         }
         JSONObject exchange = json(GameCenterRpcCall.doP2eGoldExchangePrize(prize));
