@@ -11,6 +11,13 @@ import org.junit.Test;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 
 public class ConfigV2MigrationTest {
+    @org.junit.Test public void existingResponsesUrlRespectsExplicitChoice() {
+        String old = "{\"modelFieldsMap\":{\"AnswerAI\":{\"customAIUrl\":{\"value\":\"http://localhost:8000/v1/responses/?a=1\"}}}}";
+        String updated = ConfigV2.migrateAiProtocol(old);
+        org.junit.Assert.assertTrue(updated.contains("\"customAIProtocol\":{\"value\":1}"));
+        String manual = updated.replace("\"value\":1", "\"value\":0");
+        org.junit.Assert.assertEquals(manual, ConfigV2.migrateAiProtocol(manual));
+    }
 
     private final ObjectMapper mapper = new ObjectMapper();
 

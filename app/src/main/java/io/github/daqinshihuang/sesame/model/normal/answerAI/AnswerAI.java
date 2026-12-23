@@ -74,12 +74,14 @@ public class AnswerAI extends Model {
     private static volatile GeminiAI geminiAI;
     private static volatile int aiProviderChoice = AIProvider.CUSTOM;
 
-    private final StringModelField customAIUrl = new StringModelField("customAIUrl", "自定义AI | 接口地址(根地址,如/v1)", "");
+    private final StringModelField customAIUrl = new StringModelField("customAIUrl", "自定义AI | 接口地址（支持本地中转）", "");
+    private final ChoiceModelField customAIProtocol = new ChoiceModelField("customAIProtocol", "自定义AI | 接口类型",
+            0, new String[]{"Chat Completions", "Responses"});
     private final StringModelField customAIModel = new StringModelField("customAIModel", "自定义AI | 模型名", "");
-    private final StringModelField customAIKey = new StringModelField("customAIKey", "自定义AI | 令牌", "");
+    private final StringModelField customAIKey = new StringModelField("customAIKey", "自定义AI | 令牌（本地免鉴权可留空）", "");
     private final IntegerModelField customAIMaxTokens = new IntegerModelField("customAIMaxTokens", "自定义AI | 输出Token上限(0=不发)", 1024, 0, 8192);
     private final ReadOnlyTextModelField customAITestTip = new ReadOnlyTextModelField("customAITestTip",
-            "自定义AI | 使用提示", "可在「设置-功能-AI 助手」测试连接；优先使用 HTTPS，填错时答题退回题库或首个选项");
+            "自定义AI | 使用提示", "本机示例 http://127.0.0.1:3000/v1，在「接口类型」选择 Chat Completions 或 Responses，无需切换地址。电脑中转请用电脑局域网 IP，可在「AI 助手」测试连接。");
     private final ChoiceModelField aiProvider = new ChoiceModelField("aiProvider", "AI | 提供商", AIProvider.CUSTOM, AIProvider.nickNames);
     private final StringModelField tongyiToken = new StringModelField("tongyiToken", "通义千问 | 令牌(DashScope API Key)", "");
     private final StringModelField geminiToken = new StringModelField("geminiToken", "Gemini | 令牌(API Key)", "");
@@ -95,6 +97,7 @@ public class AnswerAI extends Model {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(customAIUrl);
+        modelFields.addField(customAIProtocol);
         modelFields.addField(customAIModel);
         modelFields.addField(customAIKey);
         modelFields.addField(customAIMaxTokens);
@@ -109,7 +112,7 @@ public class AnswerAI extends Model {
     public void boot(ClassLoader classLoader) {
         enable = getEnableField().getValue();
         aiProviderChoice = aiProvider.getValue();
-        customAI = new CustomAI(customAIUrl.getValue(), customAIModel.getValue(), customAIKey.getValue(), customAIMaxTokens.getValue());
+        customAI = new CustomAI(customAIUrl.getValue(), customAIModel.getValue(), customAIKey.getValue(), customAIMaxTokens.getValue(), customAIProtocol.getValue());
         if (!customAI.isConfigured()) {
             customAI = null;
         }
@@ -159,7 +162,7 @@ public class AnswerAI extends Model {
                 case AIProvider.CUSTOM:
                 default:
                     CustomAI ai = new CustomAI(model.customAIUrl.getValue(), model.customAIModel.getValue(),
-                            model.customAIKey.getValue(), model.customAIMaxTokens.getValue());
+                            model.customAIKey.getValue(), model.customAIMaxTokens.getValue(), model.customAIProtocol.getValue());
                     return ai.isConfigured() ? ai : null;
             }
         } catch (Throwable t) {
@@ -228,7 +231,7 @@ public class AnswerAI extends Model {
 
     private static String testConnection(AnswerAIInterface ai) {
         if (ai == null) {
-            return "AI 尚未配置：请先填写当前提供商所需的地址、模型名与令牌。";
+            return "AI 尚未配置：请检查接口地址、模型名和令牌。本地免鉴权服务可留空令牌。";
         }
         String result = request(ai, AI_TEST_PROMPT);
         if (result.trim().isEmpty()) {
