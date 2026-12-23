@@ -383,7 +383,7 @@ public final class AccountSwitchConfig {
             }
             String uid = item.getUid() == null ? null : item.getUid().trim();
             String groupCode = item.getGroupCode() == null ? null : item.getGroupCode().trim();
-            if (!isValidUid(uid) || StringUtil.isEmpty(groupCode)) {
+            if (!StringUtil.isValidUid(uid) || StringUtil.isEmpty(groupCode)) {
                 continue;
             }
             List<String> times = normalizeScheduleTimes(item.getTimes());
@@ -566,13 +566,13 @@ public final class AccountSwitchConfig {
         Snapshot snapshot = readFresh();
         LinkedHashMap<String, Account> merged = new LinkedHashMap<>();
         for (Account account : snapshot.getAccountSwitchAccounts()) {
-            if (account != null && isValidUid(account.getUid())) {
+            if (account != null && StringUtil.isValidUid(account.getUid())) {
                 merged.put(account.getUid(), account);
             }
         }
         boolean changed = false;
         for (Account host : hostAccounts) {
-            if (host == null || !isValidUid(host.getUid())) {
+            if (host == null || !StringUtil.isValidUid(host.getUid())) {
                 continue;
             }
             Account existing = merged.get(host.getUid());
@@ -845,7 +845,7 @@ public final class AccountSwitchConfig {
                     continue;
                 }
                 String uid = account.getUid() == null ? null : account.getUid().trim();
-                if (!isValidUid(uid) || unique.containsKey(uid)) {
+                if (!StringUtil.isValidUid(uid) || unique.containsKey(uid)) {
                     continue;
                 }
                 String loginId = StringUtil.isEmpty(account.getLoginId())
@@ -858,22 +858,6 @@ public final class AccountSwitchConfig {
         return new ArrayList<>(unique.values());
     }
 
-    private static boolean isValidUid(String uid) {
-        if (StringUtil.isEmpty(uid) || uid.length() > 128) {
-            return false;
-        }
-        for (int i = 0; i < uid.length(); i++) {
-            char c = uid.charAt(i);
-            boolean valid = (c >= '0' && c <= '9')
-                    || (c >= 'a' && c <= 'z')
-                    || (c >= 'A' && c <= 'Z')
-                    || c == '_' || c == '@' || c == '.' || c == '+' || c == ':' || c == '-';
-            if (!valid) {
-                return false;
-            }
-        }
-        return true;
-    }
 
     private static int clampMinutes(int minutes) {
         if (minutes < 0) {

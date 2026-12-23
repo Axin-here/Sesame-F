@@ -22,6 +22,7 @@ import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 
 /**
  * 游戏中心「赚现金任务」里各小游戏厂商的进度上报适配。
@@ -1690,7 +1691,7 @@ public class GameCenterMiniGameReporter {
             }
             int code = connection.getResponseCode();
             InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            String text = readAll(in);
+            String text = new String(FileUtil.readAllBytes(in), java.nio.charset.StandardCharsets.UTF_8);
             if (code >= 400) {
                 return "HTTP_ERROR:" + code + " " + text;
             }
@@ -1701,24 +1702,6 @@ public class GameCenterMiniGameReporter {
             if (connection != null) {
                 connection.disconnect();
             }
-        }
-    }
-
-    private static String readAll(InputStream in) {
-        if (in == null) {
-            return "";
-        }
-        try {
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[4096];
-            int read;
-            while ((read = in.read(chunk)) != -1) {
-                buffer.write(chunk, 0, read);
-            }
-            in.close();
-            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
-        } catch (Throwable t) {
-            return "";
         }
     }
 

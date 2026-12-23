@@ -97,10 +97,10 @@ public final class FriendRecommendRpcCall {
                         continue;
                     }
                     RecUser u = new RecUser();
-                    u.userId = str(XHelpers.getObjectField(item, "userId"));
+                    u.userId = StringUtil.str(XHelpers.getObjectField(item, "userId"));
                     u.name = firstNonEmpty(
-                            str(XHelpers.getObjectField(item, "viewName")),
-                            str(XHelpers.getObjectField(item, "remark")));
+                            StringUtil.str(XHelpers.getObjectField(item, "viewName")),
+                            StringUtil.str(XHelpers.getObjectField(item, "remark")));
                     u.headImg = strNullable(XHelpers.getObjectField(item, "headImg"));
                     u.realNameStatus = strNullable(XHelpers.getObjectField(item, "realNameStatus"));
                     if (!StringUtil.isEmpty(u.userId)) {
@@ -116,9 +116,6 @@ public final class FriendRecommendRpcCall {
         return users;
     }
 
-    private static String str(Object v) {
-        return v == null ? "" : String.valueOf(v);
-    }
 
     private static String strNullable(Object v) {
         return v == null ? null : String.valueOf(v);

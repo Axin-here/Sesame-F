@@ -17,6 +17,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+import io.github.daqinshihuang.sesame.util.JsonUtil;
 
 /**
  * 包裹游历（我的快递 → 包裹游历）自动化。
@@ -204,7 +205,7 @@ public class ParcelJourney extends ModelTask {
     }
 
     private boolean doReceiveAll(int round) {
-        JSONObject response = rpc(RPC_RECEIVE_ALL, json());
+        JSONObject response = rpc(RPC_RECEIVE_ALL, JsonUtil.jsonOf());
         if (response == null) {
             return false;
         }
@@ -221,7 +222,7 @@ public class ParcelJourney extends ModelTask {
     /** 查询 parcelMap 待领取的任务裹力橙数量，查询失败返回 -1。 */
     private int queryPendingTaskRewardAmount() {
         try {
-            JSONObject response = rpc(RPC_QUERY_TASK_REWARDS, json());
+            JSONObject response = rpc(RPC_QUERY_TASK_REWARDS, JsonUtil.jsonOf());
             if (response == null || (!response.optBoolean("success") && !"S200".equals(response.optString("errorCode")))) {
                 return -1;
             }
@@ -235,7 +236,7 @@ public class ParcelJourney extends ModelTask {
     /** 查询裹力橙账户当前余额，查询失败返回 -1。 */
     private int queryPointBalance() {
         try {
-            JSONObject response = rpc(RPC_QUERY_POINT_ACCOUNT, json());
+            JSONObject response = rpc(RPC_QUERY_POINT_ACCOUNT, JsonUtil.jsonOf());
             if (response == null || (!response.optBoolean("success") && !"S200".equals(response.optString("errorCode")))) {
                 return -1;
             }
@@ -269,7 +270,7 @@ public class ParcelJourney extends ModelTask {
         int signed = 0;
         int rolls = 0;
         for (int round = 0; round < 20; round++) {
-            JSONObject latest = rpc(RPC_BOARD_QUERY_LATEST, json());
+            JSONObject latest = rpc(RPC_BOARD_QUERY_LATEST, JsonUtil.jsonOf());
             JSONObject data = latest == null ? null : latest.optJSONObject("data");
             if (data == null) {
                 // 当前没有棋盘在跑：挑金额最大的红包报名
@@ -309,7 +310,7 @@ public class ParcelJourney extends ModelTask {
             if (rollTimes <= 0) {
                 rollTimes = 1;
             }
-            JSONObject rollResp = rpc(RPC_BOARD_ROLL, json("orderId", orderId, "rollTimes", rollTimes));
+            JSONObject rollResp = rpc(RPC_BOARD_ROLL, JsonUtil.jsonOf("orderId", orderId, "rollTimes", rollTimes));
             rolls++;
             if (rollResp == null) {
                 break;
@@ -333,7 +334,7 @@ public class ParcelJourney extends ModelTask {
      * @return 报名成功返回 true
      */
     private boolean signupBestRedPacket(Set<String> handledTaskIds) {
-        JSONObject response = rpc(RPC_BOARD_LIST, json());
+        JSONObject response = rpc(RPC_BOARD_LIST, JsonUtil.jsonOf());
         if (response == null || !response.optBoolean("success")) {
             return false;
         }
@@ -373,7 +374,7 @@ public class ParcelJourney extends ModelTask {
         if (bestTaskId.isEmpty()) {
             return false;
         }
-        JSONObject signup = rpc(RPC_BOARD_SIGNUP, json("taskId", bestTaskId));
+        JSONObject signup = rpc(RPC_BOARD_SIGNUP, JsonUtil.jsonOf("taskId", bestTaskId));
         if (signup == null || !(signup.optBoolean("success") || "S200".equals(signup.optString("errorCode")))) {
             Log.i("包裹游历📦[连续向前冲]报名棋盘组#" + bestTaskId + "未成功");
             return false;
@@ -406,7 +407,7 @@ public class ParcelJourney extends ModelTask {
 
     /** 进度 100% 后领取棋盘主奖励（如 0.78 元红包），返回是否领成功 */
     private boolean grantBoardReward(String orderId) {
-        JSONObject response = rpc(RPC_BOARD_GRANT, json("orderId", orderId));
+        JSONObject response = rpc(RPC_BOARD_GRANT, JsonUtil.jsonOf("orderId", orderId));
         if (response == null) {
             return false;
         }
@@ -430,7 +431,7 @@ public class ParcelJourney extends ModelTask {
     // ------------------------------------------------------------ 攒芝麻粒任务
 
     private boolean doPromoTasks() {
-        JSONObject response = rpc(RPC_LIST, json("consultAccessFlag", true, "taskCenInfo", TASK_CEN_INFO));
+        JSONObject response = rpc(RPC_LIST, JsonUtil.jsonOf("consultAccessFlag", true, "taskCenInfo", TASK_CEN_INFO));
         if (response == null || !response.optBoolean("success")) {
             Log.i("包裹游历📦[攒芝麻粒]任务列表查询失败");
             return false;
@@ -513,7 +514,7 @@ public class ParcelJourney extends ModelTask {
     }
 
     private boolean trigger(String appletId, String stageCode) {
-        JSONObject payload = json("appletId", appletId, "retryFlag", "true", "stageCode", stageCode, "taskCenInfo", TASK_CEN_INFO);
+        JSONObject payload = JsonUtil.jsonOf("appletId", appletId, "retryFlag", "true", "stageCode", stageCode, "taskCenInfo", TASK_CEN_INFO);
         JSONObject response = rpc(RPC_TRIGGER, payload);
         if (response == null) {
             return false;
@@ -596,16 +597,6 @@ public class ParcelJourney extends ModelTask {
 
     // ------------------------------------------------------------ 工具
 
-    private JSONObject json(Object... pairs) {
-        JSONObject object = new JSONObject();
-        for (int i = 0; i + 1 < pairs.length; i += 2) {
-            try {
-                object.put(String.valueOf(pairs[i]), pairs[i + 1]);
-            } catch (JSONException ignored) {
-            }
-        }
-        return object;
-    }
 
     private JSONObject rpc(String method, JSONObject requestData) {
         try {

@@ -375,7 +375,7 @@ public class SesameSports extends ModelTask {
             JSONObject sb = s.body();
             // 注意: sign 返回的 points 是「今日签到累计获得」(basePoints + 前进加成), 不是当前余额,
             // 拿它当余额会虚高(signStatus=SIGNED 时余额根本没变)。余额一律以 refreshPoints 为准。
-            int base = sb == null ? -1 : toInt(sb.optString("basePoints"), -1);
+            int base = sb == null ? -1 : StringUtil.parseIntOrDefault(sb.optString("basePoints"), -1);
             String signStatus = sb == null ? "" : sb.optString("signStatus");
             if (base >= 0) {
                 Log.record("体育乐游记: 每日签到 " + ("SIGNED".equals(signStatus) ? "已签到" : "完成")
@@ -396,7 +396,7 @@ public class SesameSports extends ModelTask {
         } else {
             JSONObject body = r.body();
             int p = pointsOf(body);
-            int u = body == null ? unit : toInt(body.optString("singleConsumePoints"), unit);
+            int u = body == null ? unit : StringUtil.parseIntOrDefault(body.optString("singleConsumePoints"), unit);
             if (p >= 0) {
                 result = p;
             }
@@ -419,7 +419,7 @@ public class SesameSports extends ModelTask {
      * 今日签位状态, 再 {@code messi.sign.sign{activityId, periodId}} 落签。今天没签才签, 已签直接跳过。
      */
     private void claimDailySignPit() {
-        final int activityId = toInt(SesameSportsRpcCall.SIGN_ACTIVITY_DOG, -1);
+        final int activityId = StringUtil.parseIntOrDefault(SesameSportsRpcCall.SIGN_ACTIVITY_DOG, -1);
         if (activityId <= 0) {
             return;
         }
@@ -1892,7 +1892,7 @@ public class SesameSports extends ModelTask {
                 JSONObject info = body == null ? null : body.optJSONObject("userPointsInfo");
                 if (info != null) {
                     // 抓包实测: forward 返回的 points 是「本次消耗前」的余额, 所以要再扣一次 unit
-                    int before = toInt(info.optString("points"), -1);
+                    int before = StringUtil.parseIntOrDefault(info.optString("points"), -1);
                     if (before >= 0) {
                         balance = before - unit;
                     } else if (balance >= 0) {
@@ -2121,12 +2121,12 @@ public class SesameSports extends ModelTask {
         }
         JSONObject info = body.optJSONObject("userPointsInfo");
         if (info != null) {
-            int p = toInt(info.optString("points"), -1);
+            int p = StringUtil.parseIntOrDefault(info.optString("points"), -1);
             if (p >= 0) {
                 return p;
             }
         }
-        return toInt(body.optString("points"), -1);
+        return StringUtil.parseIntOrDefault(body.optString("points"), -1);
     }
 
     /** 单次前进消耗的体力: data.userPointsInfo.singleConsumePoints, 缺省 2000(抓包实测)。 */
@@ -2138,20 +2138,10 @@ public class SesameSports extends ModelTask {
         if (info == null) {
             return 2000;
         }
-        int unit = toInt(info.optString("singleConsumePoints"), 2000);
+        int unit = StringUtil.parseIntOrDefault(info.optString("singleConsumePoints"), 2000);
         return unit <= 0 ? 2000 : unit;
     }
 
-    private static int toInt(String text, int def) {
-        if (StringUtil.isEmpty(text)) {
-            return def;
-        }
-        try {
-            return Integer.parseInt(text.trim());
-        } catch (Throwable ignore) {
-            return def;
-        }
-    }
 
     private static long toLong(String text, long def) {
         if (StringUtil.isEmpty(text)) {

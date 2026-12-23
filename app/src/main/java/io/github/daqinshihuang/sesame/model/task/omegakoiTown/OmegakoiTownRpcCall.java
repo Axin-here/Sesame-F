@@ -10,17 +10,11 @@ package io.github.daqinshihuang.sesame.model.task.omegakoiTown;
 import java.util.UUID;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.util.RandomUtil;
 
 public class OmegakoiTownRpcCall {
     private static final String version = "2.0";
 
-    private static String getUuid() {
-        StringBuilder sb = new StringBuilder();
-        for (String str : UUID.randomUUID().toString().split("-")) {
-            sb.append(str.substring(str.length() / 2));
-        }
-        return sb.toString();
-    }
 
     public static String houseProduct() {
         return ApplicationHook.requestString("com.alipay.omegakoi.town.v2.house.product",

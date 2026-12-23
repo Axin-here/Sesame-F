@@ -978,10 +978,10 @@ public final class FriendAddRunner {
                     Log.debug("probeProfileV2 userId=" + userId
                             + " result=" + (v2Result == null ? "null" : v2Result.getClass().getSimpleName())
                             + " baseInfo=" + (bi == null ? "null" : "ok")
-                            + (bi == null ? "" : (" status=" + str(XHelpers.getObjectField(bi, "realNameStatus"))
-                            + " name=" + str(XHelpers.getObjectField(bi, "realName"))
-                            + " avatar=" + (StringUtil.isEmpty(str(XHelpers.getObjectField(bi, "headImg"))) ? "no" : "yes")
-                            + " stranger=" + str(XHelpers.getObjectField(bi, "stranger")))));
+                            + (bi == null ? "" : (" status=" + StringUtil.str(XHelpers.getObjectField(bi, "realNameStatus"))
+                            + " name=" + StringUtil.str(XHelpers.getObjectField(bi, "realName"))
+                            + " avatar=" + (StringUtil.isEmpty(StringUtil.str(XHelpers.getObjectField(bi, "headImg"))) ? "no" : "yes")
+                            + " stranger=" + StringUtil.str(XHelpers.getObjectField(bi, "stranger")))));
                     if (bi != null) {
                         baseInfo = bi;
                     }
@@ -1002,13 +1002,13 @@ public final class FriendAddRunner {
             if (baseInfo != null) {
                 ProfileInfo info = new ProfileInfo();
                 info.realFriend = Boolean.TRUE.equals(XHelpers.getObjectField(baseInfo, "realFriend"));
-                info.hasAvatar = !StringUtil.isEmpty(str(XHelpers.getObjectField(baseInfo, "headImg")));
-                String account = str(XHelpers.getObjectField(baseInfo, "alipayAccount"));
+                info.hasAvatar = !StringUtil.isEmpty(StringUtil.str(XHelpers.getObjectField(baseInfo, "headImg")));
+                String account = StringUtil.str(XHelpers.getObjectField(baseInfo, "alipayAccount"));
                 if (!StringUtil.isEmpty(account)) {
                     info.alipayAccount = account;
                 }
-                info.gender = str(XHelpers.getObjectField(baseInfo, "gender"));
-                info.nickName = str(XHelpers.getObjectField(baseInfo, "nickName"));
+                info.gender = StringUtil.str(XHelpers.getObjectField(baseInfo, "gender"));
+                info.nickName = StringUtil.str(XHelpers.getObjectField(baseInfo, "nickName"));
                 try {
                     Object ageObj = XHelpers.getObjectField(baseInfo, "age");
                     if (ageObj != null) {
@@ -1017,8 +1017,8 @@ public final class FriendAddRunner {
                 } catch (Throwable ignored) {
                 }
                 info.realNameVerified = isRealNameVerified(
-                        str(XHelpers.getObjectField(baseInfo, "realNameStatus")),
-                        str(XHelpers.getObjectField(baseInfo, "realName")),
+                        StringUtil.str(XHelpers.getObjectField(baseInfo, "realNameStatus")),
+                        StringUtil.str(XHelpers.getObjectField(baseInfo, "realName")),
                         false);
                 Log.debug("资料页命中 userId=" + userId + " 昵称=" + info.nickName
                         + " 性别=" + (StringUtil.isEmpty(info.gender) ? "未公开" : info.gender)
@@ -1046,14 +1046,14 @@ public final class FriendAddRunner {
             }
             ProfileInfo info = new ProfileInfo();
             info.realFriend = Boolean.TRUE.equals(XHelpers.getObjectField(vo, "realFriend"));
-            info.hasAvatar = !StringUtil.isEmpty(str(XHelpers.getObjectField(vo, "headImg")));
-            String account = str(XHelpers.getObjectField(vo, "alipayAccount"));
+            info.hasAvatar = !StringUtil.isEmpty(StringUtil.str(XHelpers.getObjectField(vo, "headImg")));
+            String account = StringUtil.str(XHelpers.getObjectField(vo, "alipayAccount"));
             if (!StringUtil.isEmpty(account)) {
                 info.alipayAccount = account;
             }
             info.realNameVerified = isRealNameVerified(
-                    str(XHelpers.getObjectField(vo, "realNameStatus")),
-                    str(XHelpers.getObjectField(vo, "realName")),
+                    StringUtil.str(XHelpers.getObjectField(vo, "realNameStatus")),
+                    StringUtil.str(XHelpers.getObjectField(vo, "realName")),
                     false);
             return info;
         } catch (Throwable t) {
@@ -1078,9 +1078,6 @@ public final class FriendAddRunner {
         return visible;
     }
 
-    private static String str(Object v) {
-        return v == null ? "" : String.valueOf(v);
-    }
 
     private static final class ForestInfo {
         boolean protectedBubble;

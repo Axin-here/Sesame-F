@@ -23,6 +23,7 @@ import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
+import io.github.daqinshihuang.sesame.util.JsonUtil;
 
 /**
  * 青春特权（移植自 Sesame-AG 的 task/youthPrivilege/YouthPrivilege.kt）。
@@ -174,7 +175,7 @@ public class YouthPrivilege extends ModelTask {
             Log.i("青春特权🧧签到暂不处理#action=" + (action.isEmpty() ? "UNKNOWN" : action));
             return;
         }
-        JSONObject result = rpc(PREFIX_YOUTH, "checkIn", json("source", CH_INFO));
+        JSONObject result = rpc(PREFIX_YOUTH, "checkIn", JsonUtil.jsonOf("source", CH_INFO));
         if (!isYouthSuccess(result)) {
             if (isNotTargetUser(result)) {
                 Status.flagToday(FLAG_CHECK_IN_NOT_TARGET);
@@ -478,7 +479,7 @@ public class YouthPrivilege extends ModelTask {
             Log.i("青春特权🎰青春豆十连抽今日已处理，跳过");
             return;
         }
-        JSONObject index = rpc(PREFIX_STUDENT, "queryLotteryIndex", json("sceneCode", SCENE_CODE));
+        JSONObject index = rpc(PREFIX_STUDENT, "queryLotteryIndex", JsonUtil.jsonOf("sceneCode", SCENE_CODE));
         if (!isYouthSuccess(index)) {
             Log.i(TAG, "青春豆十连抽首页查询失败:" + index);
             return;
@@ -504,7 +505,7 @@ public class YouthPrivilege extends ModelTask {
         }
         // 付费动作没有幂等键：先置标记，避免同一天重复扣青春豆
         Status.flagToday(FLAG_MULTI_DRAWS);
-        JSONObject result = rpc(PREFIX_STUDENT, "multiDrawsLottery", json(
+        JSONObject result = rpc(PREFIX_STUDENT, "multiDrawsLottery", JsonUtil.jsonOf(
                 "sceneCode", SCENE_CODE,
                 "systemVersion", android.os.Build.VERSION.RELEASE));
         if (isYouthSuccess(result)) {
@@ -523,7 +524,7 @@ public class YouthPrivilege extends ModelTask {
         } else {
             Log.i(TAG, "青春豆十连抽失败，不立即重试:" + result);
         }
-        JSONObject confirmed = rpc(PREFIX_STUDENT, "queryLotteryIndex", json("sceneCode", SCENE_CODE));
+        JSONObject confirmed = rpc(PREFIX_STUDENT, "queryLotteryIndex", JsonUtil.jsonOf("sceneCode", SCENE_CODE));
         if (!isYouthSuccess(confirmed)) {
             Log.i(TAG, "青春豆十连抽回查失败:" + confirmed);
             return;
@@ -549,16 +550,6 @@ public class YouthPrivilege extends ModelTask {
     // ---------------------------------------------------------------- 工具
 
     /** 顺序拼接 k/v 成 JSONObject，避免每处都写 try/catch(JSONException) */
-    private JSONObject json(Object... pairs) {
-        JSONObject object = new JSONObject();
-        for (int i = 0; i + 1 < pairs.length; i += 2) {
-            try {
-                object.put(String.valueOf(pairs[i]), pairs[i + 1]);
-            } catch (JSONException ignored) {
-            }
-        }
-        return object;
-    }
 
     private JSONObject rpc(String prefix, String method, JSONObject payload) {
         try {

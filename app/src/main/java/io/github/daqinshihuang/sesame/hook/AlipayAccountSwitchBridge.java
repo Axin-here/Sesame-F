@@ -155,7 +155,7 @@ public final class AlipayAccountSwitchBridge {
                     continue;
                 }
                 String uid = readString(item, "getUserId");
-                if (!isValidUid(uid)) {
+                if (!StringUtil.isValidUid(uid)) {
                     continue;
                 }
                 String loginId = readLoginId(item);
@@ -174,7 +174,7 @@ public final class AlipayAccountSwitchBridge {
         // 当前账号兜底（部分版本 getLoginedAlipayUser 不含当前账号）
         try {
             String uid = currentUid();
-            if (isValidUid(uid) && !result.containsKey(uid)) {
+            if (StringUtil.isValidUid(uid) && !result.containsKey(uid)) {
                 String loginId = readLoginId(
                         XHelpers.callMethod(service("AuthService"), "getUserInfo"));
                 result.put(uid, new HostAccount(uid, loginId, buildLabel(null, loginId)));
@@ -194,7 +194,7 @@ public final class AlipayAccountSwitchBridge {
     public static boolean switchTo(String uid, String loginId) throws Throwable {
         manualLoginRequired = false;
         accountFrozen = false;
-        if (!isValidUid(uid) || StringUtil.isEmpty(loginId)) {
+        if (!StringUtil.isValidUid(uid) || StringUtil.isEmpty(loginId)) {
             Log.record("自动切号🔄️ 缺少账号登录标识，无法切换: " + maskUid(uid));
             return false;
         }
@@ -422,22 +422,6 @@ public final class AlipayAccountSwitchBridge {
         return loginId.substring(0, 3) + "****" + loginId.substring(loginId.length() - 4);
     }
 
-    private static boolean isValidUid(String uid) {
-        if (StringUtil.isEmpty(uid) || uid.length() > 128) {
-            return false;
-        }
-        for (int i = 0; i < uid.length(); i++) {
-            char c = uid.charAt(i);
-            boolean valid = (c >= '0' && c <= '9')
-                    || (c >= 'a' && c <= 'z')
-                    || (c >= 'A' && c <= 'Z')
-                    || c == '_' || c == '@' || c == '.' || c == '+' || c == ':' || c == '-';
-            if (!valid) {
-                return false;
-            }
-        }
-        return true;
-    }
 
     /** 支付宝侧账号：uid 为账号唯一标识，loginId 为登录名（切号与展示都要用） */
     public static final class HostAccount {

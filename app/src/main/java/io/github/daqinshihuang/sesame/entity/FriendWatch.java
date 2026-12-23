@@ -17,6 +17,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 /**
  * @author Constanline
@@ -893,14 +894,7 @@ public class FriendWatch extends IdAndName {
     }
 
     private static String getWeekKey(long timeMillis) {
-        if (timeMillis <= 0) {
-            return "";
-        }
-        java.time.LocalDate date = java.time.Instant.ofEpochMilli(timeMillis)
-                .atZone(java.time.ZoneId.systemDefault()).toLocalDate();
-        int weekYear = date.get(java.time.temporal.IsoFields.WEEK_BASED_YEAR);
-        int week = date.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR);
-        return weekYear + "-W" + (week < 10 ? "0" + week : String.valueOf(week));
+        return timeMillis <= 0 ? "" : TimeUtil.getWeekKey(timeMillis);
     }
 
     private static long parseStartMillis(String startTime) {

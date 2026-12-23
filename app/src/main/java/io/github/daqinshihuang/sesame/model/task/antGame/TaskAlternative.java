@@ -221,6 +221,18 @@ public final class TaskAlternative {
 
     /** 标题/描述命中真实行为类关键词，即视为只能靠真实操作完成的任务。 */
     private static boolean isRealBehaviorTask(GameTask task) {
+        return isRealBehaviorTask(task, false);
+    }
+
+    /**
+     * 标题/描述命中真实行为类关键词判定，可放行「爱心捐赠」等链接可直接领奖的站内活动。
+     * <p>原 {@code LinkTaskAlternative} 复制本类全量实现只为这一处差异，现统一收敛到本方法。
+     */
+    public static boolean isRealBehaviorTask(GameTask task, boolean allowHeartDonat) {
+        if (allowHeartDonat && task.bizKey != null
+                && task.bizKey.toUpperCase().contains("HEART_DONAT")) {
+            return false;
+        }
         return isRealBehaviorTask(task.title, task.desc);
     }
 
@@ -243,7 +255,7 @@ public final class TaskAlternative {
      * 单个游戏任务的信息载体：避免 {@code handleGameTask} 出现十个位置参数，
      * 必填项走构造器，可选项链式设置。
      */
-    public static final class GameTask {
+    public static class GameTask {
         private final String listTitle;
         private final String title;
         private final String desc;
@@ -400,6 +412,11 @@ public final class TaskAlternative {
      *         false 表示不是本流程任务（含命中分项黑名单）、或状态不是待完成，继续原有逻辑
      */
     public static boolean handleGameTask(GameTask task) {
+        return handleGameTask(task, false);
+    }
+
+    /** @param allowHeartDonat 是否允许「爱心捐赠」类链接任务走领奖流程（原 LinkTaskAlternative 的行为） */
+    public static boolean handleGameTask(GameTask task, boolean allowHeartDonat) {
         //第1步：分项黑名单优先——命中则返回 false，让任务继续走原有正常步骤
         if (MiniGameTaskListMap.isBlacklisted(task.listTitle, task.title)) {
             return false;
@@ -437,7 +454,7 @@ public final class TaskAlternative {
             Log.i("游戏任务⏭️跳过[" + task.name() + "]#bizKey=" + task.bizKey + "，交易/履约类不模拟");
             return true;
         }
-        if (isRealBehaviorTask(task)) {
+        if (isRealBehaviorTask(task, allowHeartDonat)) {
             Log.i("游戏任务⏭️跳过[" + task.name() + "]#标题或描述属真实支付、缴费、出行、回收等行为类，不模拟");
             return true;
         }

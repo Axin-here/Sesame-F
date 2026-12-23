@@ -346,6 +346,18 @@ public class JsonUtil {
     }
 
     /** 忽略格式化差异，比较两份 JSON 的实际数据。 */
+    /** 按键值对构造 JSONObject（替代 ParcelJourney / YouthPrivilege 的重复实现）。 */
+    public static JSONObject jsonOf(Object... pairs) {
+        JSONObject object = new JSONObject();
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            try {
+                object.put(String.valueOf(pairs[i]), pairs[i + 1]);
+            } catch (Exception ignored) {
+            }
+        }
+        return object;
+    }
+
     public static boolean isSameData(String jsonA, String jsonB) {
         try {
             return MAPPER.readTree(jsonA).equals(MAPPER.readTree(jsonB));

@@ -336,7 +336,7 @@ public class AntFarmRpcCall {
     }
 
     public static String recordFarmGame(String gameType) {
-        String uuid = getUuid();
+        String uuid = RandomUtil.shortUuid();
         String md5String = getMD5(uuid);
         int score = RandomScore(gameType);
         if ("flyGame".equals(gameType)) {
@@ -346,13 +346,6 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.recordFarmGame", "[{\"gameType\":\"" + gameType + "\",\"md5\":\"" + md5String + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"score\":" + score + ",\"source\":\"H5\",\"toolTypes\":\"STEALTOOL,ACCELERATETOOL,SHARETOOL\"," + "\"uuid\":\"" + uuid + "\"}]");
     }
 
-    private static String getUuid() {
-        StringBuilder sb = new StringBuilder();
-        for (String str : UUID.randomUUID().toString().split("-")) {
-            sb.append(str.substring(str.length() / 2));
-        }
-        return sb.toString();
-    }
 
     public static String getMD5(String password) {
         try {

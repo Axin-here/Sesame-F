@@ -118,7 +118,7 @@ public final class TodayReportClient {
                     last = new IllegalStateException("HTTP " + code);
                     continue;
                 }
-                String body = new String(readAll(connection.getInputStream()), "UTF-8");
+                String body = new String(FileUtil.readAllBytes(connection.getInputStream(), MAX_BODY), "UTF-8");
                 return parse(body);
             } catch (SecurityException se) {
                 throw se;
@@ -167,7 +167,7 @@ public final class TodayReportClient {
                     last = new IllegalStateException("HTTP " + code);
                     continue;
                 }
-                String body = new String(readAll(connection.getInputStream()), "UTF-8");
+                String body = new String(FileUtil.readAllBytes(connection.getInputStream(), MAX_BODY), "UTF-8");
                 return new JSONObject(body).getInt("cleared");
             } catch (SecurityException se) {
                 throw se;
@@ -194,21 +194,6 @@ public final class TodayReportClient {
             ports.add(port);
         }
         return new ArrayList<>(ports);
-    }
-
-    private static byte[] readAll(InputStream in) throws Exception {
-        try (InputStream input = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-                if (out.size() > MAX_BODY) {
-                    throw new IllegalStateException("快照过大");
-                }
-            }
-            return out.toByteArray();
-        }
     }
 
     static Report parse(String body) throws Exception {

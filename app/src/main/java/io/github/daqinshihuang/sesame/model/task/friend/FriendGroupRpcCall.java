@@ -166,10 +166,10 @@ public final class FriendGroupRpcCall {
                 if (acc == null) {
                     continue;
                 }
-                String userId = str(XHelpers.getObjectField(acc, "userId"));
-                String account = str(XHelpers.getObjectField(acc, "account"));
+                String userId = StringUtil.str(XHelpers.getObjectField(acc, "userId"));
+                String account = StringUtil.str(XHelpers.getObjectField(acc, "account"));
                 if (StringUtil.isEmpty(userId)) {
-                    userId = str(XHelpers.getObjectField(acc, "userIdStr"));
+                    userId = StringUtil.str(XHelpers.getObjectField(acc, "userIdStr"));
                 }
                 if (!StringUtil.isEmpty(userId) && !StringUtil.isEmpty(account)) {
                     map.put(userId, account);
@@ -222,13 +222,13 @@ public final class FriendGroupRpcCall {
             return;
         }
         try {
-            String groupId = str(XHelpers.getObjectField(group, "groupId"));
+            String groupId = StringUtil.str(XHelpers.getObjectField(group, "groupId"));
             if (StringUtil.isEmpty(groupId) || seen.contains(groupId)) {
                 return;
             }
-            String groupName = str(XHelpers.getObjectField(group, "groupName"));
+            String groupName = StringUtil.str(XHelpers.getObjectField(group, "groupName"));
             if (StringUtil.isEmpty(groupName)) {
-                groupName = str(XHelpers.getObjectField(group, "aliasGroupName"));
+                groupName = StringUtil.str(XHelpers.getObjectField(group, "aliasGroupName"));
             }
             Object memberIds = XHelpers.getObjectField(group, "groupMemberIds");
             int count = memberIds instanceof List ? ((List<?>) memberIds).size() : 0;
@@ -251,7 +251,4 @@ public final class FriendGroupRpcCall {
         return XHelpers.callStaticMethod(helper, "getCacheObj", uid, daoClass);
     }
 
-    private static String str(Object v) {
-        return v == null ? "" : String.valueOf(v);
-    }
 }

@@ -10,17 +10,10 @@ package io.github.daqinshihuang.sesame.model.task.consumeGold;
 import java.util.UUID;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.util.RandomUtil;
 
 public class ConsumeGoldRpcCall {
     // private static final String VERSION = "20230522";
-
-    private static String getRequestId() {
-        StringBuilder sb = new StringBuilder();
-        for (String str : UUID.randomUUID().toString().split("-")) {
-            sb.append(str.substring(str.length() / 2));
-        }
-        return sb.toString().toUpperCase();
-    }
 
     public static String taskV2Index(String taskSceneCode) {
         return ApplicationHook.requestString("alipay.mobile.ipsponsorprod.consume.gold.taskV2.index",
@@ -67,7 +60,7 @@ public class ConsumeGoldRpcCall {
                 "[{\"appSource\":\"consumeGold\",\"cacheMap\":{},\"clientTraceId\":\""
                         + UUID.randomUUID().toString()
                         + "\",\"clientVersion\":\"6.3.0\",\"favoriteStatus\":\"UnFavorite\",\"requestId\":\""
-                        + getRequestId() + "\"}]");
+                        + RandomUtil.shortUuid().toUpperCase() + "\"}]");
     }
 
     public static String advertisement(String outBizNo) {

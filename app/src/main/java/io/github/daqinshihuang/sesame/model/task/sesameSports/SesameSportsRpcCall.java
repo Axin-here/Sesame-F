@@ -921,13 +921,13 @@ public class SesameSportsRpcCall {
     /** 领奖返回里实际到手的体力(grantResult.pointNum), 解析不到返回 -1。 */
     public static int claimedPoints(MtopSender.Result result) {
         JSONObject grant = grantResultOf(result);
-        return grant == null ? -1 : toInt(grant.optString("pointNum"), -1);
+        return grant == null ? -1 : StringUtil.parseIntOrDefault(grant.optString("pointNum"), -1);
     }
 
     /** 领奖返回里实际到手的卡币(grantResult.kabiNum, 部分任务没有), 解析不到返回 -1。 */
     public static int claimedKabi(MtopSender.Result result) {
         JSONObject grant = grantResultOf(result);
-        return grant == null ? -1 : toInt(grant.optString("kabiNum"), -1);
+        return grant == null ? -1 : StringUtil.parseIntOrDefault(grant.optString("kabiNum"), -1);
     }
 
     private static JSONObject grantResultOf(MtopSender.Result result) {
@@ -1072,13 +1072,13 @@ public class SesameSportsRpcCall {
                 }
                 String sub = task.optString("subAddInfo");
                 JSONObject taskData = task.optJSONObject("taskData");
-                int browseTime = taskData == null ? 0 : toInt(taskData.optString("browseTime"), 0);
+                int browseTime = taskData == null ? 0 : StringUtil.parseIntOrDefault(taskData.optString("browseTime"), 0);
                 String notFinishLink = task.optString("notFinishLink");
                 String finishLink = task.optString("finishLink");
                 list.add(new TaskItem(id, task.optString("pitId"), task.optString("taskType"),
                         task.optString("taskMainHead"), task.optString("taskSubHead"), task.optString("status"),
-                        rewardOf(sub), toInt(task.optString("finishCount"), 0),
-                        toInt(task.optString("goalFinishCount"), 0), browseTime,
+                        rewardOf(sub), StringUtil.parseIntOrDefault(task.optString("finishCount"), 0),
+                        StringUtil.parseIntOrDefault(task.optString("goalFinishCount"), 0), browseTime,
                         "1".equals(task.optString("taskOnlineStatus")),
                         taskData == null ? "" : taskData.toString(), task.toString(),
                         StringUtil.isEmpty(notFinishLink) ? finishLink : notFinishLink));
@@ -1127,7 +1127,7 @@ public class SesameSportsRpcCall {
             return -1;
         }
         JSONObject body = result.body();
-        return body == null ? -1 : toInt(body.optString("taskFinishedCountToday"), -1);
+        return body == null ? -1 : StringUtil.parseIntOrDefault(body.optString("taskFinishedCountToday"), -1);
     }
 
     /** 从 "3000体力" 这类文案里抠出体力数。 */
@@ -1144,19 +1144,9 @@ public class SesameSportsRpcCall {
                 break;
             }
         }
-        return toInt(sb.toString(), 0);
+        return StringUtil.parseIntOrDefault(sb.toString(), 0);
     }
 
-    private static int toInt(String text, int def) {
-        if (StringUtil.isEmpty(text)) {
-            return def;
-        }
-        try {
-            return Integer.parseInt(text.trim());
-        } catch (Throwable ignore) {
-            return def;
-        }
-    }
 
     // ═══════════════════════════ 公共 ═══════════════════════════
 

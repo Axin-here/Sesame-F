@@ -1394,6 +1394,28 @@ public class FileUtil {
         return result.toString();
     }
     
+    /** 读取输入流全部字节（替代各模块重复手写的 readAll(InputStream)）。 */
+    public static byte[] readAllBytes(InputStream in) throws IOException {
+        return readAllBytes(in, Integer.MAX_VALUE);
+    }
+
+    /** 读取输入流全部字节，超过 maxBytes 时抛异常以防超大响应撑爆内存。 */
+    public static byte[] readAllBytes(InputStream in, int maxBytes) throws IOException {
+        if (in == null) {
+            return new byte[0];
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int len;
+        while ((len = in.read(buf)) != -1) {
+            if (len > maxBytes - out.size()) {
+                throw new IOException("输入流超过大小上限 " + maxBytes + " 字节");
+            }
+            out.write(buf, 0, len);
+        }
+        return out.toByteArray();
+    }
+
     /** 写入原始字节（备份/还原 zip 内文件用），写入策略与 write2File 一致：先写临时文件再原子替换 */
     public static boolean write2FileBytes(byte[] data, File f) {
         if (data == null || f == null) {
