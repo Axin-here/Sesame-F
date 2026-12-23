@@ -559,7 +559,8 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = CrystalPalette.pad),
+                        // 左右只留 8dp：日志折行多，沿用全局 14dp 会明显浪费横向空间
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                         verticalArrangement = Arrangement.Top,
                         // reverseLayout 会交换内容起点/终点的 padding：top 对应列表起点（屏幕底部），
                         // bottom 对应列表终点（屏幕顶部）。按物理方向填反会导致正文穿到玻璃头下面。
@@ -959,7 +960,7 @@ fun LogTimelineRow(entry: LogEntry) {
                     strokeWidth = 1.dp.toPx()
                 )
             }
-            .padding(vertical = 2.dp),
+            .padding(vertical = 1.dp),
         verticalAlignment = Alignment.Top
     ) {
         // 时间右对齐：时间串定长，右对齐不会参差，但能把列宽里的余量甩到左边，
@@ -985,7 +986,7 @@ fun LogTimelineRow(entry: LogEntry) {
                 text = entry.body,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 12.sp,
-                lineHeight = 17.sp,
+                lineHeight = 15.sp,
                 color = CrystalTheme.colorScheme.onBackground
             )
         }
@@ -1083,7 +1084,7 @@ fun RunEntryCard(
             .clip(GlassCardShape)
             .background(liquidGlassCardBrush())
             .border(.8.dp, Aqua.rim, GlassCardShape)
-            .padding(14.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Row(
             Modifier
@@ -1111,8 +1112,8 @@ fun RunEntryCard(
             )
         }
         if (expanded) {
-            Spacer(Modifier.height(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(Modifier.height(4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 for (entry in shown) LogTimelineRow(entry)
             }
         }

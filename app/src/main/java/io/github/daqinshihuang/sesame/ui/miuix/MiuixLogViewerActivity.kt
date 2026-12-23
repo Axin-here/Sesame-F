@@ -750,7 +750,8 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,
-                        modifier = Modifier.fillMaxSize().padding(start = 0.dp, end = 4.dp),
+                        // 左右只留 2dp：日志行长、折行多，边距越大可用宽度越少
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
                         verticalArrangement = Arrangement.Top,
                         // reverseLayout 会交换内容起点/终点的 padding：top 对应列表起点（屏幕底部），
                         // bottom 对应列表终点（屏幕顶部）。按物理方向填反会导致正文穿到玻璃头下面。
@@ -1199,7 +1200,8 @@ private fun logEntryTone(body: String): LogEntryTone = when {
 // 每一行是一段话：`时间 + 模块名 + 图标 + 正文`，四段同字号同行高，正文折行回到行首。
 // 时间用等宽数字（tnum），模块名补到固定四列，图标与正文因此永远从同一列开始。
 private val LOG_TEXT_SIZE = 13.sp
-private val LOG_TEXT_LINE = 18.sp
+// 行高只比字号高 3sp：日志常两三行折行，原来 18sp 的行距在密集列表里显得很空
+private val LOG_TEXT_LINE = 16.sp
 
 /** 短模块名补回完整名字（同一模块在日志里有多种写法）；不认识的保持原样。 */
 private val LOG_TITLE_ALIAS = mapOf(
@@ -1529,7 +1531,8 @@ fun LogTimelineRow(entry: LogEntry) {
     }
     Text(
         text = line,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).padding(end = 6.dp),
+        // 行间距交给 lineHeight，这里只留 1dp 视觉分隔，右侧不再额外留白
+        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
         fontSize = LOG_TEXT_SIZE,
         lineHeight = LOG_TEXT_LINE,
         color = bodyColor
@@ -1545,7 +1548,7 @@ fun LogEntryCard(entry: LogEntry) {
 /** 账号分组标题：切换账号时插一条分割线，组内每行不再重复 [账号N]。 */
 @Composable
 private fun AccountHeader(account: String, showDivider: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(top = if (showDivider) 8.dp else 2.dp, bottom = 3.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = if (showDivider) 6.dp else 1.dp, bottom = 2.dp)) {
         if (showDivider) {
             Box(
                 Modifier
@@ -1642,7 +1645,7 @@ fun RunEntryCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(liquidGlassCardBrush())
-            .padding(12.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Row(
             Modifier
@@ -1670,8 +1673,8 @@ fun RunEntryCard(
             )
         }
         if (expanded) {
-            Spacer(Modifier.height(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Spacer(Modifier.height(4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 // 一轮里也可能切过账号：账号变化处同样用分割线隔开
                 var lastAccount: String? = null
                 for (entry in shown) {
