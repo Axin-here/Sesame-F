@@ -45,6 +45,37 @@ public class JsonUtil {
         return MAPPER.copy();
     }
 
+    /**
+     * 共享映射器的更新读取器：与 {@code copyMapper().readerForUpdating()} 行为一致，
+     * 但不再每次调用都复制整份 ObjectMapper（序列化器/反序列化器/配置缓存）。
+     * <p>配置链（加载、反序列化）是进设置页、切号、任务保存都会走的热路径。
+     */
+    public static ObjectReader readerForUpdating(Object target) {
+        return MAPPER.readerForUpdating(target);
+    }
+
+    /** 共享映射器读取 JSON 树（配置合并/迁移用，避免 copyMapper 开销）。 */
+    public static JsonNode readTree(String json) {
+        try {
+            return MAPPER.readTree(json);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    public static ObjectNode createObjectNode() {
+        return MAPPER.createObjectNode();
+    }
+
+    public static JsonNode valueToTree(Object value) {
+        return MAPPER.valueToTree(value);
+    }
+
+    /** 用共享映射器按字段覆盖目标对象（等价 {@code copyMapper().updateValue}）。 */
+    public static void updateTo(Object target, Object source) throws JsonMappingException {
+        MAPPER.updateValue(target, source);
+    }
+
     public static String toJsonString(Object object) {
         try {
             return MAPPER.writeValueAsString(object);

@@ -212,7 +212,7 @@ public class TokenConfig {
         try {
             if (tokenConfigFile.exists()) {
                 String json = FileUtil.readFromFile(tokenConfigFile);
-                JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
+                JsonUtil.readerForUpdating(INSTANCE).readValue(json);
                 String formatted = toSaveStr();
                 if (formatted != null && !formatted.equals(json)) {
                     Log.i(TAG, "格式化Token配置");
@@ -236,7 +236,7 @@ public class TokenConfig {
     
     public static synchronized void unload() {
         try {
-            JsonUtil.copyMapper().updateValue(INSTANCE, new TokenConfig());
+            JsonUtil.updateTo(INSTANCE, new TokenConfig());
         } catch (JsonMappingException e) {
             Log.printStackTrace(TAG, e);
         }

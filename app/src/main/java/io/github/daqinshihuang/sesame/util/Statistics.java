@@ -283,7 +283,7 @@ public class Statistics {
             }
             Statistics statistics = new Statistics();
             String json = FileUtil.readFromFile(file);
-            JsonUtil.copyMapper().readerForUpdating(statistics).readValue(json);
+            JsonUtil.readerForUpdating(statistics).readValue(json);
             // 只动内存地按当前时间归零：模块当天还没跑时，首页不该还显示昨天的「今日」
             statistics.updateDayOf(Calendar.getInstance());
             HomeStatsCache.put(cacheKey, modified, length, dayKey, statistics);

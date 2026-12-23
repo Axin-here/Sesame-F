@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.data.ConfigPreload
 import io.github.daqinshihuang.sesame.data.ConfigV2
+import io.github.daqinshihuang.sesame.data.config.ConfigSearchIndex
 import io.github.daqinshihuang.sesame.data.GlobalConfigField
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
 import io.github.daqinshihuang.sesame.data.Model
@@ -475,28 +476,55 @@ internal data class FieldHit(
 /**
  * 在全部模块的可见字段里搜关键字。
  * <p>可见性沿用三级页判据（父字段未激活则不可见），保证搜到的字段点进去能看到。
+ * <p>字段索引只构建一次：原先每次输入变化都要重新遍历全部分组/模型并逐个调用 isVisible 与
+ * 三次 ignoreCase contains；现在把可见字段展平进 ConfigSearchIndex（name/code/description 预转小写），
+ * 每次输入只做一次内存扫描，命中顺序与基线一致（分组 → 模型 → 字段）。
  */
-private fun buildFieldHits(query: String): List<FieldHit> {
-    val result = ArrayList<FieldHit>()
+@Volatile
+private var fieldSearchIndex: ConfigSearchIndex<FieldHit>? = null
+
+@Volatile
+private var fieldSearchAnchor: Model? = null
+
+/** 取当前模型实例对应的搜索索引；Model.initAllModel() 会重建全部字段实例，需按首个模型身份失效重建 */
+private fun currentFieldSearchIndex(): ConfigSearchIndex<FieldHit> {
+    val anchor = Model.getModelList().firstOrNull { it != null }
+    val cached = fieldSearchIndex
+    if (cached != null && anchor === fieldSearchAnchor) return cached
+    synchronized(MiuixSettingsActivity::class.java) {
+        val again = fieldSearchIndex
+        if (again != null && anchor === fieldSearchAnchor) return again
+        val index = buildFieldSearchIndex()
+        fieldSearchAnchor = anchor
+        fieldSearchIndex = index
+        return index
+    }
+}
+
+private fun buildFieldSearchIndex(): ConfigSearchIndex<FieldHit> {
+    val index = ConfigSearchIndex<FieldHit>()
     ModelGroup.values().forEach { group ->
         Model.getGroupModelConfig(group).values.forEach { modelConfig ->
             val visible = modelConfig.fields.values.filter { it.isVisible(modelConfig) }
             visible.forEach { field ->
-                if (fieldMatchesSearch(query, field)) {
-                    result.add(
-                        FieldHit(
-                            groupCode = group.name,
-                            modelCode = modelConfig.getCode(),
-                            modelName = modelConfig.name ?: "",
-                            field = field
-                        )
-                    )
-                }
+                index.add(
+                    FieldHit(
+                        groupCode = group.name,
+                        modelCode = modelConfig.getCode(),
+                        modelName = modelConfig.name ?: "",
+                        field = field
+                    ),
+                    field.name,
+                    field.code,
+                    field.description
+                )
             }
         }
     }
-    return result
+    return index
 }
+
+private fun buildFieldHits(query: String): List<FieldHit> = currentFieldSearchIndex().search(query)
 
 /**
  * 配置字段编辑项（原地展开编辑）。变更只调 setObjectValue() 写内存，落盘交给页面退出流程，
