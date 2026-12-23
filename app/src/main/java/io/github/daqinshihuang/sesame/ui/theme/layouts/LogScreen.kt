@@ -443,6 +443,11 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
             if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 continue
             }
+            // 用户翻看历史或正在拖动时先暂停读取。读取器会推进文件偏移，
+            // 如果先读后丢弃新增内容，回到底部后就再也看不到这批日志。
+            if (!autoFollow || listState.isScrollInProgress || !atBottom) {
+                continue
+            }
             val parts = withContext(Dispatchers.IO) {
                 syncHostLogs()
                 currentTab.types.map { readers.getValue(it).poll(it.forAccount(account)) }
@@ -451,11 +456,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
             if (parts.indices.all { parts[it] === lastParts.getOrNull(it) }) {
                 continue
             }
-            // 手动滑动/翻看历史期间冻结列表:按轮卡片高度随新增日志变化,reverseLayout 下
-            // 任何内容变化都会把当前视图顶跑;用户回到底部后下一轮刷新自动补上
-            if (!autoFollow || listState.isScrollInProgress || !atBottom) {
-                continue
-            }
+            // 读取前已确认在最新位置，避免历史浏览期间推进读取器偏移后丢失日志。
             lastParts = parts
             entries = mergeLogParts(parts)
             revision++
