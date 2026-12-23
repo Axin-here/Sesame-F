@@ -49,6 +49,9 @@ import io.github.daqinshihuang.sesame.BuildConfig;
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.data.Model;
+import io.github.daqinshihuang.sesame.model.task.antMember.AntMember;
+import io.github.daqinshihuang.sesame.model.task.antMember.GameCenter;
+import io.github.daqinshihuang.sesame.model.task.antMember.MidnightWindow;
 import io.github.daqinshihuang.sesame.data.ModelGroup;
 import io.github.daqinshihuang.sesame.data.RunType;
 import io.github.daqinshihuang.sesame.data.TokenConfig;
@@ -1401,6 +1404,7 @@ public class ApplicationHook {
                 init = true;
             }
             offline = false;
+            scheduleMidnightCash();
             if (exec) {
                 AccountSwitchController.onRunResumed(resolveLoggedUid());
                 execHandler();
@@ -2008,11 +2012,66 @@ public class ApplicationHook {
         }
     }
 
+    private static volatile Runnable cashTimer;
+
+    private static void cancelMidnightCash() {
+        Runnable timer = cashTimer;
+        cashTimer = null;
+        if (timer != null && mainHandler != null) mainHandler.removeCallbacks(timer);
+    }
+
+    private static void scheduleMidnightCash() {
+        cancelMidnightCash();
+        AntMember member = Model.getModel(AntMember.class);
+        String uid = UserIdMap.getCurrentUid();
+        Handler handler = mainHandler;
+        if (handler == null || StringUtil.isEmpty(uid) || member == null || !member.midnightCashEnabled()) return;
+        long midnight = MidnightWindow.next(System.currentTimeMillis());
+        Runnable timer = new Runnable() {
+            @Override public void run() {
+                if (cashTimer != this || !init) return;
+                long now = System.currentTimeMillis();
+                if (now < midnight) {
+                    handler.postDelayed(this, Math.min(midnight - now, 60_000L));
+                    return;
+                }
+                startMemberThread("MidnightCash", () -> {
+                    try {
+                        java.util.function.BooleanSupplier ready = () -> cashTimer == this && init && !offline
+                                && MidnightWindow.open(System.currentTimeMillis(), midnight)
+                                && !AccountSwitchController.isSwitching() && !AccountSwitchController.isCrossAccountBusy()
+                                && member.midnightCashEnabled() && uid.equals(UserIdMap.getCurrentUid())
+                                && uid.equals(resolveLoggedUid());
+                        if (!ready.getAsBoolean()) return;
+                        android.content.SharedPreferences prefs = context.getSharedPreferences("sesame_cash_days", Context.MODE_PRIVATE);
+                        if (prefs.getLong(uid, 0L) >= midnight) return;
+                        GameCenter.runMidnightCash(() -> ready.getAsBoolean()
+                                && prefs.edit().putLong(uid, midnight).commit() && ready.getAsBoolean());
+                    } finally {
+                        handler.post(() -> {
+                            if (cashTimer == this && init) scheduleMidnightCash();
+                        });
+                    }
+                });
+            }
+        };
+        cashTimer = timer;
+        handler.postDelayed(timer, Math.max(0L, Math.min(midnight - System.currentTimeMillis(), 60_000L)));
+    }
+
+    /** 兑换结果不明确时也不重发。 */
+    public static String requestCashExchangeOnce(String data) {
+        RpcBridge bridge = rpcBridge;
+        return bridge == null ? null : bridge.requestString(
+                "com.alipay.gamecenteruprod.biz.rpc.p2e.doGoldExchangePrize", data, null, 1, -1);
+    }
+
     private synchronized static void destroyHandler(Boolean force) {
         try {
             if (force) {
                 // 旧环境开始销毁后就不能再放行新任务；模块关闭或初始化失败时此状态保持 false。
                 init = false;
+                cancelMidnightCash();
                 if (service != null) {
                     stopHandler();
                     BaseModel.destroyData();
