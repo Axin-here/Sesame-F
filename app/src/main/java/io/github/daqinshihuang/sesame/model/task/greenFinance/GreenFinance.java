@@ -50,6 +50,15 @@ public class GreenFinance extends ModelTask {
         Status.flagToday(GreenFinanceClock.dayScoped(tag, System.currentTimeMillis()));
     }
 
+    /** 步骤入口检查闸门是否已熔断；已熔断记录阶段并让本轮提前收尾。 */
+    private static boolean checkStopped(String stage) {
+        if (!GreenFinanceRequestGate.isStopped()) {
+            return false;
+        }
+        Log.record("绿色经营⏹️[" + stage + "]请求已熔断提前结束：" + GreenFinanceRequestGate.stopDetail());
+        return true;
+    }
+
     /** 读取本周标记：tag 自动加北京业务周（ISO 周，带周年份）后缀。 */
     private static boolean hasWeekFlag(String tag) {
         return Status.hasFlagToday(GreenFinanceClock.weekScoped(tag, System.currentTimeMillis()));
@@ -120,6 +129,8 @@ public class GreenFinance extends ModelTask {
 
     @Override
     public void  run() {
+        // 每轮重置请求闸门（节拍/同 key 计数/熔断）并对齐当日预算
+        GreenFinanceRequestGate.beginRound();
         // 跨轮清空快照：上一轮读到的首页/签到/打卡内容已可能被写操作改变
         greenCache.invalidateAll();
         // 当日已命中风控/上限：整块经营动作停手，不再重复撞
@@ -153,6 +164,9 @@ public class GreenFinance extends ModelTask {
                 JSONArray bsnIds = new JSONArray();
                 String currentCode = null;
                 for (int i = 0; i < greenLeafList.length(); i++) {
+                    if (GreenFinanceRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject greenLeaf = greenLeafList.optJSONObject(i);
                     if (greenLeaf == null) {
                         continue;
@@ -178,22 +192,43 @@ public class GreenFinance extends ModelTask {
             Log.err(TAG, "index err:", th);
         }
 
+        if (checkStopped("首页与收集")) {
+            return;
+        }
         signIn("PLAY102632271");
+        if (checkStopped("签到")) {
+            return;
+        }
 //            signIn("PLAY102932217");
         signIn("PLAY102232206");
+        if (checkStopped("签到")) {
+            return;
+        }
 
         if(TimeUtil.isNowAfterOrCompareTimeStr("0836")) {
             //执行打卡
             behaviorTick();
+            if (checkStopped("行为打卡")) {
+                return;
+            }
             //收好友金币
             batchStealFriend();
+            if (checkStopped("好友金币巡查")) {
+                return;
+            }
         }
         //捐助
         donation();
+        if (checkStopped("公益捐助")) {
+            return;
+        }
         //评级奖品（CP14664674 已结束，暂时注释）
         //绿色经营
         GreenFinanceRpcCall.doTask("AP13159535", TAG, "绿色经营📊");
-        TimeUtil.sleep(500);
+        if (checkStopped("推广任务")) {
+            return;
+        }
+        GreenFinanceRequestGate.pause(500);
     }
 
     /**
@@ -202,6 +237,9 @@ public class GreenFinance extends ModelTask {
      * @param bsnIds Ids
      */
     private void batchSelfCollect(final JSONArray bsnIds) {
+        if (GreenFinanceRequestGate.isStopped()) {
+            return;
+        }
         String s = GreenFinanceRpcCall.batchSelfCollect(bsnIds);
         try {
             JSONObject joSelfCollect = new JSONObject(s);
@@ -225,6 +263,9 @@ public class GreenFinance extends ModelTask {
      * @param sceneId sceneId
      */
     private void signIn(final String sceneId) {
+        if (GreenFinanceRequestGate.isStopped()) {
+            return;
+        }
         String signFlag = "greenFinance::signIn::" + sceneId;
         if (hasFlag(signFlag)) {
             return;
@@ -253,7 +294,7 @@ public class GreenFinance extends ModelTask {
                 return;
             }
             s = GreenFinanceRpcCall.signInTrigger(sceneId);
-            TimeUtil.sleep(300);
+            GreenFinanceRequestGate.pause(300);
             jo = new JSONObject(s);
             GreenFinanceResultPolicy.Outcome triggerOutcome = GreenFinanceResultPolicy.classify(jo);
             if (GreenFinanceResultPolicy.isSuccessLike(triggerOutcome)) {
@@ -278,35 +319,38 @@ public class GreenFinance extends ModelTask {
      * 打卡
      */
     private void behaviorTick() {
+        if (checkStopped("行为打卡")) {
+            return;
+        }
         //绿色行动
         if (greenFinanceLsxd.getValue() && !hasFlag("greenFinance::tick::lsxd")) {
-            TimeUtil.sleep(1000);
+            GreenFinanceRequestGate.pause(1000);
             doTick("lsxd");
-            TimeUtil.sleep(1500);
+            GreenFinanceRequestGate.pause(1500);
         }
         //绿色采购
         if (greenFinanceLscg.getValue() && !hasFlag("greenFinance::tick::lscg")) {
-            TimeUtil.sleep(1000);
+            GreenFinanceRequestGate.pause(1000);
             doTick("lscg");
-            TimeUtil.sleep(1500);
+            GreenFinanceRequestGate.pause(1500);
         }
         //绿色物流
         if (greenFinanceLswl.getValue() && !hasFlag("greenFinance::tick::lswl")) {
-            TimeUtil.sleep(1000);
+            GreenFinanceRequestGate.pause(1000);
             doTick("lswl");
-            TimeUtil.sleep(1500);
+            GreenFinanceRequestGate.pause(1500);
         }
         //绿色办公
         if (greenFinanceLsbg.getValue() && !hasFlag("greenFinance::tick::lsbg")) {
-            TimeUtil.sleep(1000);
+            GreenFinanceRequestGate.pause(1000);
             doTick("lsbg");
-            TimeUtil.sleep(1500);
+            GreenFinanceRequestGate.pause(1500);
         }
         //绿色销售
         if (greenFinanceWdxd.getValue() && !hasFlag("greenFinance::tick::wdxd")) {
-            TimeUtil.sleep(1000);
+            GreenFinanceRequestGate.pause(1000);
             doTick("wdxd");
-            TimeUtil.sleep(1500);
+            GreenFinanceRequestGate.pause(1500);
         }
     }
 
@@ -316,6 +360,9 @@ public class GreenFinance extends ModelTask {
      * @param type 打开类型
      */
     private void doTick(final String type) {
+        if (GreenFinanceRequestGate.isStopped()) {
+            return;
+        }
         String tickFlag = "greenFinance::tick::" + type;
         if (hasFlag(tickFlag)) {
             return;
@@ -332,6 +379,9 @@ public class GreenFinance extends ModelTask {
             JSONArray jsonArray = jsonObject.optJSONArray("result");
             Set<String> handledCodes = new HashSet<>();
             for (int i = 0; jsonArray != null && i < jsonArray.length(); i++) {
+                if (GreenFinanceRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject item = jsonArray.optJSONObject(i);
                 if (item == null || "Y".equals(item.optString("status"))) {
                     continue;
@@ -342,7 +392,7 @@ public class GreenFinance extends ModelTask {
                 }
                 String title = item.optString("title", "行为");
                 str = GreenFinanceRpcCall.submitTick(type, behaviorCode);
-                TimeUtil.sleep(1500);
+                GreenFinanceRequestGate.pause(1500);
                 JSONObject object = new JSONObject(str);
                 GreenFinanceResultPolicy.Outcome submitOutcome = GreenFinanceResultPolicy.classify(object);
                 if (!GreenFinanceResultPolicy.isSuccessLike(submitOutcome)
@@ -360,6 +410,9 @@ public class GreenFinance extends ModelTask {
                 if (verifiedArray != null && verifiedArray.length() > 0) {
                     boolean allTicked = true;
                     for (int i = 0; i < verifiedArray.length(); i++) {
+                        if (GreenFinanceRequestGate.isStopped()) {
+                            return;
+                        }
                         JSONObject item = verifiedArray.optJSONObject(i);
                         if (item == null || !"Y".equals(item.optString("status"))) {
                             allTicked = false;
@@ -381,6 +434,9 @@ public class GreenFinance extends ModelTask {
      * 捐助
      */
     private void donation() {
+        if (GreenFinanceRequestGate.isStopped()) {
+            return;
+        }
         if (!greenFinanceDonation.getValue()) {
             return;
         }
@@ -414,7 +470,7 @@ public class GreenFinance extends ModelTask {
             }
 
             // 兜底只针对「今天结束前也会到期」的金币；只是明天才到期时不追加请求。
-            TimeUtil.sleep(300);
+            GreenFinanceRequestGate.pause(300);
             Double expiringToday = readExpireAmount(
                     GreenFinanceRpcCall.queryExpireMcaPointAt(GreenFinanceClock.endOfDay(now)),
                     "queryExpireMcaPoint.deadline");
@@ -422,6 +478,9 @@ public class GreenFinance extends ModelTask {
                 return;
             }
             for (int round = 0; round < MAX_DEADLINE_DONATION_ROUNDS && remaining > 0; round++) {
+                if (GreenFinanceRequestGate.isStopped()) {
+                    return;
+                }
                 Log.i("绿色经营📊到期截止日仍有[" + remaining + "]金币，执行兜底捐助");
                 if (!donateExpiring(remaining)) {
                     return;
@@ -467,7 +526,7 @@ public class GreenFinance extends ModelTask {
     /** 按现有项目分配规则捐出一批快过期金币，全部请求成功才返回 true。 */
     private boolean donateExpiring(double amount) throws JSONException {
         String str = cachedDonationProjects(System.currentTimeMillis(), false);
-        TimeUtil.sleep(300);
+        GreenFinanceRequestGate.pause(300);
         JSONObject jsonObject = new JSONObject(str);
         GreenFinanceResultPolicy.Outcome projectOutcome = GreenFinanceResultPolicy.classify(jsonObject);
         if (!GreenFinanceResultPolicy.isSuccessLike(projectOutcome)) {
@@ -478,6 +537,9 @@ public class GreenFinance extends ModelTask {
         JSONArray result = jsonObject.optJSONArray("result");
         TreeMap<String, String> dicId = new TreeMap<>();
         for (int i = 0; result != null && i < result.length(); i++) {
+            if (GreenFinanceRequestGate.isStopped()) {
+                return false;
+            }
             JSONObject projectJo = (JSONObject) JsonUtil.getValueByPathObject(result.optJSONObject(i),
                     "mcaDonationProjectResult.[0]");
             if (projectJo == null) {
@@ -496,13 +558,16 @@ public class GreenFinance extends ModelTask {
         ArrayList<String> ids = new ArrayList<>(dicId.keySet());
         String am = "200";
         for (int i = 0; i < r[0]; i++) {
+            if (GreenFinanceRequestGate.isStopped()) {
+                return false;
+            }
             String id = ids.get(i);
             String name = dicId.get(id);
             if (i == r[0] - 1) {
                 am = String.valueOf(r[1]);
             }
             str = GreenFinanceRpcCall.donation(id, am);
-            TimeUtil.sleep(1000);
+            GreenFinanceRequestGate.pause(1000);
             JSONObject donaJo = new JSONObject(str);
             GreenFinanceResultPolicy.Outcome donaOutcome = GreenFinanceResultPolicy.classify(donaJo);
             if (!GreenFinanceResultPolicy.isSuccessLike(donaOutcome)) {
@@ -519,6 +584,9 @@ public class GreenFinance extends ModelTask {
      * 评级奖品
      */
     private void prizes() {
+        if (GreenFinanceRequestGate.isStopped()) {
+            return;
+        }
         try {
             // 本周已领过则跳过（北京业务周，跨年不撞号）
             if (hasWeekFlag("greenFinance::prizes")) {
@@ -536,6 +604,9 @@ public class GreenFinance extends ModelTask {
             JSONArray prizes = (JSONArray) JsonUtil.getValueByPathObject(jsonObject, "result.prizes");
             if (prizes != null) {
                 for (int i = 0; i < prizes.length(); i++) {
+                    if (GreenFinanceRequestGate.isStopped()) {
+                        break;
+                    }
                     jsonObject = prizes.optJSONObject(i);
                     if (jsonObject == null) {
                         continue;
@@ -573,6 +644,9 @@ public class GreenFinance extends ModelTask {
      * 收好友金币
      */
     private void batchStealFriend() {
+        if (GreenFinanceRequestGate.isStopped()) {
+            return;
+        }
         try {
             if (hasFlag("greenFinance::pointFriend") || !greenFinancePointFriend.getValue()) {
                 return;
@@ -581,6 +655,9 @@ public class GreenFinance extends ModelTask {
             int page = 0;
             Set<String> handledFriends = new HashSet<>();
             while (true) {
+                if (GreenFinanceRequestGate.isStopped()) {
+                    break;
+                }
                 // 服务端恒回 lastPage=false 且游标不前进时，这里会一直翻同一页
                 if (++page > MAX_STEAL_PAGES) {
                     Log.i(TAG, "金币巡查翻页超过上限，本轮停止");
@@ -588,7 +665,7 @@ public class GreenFinance extends ModelTask {
                 }
                 try {
                     String str = cachedRanking(n, System.currentTimeMillis());
-                    TimeUtil.sleep(1500);
+                    GreenFinanceRequestGate.pause(1500);
                     JSONObject jsonObject = new JSONObject(str);
                     GreenFinanceResultPolicy.Outcome pageOutcome = GreenFinanceResultPolicy.classify(jsonObject);
                     if (!GreenFinanceResultPolicy.isSuccessLike(pageOutcome)) {
@@ -604,6 +681,9 @@ public class GreenFinance extends ModelTask {
                     boolean lastPage = result.optBoolean("lastPage", false);
                     JSONArray list = result.optJSONArray("rankingList");
                     for (int i = 0; list != null && i < list.length(); i++) {
+                        if (GreenFinanceRequestGate.isStopped()) {
+                            return;
+                        }
                         JSONObject object = list.optJSONObject(i);
                         if (object == null || !object.optBoolean("collectFlag", false)) {
                             continue;
@@ -613,7 +693,7 @@ public class GreenFinance extends ModelTask {
                             continue;
                         }
                         str = cachedGuestPoints(friendId, System.currentTimeMillis());
-                        TimeUtil.sleep(1000);
+                        GreenFinanceRequestGate.pause(1000);
                         jsonObject = new JSONObject(str);
                         GreenFinanceResultPolicy.Outcome friendOutcome = GreenFinanceResultPolicy.classify(jsonObject);
                         if (!GreenFinanceResultPolicy.isSuccessLike(friendOutcome)) {
@@ -630,6 +710,9 @@ public class GreenFinance extends ModelTask {
                         }
                         JSONArray jsonArray = new JSONArray();
                         for (int j = 0; j < points.length(); j++) {
+                            if (GreenFinanceRequestGate.isStopped()) {
+                                return;
+                            }
                             JSONObject point = points.optJSONObject(j);
                             if (point == null || point.optBoolean("collectFlag", false)) {
                                 continue;
@@ -643,7 +726,7 @@ public class GreenFinance extends ModelTask {
                             continue;
                         }
                         str = GreenFinanceRpcCall.batchSteal(jsonArray, friendId);
-                        TimeUtil.sleep(1000);
+                        GreenFinanceRequestGate.pause(1000);
                         jsonObject = new JSONObject(str);
                         GreenFinanceResultPolicy.Outcome stealOutcome = GreenFinanceResultPolicy.classify(jsonObject);
                         if (!GreenFinanceResultPolicy.isSuccessLike(stealOutcome)) {

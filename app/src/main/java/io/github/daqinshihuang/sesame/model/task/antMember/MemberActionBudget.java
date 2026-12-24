@@ -308,6 +308,27 @@ public final class MemberActionBudget {
     /** 蚂蚁森林其它（未归类）。 */
     public static final String CAT_FOREST_OTHER = "forest.other";
 
+    /** 绿色经营主页与状态（首页/配置/开通状态）。 */
+    public static final String CAT_GF_HOME = "gf.home";
+    /** 绿色经营金币收取（自身金币批量收取）。 */
+    public static final String CAT_GF_COLLECT = "gf.collect";
+    /** 绿色经营金币巡查与好友收取（排行/好友页/批量收取）。 */
+    public static final String CAT_GF_STEAL = "gf.steal";
+    /** 绿色经营签到（签到查询/触发/回读）。 */
+    public static final String CAT_GF_SIGN = "gf.sign";
+    /** 绿色经营行为打卡（打卡记录查询/提交/回读）。 */
+    public static final String CAT_GF_TICK = "gf.tick";
+    /** 绿色经营公益捐助（过期金币查询/项目列表/捐助）。 */
+    public static final String CAT_GF_DONATE = "gf.donate";
+    /** 绿色经营推广任务（任务查询/触发/状态复查）。 */
+    public static final String CAT_GF_TASK = "gf.task";
+    /** 绿色经营活动与评级奖品（奖品查询/领取）。 */
+    public static final String CAT_GF_CAMP = "gf.camp";
+    /** 绿色经营绿色评级（评级任务/提交/状态）。 */
+    public static final String CAT_GF_PROVE = "gf.prove";
+    /** 绿色经营其它（未归类）。 */
+    public static final String CAT_GF_OTHER = "gf.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -447,6 +468,16 @@ public final class MemberActionBudget {
         m.put(CAT_FOREST_MONOPOLY, 460);
         m.put(CAT_FOREST_MALL, 280);
         m.put(CAT_FOREST_OTHER, 60);
+        m.put(CAT_GF_HOME, 120);
+        m.put(CAT_GF_COLLECT, 240);
+        m.put(CAT_GF_STEAL, 360);
+        m.put(CAT_GF_SIGN, 120);
+        m.put(CAT_GF_TICK, 300);
+        m.put(CAT_GF_DONATE, 180);
+        m.put(CAT_GF_TASK, 300);
+        m.put(CAT_GF_CAMP, 120);
+        m.put(CAT_GF_PROVE, 120);
+        m.put(CAT_GF_OTHER, 60);
         return m;
     }
 
@@ -860,6 +891,36 @@ public final class MemberActionBudget {
         }
         if (CAT_FOREST_OTHER.equals(cat)) {
             return "蚂蚁森林其它";
+        }
+        if (CAT_GF_HOME.equals(cat)) {
+            return "绿色经营主页与状态";
+        }
+        if (CAT_GF_COLLECT.equals(cat)) {
+            return "绿色经营金币收取";
+        }
+        if (CAT_GF_STEAL.equals(cat)) {
+            return "绿色经营金币巡查与好友收取";
+        }
+        if (CAT_GF_SIGN.equals(cat)) {
+            return "绿色经营签到";
+        }
+        if (CAT_GF_TICK.equals(cat)) {
+            return "绿色经营行为打卡";
+        }
+        if (CAT_GF_DONATE.equals(cat)) {
+            return "绿色经营公益捐助";
+        }
+        if (CAT_GF_TASK.equals(cat)) {
+            return "绿色经营推广任务";
+        }
+        if (CAT_GF_CAMP.equals(cat)) {
+            return "绿色经营活动与评级奖品";
+        }
+        if (CAT_GF_PROVE.equals(cat)) {
+            return "绿色经营绿色评级";
+        }
+        if (CAT_GF_OTHER.equals(cat)) {
+            return "绿色经营其它";
         }
         return cat;
     }

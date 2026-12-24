@@ -5,10 +5,11 @@ import java.util.Set;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.task.TaskRewardPolicy;
+import io.github.daqinshihuang.sesame.model.task.greenFinance.GreenFinanceRequestGate;
 import io.github.daqinshihuang.sesame.model.task.greenFinance.GreenFinanceResultPolicy;
+import io.github.daqinshihuang.sesame.model.task.greenFinance.GreenFinanceRpcCall;
 import io.github.daqinshihuang.sesame.util.JsonUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 
@@ -30,7 +31,7 @@ public class BasePromoTaskRpcCall {
      * @return 结果
      */
     public static String taskQuery(String appletId) {
-        return ApplicationHook.requestString("com.alipay.loanpromoweb.promo.task.taskQuery",
+        return GreenFinanceRpcCall.call("com.alipay.loanpromoweb.promo.task.taskQuery",
                 "[{\"appletId\":\"" + appletId + "\",\"completedBottom\":true}]");
     }
 
@@ -43,14 +44,14 @@ public class BasePromoTaskRpcCall {
      * @return 结果
      */
     public static String taskTrigger(String appletId, String stageCode, String taskCenId) {
-        return ApplicationHook.requestString("com.alipay.loanpromoweb.promo.task.taskTrigger",
+        return GreenFinanceRpcCall.call("com.alipay.loanpromoweb.promo.task.taskTrigger",
                 "[{\"appletId\":\"" + appletId + "\",\"stageCode\":\"" + stageCode + "\",\"taskCenId\":\"" + taskCenId
                         + "\"}]");
     }
 
 
     public static String signInTrigger(String sceneId) {
-        return ApplicationHook.requestString("com.alipay.loanpromoweb.promo.signin.trigger",
+        return GreenFinanceRpcCall.call("com.alipay.loanpromoweb.promo.signin.trigger",
                 "[{\"extInfo\":{},\"sceneId\":\"" + sceneId + "\"}]");
     }
 
@@ -75,6 +76,9 @@ public class BasePromoTaskRpcCall {
         if (appletId == null || appletId.trim().isEmpty()) {
             return;
         }
+        if (GreenFinanceRequestGate.isStopped()) {
+            return;
+        }
         try {
             String s = taskQuery(appletId);
             JSONObject jo = new JSONObject(s);
@@ -93,6 +97,9 @@ public class BasePromoTaskRpcCall {
             }
             Set<String> handled = new LinkedHashSet<>();
             for (int i = 0; i < taskDetailList.length(); i++) {
+                if (GreenFinanceRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject taskDetail = taskDetailList.optJSONObject(i);
                 if (taskDetail == null) {
                     continue;
@@ -111,6 +118,9 @@ public class BasePromoTaskRpcCall {
                 boolean acted = false;
                 boolean stop = false;
                 for (String action : actions) {
+                    if (GreenFinanceRequestGate.isStopped()) {
+                        return;
+                    }
                     int resultCode = triggerStage(appletId, taskId, action, tag);
                     if (resultCode < 0) {
                         stop = true;
@@ -128,6 +138,9 @@ public class BasePromoTaskRpcCall {
                         }
                         boolean hasReceive = false;
                         for (String item : actions) {
+                            if (GreenFinanceRequestGate.isStopped()) {
+                                break;
+                            }
                             if ("receive".equals(item)) {
                                 hasReceive = true;
                             }
@@ -168,6 +181,9 @@ public class BasePromoTaskRpcCall {
         if (!TaskRewardPolicy.isPromoAction(action)) {
             return 0;
         }
+        if (GreenFinanceRequestGate.isStopped()) {
+            return -1;
+        }
         try {
             JSONObject jo = new JSONObject(taskTrigger(appletId, action, taskId));
             GreenFinanceResultPolicy.Outcome outcome = GreenFinanceResultPolicy.classify(jo);
@@ -198,6 +214,9 @@ public class BasePromoTaskRpcCall {
                 return "";
             }
             for (int i = 0; i < details.length(); i++) {
+                if (GreenFinanceRequestGate.isStopped()) {
+                    return "";
+                }
                 JSONObject detail = details.optJSONObject(i);
                 if (detail != null && taskId.equals(detail.optString("taskId", "").trim())) {
                     return detail.optString("taskProcessStatus", "");
