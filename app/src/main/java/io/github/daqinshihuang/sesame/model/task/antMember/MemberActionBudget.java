@@ -329,6 +329,27 @@ public final class MemberActionBudget {
     /** 绿色经营其它（未归类）。 */
     public static final String CAT_GF_OTHER = "gf.other";
 
+    /** 读书听书主页与任务中心（任务中心/首页/广告位查询）。 */
+    public static final String CAT_BOOK_HOME = "book.home";
+    /** 读书听书阅读内容与同步（章节内容/阅读同步）。 */
+    public static final String CAT_BOOK_READ = "book.read";
+    /** 读书听书阅读能量查询（森林能量累计回读）。 */
+    public static final String CAT_BOOK_ENERGY = "book.energy";
+    /** 读书听书任务申报与领奖（任务完成/领取奖励）。 */
+    public static final String CAT_BOOK_TASK = "book.task";
+    /** 读书听书宝箱查询与开启。 */
+    public static final String CAT_BOOK_BOX = "book.box";
+    /** 读书听书听书播放页与进度同步。 */
+    public static final String CAT_BOOK_LISTEN = "book.listen";
+    /** 读书听书专辑详情与音源。 */
+    public static final String CAT_BOOK_ALBUM = "book.album";
+    /** 读书听书广告任务（广告位层/任务查询/完成）。 */
+    public static final String CAT_BOOK_ADS = "book.ads";
+    /** 读书听书书籍目录与详情。 */
+    public static final String CAT_BOOK_CATALOG = "book.catalog";
+    /** 读书听书其它（未归类）。 */
+    public static final String CAT_BOOK_OTHER = "book.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -478,6 +499,16 @@ public final class MemberActionBudget {
         m.put(CAT_GF_CAMP, 120);
         m.put(CAT_GF_PROVE, 120);
         m.put(CAT_GF_OTHER, 60);
+        m.put(CAT_BOOK_HOME, 200);
+        m.put(CAT_BOOK_READ, 400);
+        m.put(CAT_BOOK_ENERGY, 300);
+        m.put(CAT_BOOK_TASK, 300);
+        m.put(CAT_BOOK_BOX, 60);
+        m.put(CAT_BOOK_LISTEN, 300);
+        m.put(CAT_BOOK_ALBUM, 120);
+        m.put(CAT_BOOK_ADS, 120);
+        m.put(CAT_BOOK_CATALOG, 120);
+        m.put(CAT_BOOK_OTHER, 60);
         return m;
     }
 
@@ -921,6 +952,36 @@ public final class MemberActionBudget {
         }
         if (CAT_GF_OTHER.equals(cat)) {
             return "绿色经营其它";
+        }
+        if (CAT_BOOK_HOME.equals(cat)) {
+            return "读书听书主页与任务中心";
+        }
+        if (CAT_BOOK_READ.equals(cat)) {
+            return "读书听书阅读内容与同步";
+        }
+        if (CAT_BOOK_ENERGY.equals(cat)) {
+            return "读书听书阅读能量";
+        }
+        if (CAT_BOOK_TASK.equals(cat)) {
+            return "读书听书任务申报与领奖";
+        }
+        if (CAT_BOOK_BOX.equals(cat)) {
+            return "读书听书宝箱";
+        }
+        if (CAT_BOOK_LISTEN.equals(cat)) {
+            return "读书听书听书播放与同步";
+        }
+        if (CAT_BOOK_ALBUM.equals(cat)) {
+            return "读书听书专辑与音源";
+        }
+        if (CAT_BOOK_ADS.equals(cat)) {
+            return "读书听书广告任务";
+        }
+        if (CAT_BOOK_CATALOG.equals(cat)) {
+            return "读书听书书籍目录";
+        }
+        if (CAT_BOOK_OTHER.equals(cat)) {
+            return "读书听书其它";
         }
         return cat;
     }
