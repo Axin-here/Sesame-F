@@ -1179,6 +1179,31 @@ public class AntMemberExchange {
     }
 
     /**
+     * 重载/切号后补排整点秒杀。
+     *
+     * <p>{@code ModelTask.stopTask()} 会清空模型下的全部子任务，而切号/重载一定会走这一步：
+     * 排好的整点秒杀连同预热、校时、连打一起被清掉，之后没人重建，
+     * 到了整点日志里一条会员记录都没有（表现就是「一点动静也没有」）。
+     * 初始化完成后再排一次，让闹钟链在任何一次重载后都能自愈。
+     */
+    public static void rearmSecKill() {
+        try {
+            AntMember member = Model.getModel(AntMember.class);
+            if (member == null) {
+                return;
+            }
+            boolean enabled = !Boolean.FALSE.equals(member.getMemberPointExchangeSecKill().getValue());
+            String times = secKillTimesFor(member);
+            if (!enabled || times.isEmpty()) {
+                return;
+            }
+            scheduleSecKill(member, times, true);
+        } catch (Throwable t) {
+            Log.err(TAG, "rearmSecKill err:", t);
+        }
+    }
+
+    /**
      * 调度最近一个整点秒杀任务：先排预热（整点前 15 秒），再排到点毫秒级连打与窗口补抢。
      *
      * @param model   所属 Model（用于 addChildTask）

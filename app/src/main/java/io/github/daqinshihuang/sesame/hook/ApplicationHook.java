@@ -1413,6 +1413,8 @@ public class ApplicationHook {
             }
             offline = false;
             scheduleMidnightCash();
+            // 切号/重载会清空所有子任务，整点秒杀必须在这里补排，否则到点没有任何执行
+            io.github.daqinshihuang.sesame.model.task.antMember.AntMemberExchange.rearmSecKill();
             if (exec) {
                 AccountSwitchController.onRunResumed(resolveLoggedUid());
                 execHandler();
