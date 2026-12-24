@@ -9,6 +9,7 @@ import java.util.Set;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.extensions.ExtensionsHandle;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
@@ -18,6 +19,8 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.AntMemberAdTaskListMap;
 import io.github.daqinshihuang.sesame.util.idMap.AntMemberTaskListMap;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+
+import java.io.File;
 
 /**
  * 蚂蚁会员任务的公共基类。
@@ -170,9 +173,13 @@ public abstract class BaseAntMember extends ModelTask {
             return null;
         }
         try {
+            if (!consumeBudget(MemberActionBudget.CAT_TASK_FETCH)) {
+                return null;
+            }
             // 1009（人气太旺/请验证/系统繁忙）按退避重试：一次被限流就整天放弃等于把偶发限流当永久不可用
             JSONObject jo = ThrottleRetry.call(TAG + " signPageTaskList", AntMemberRpcCall::signPageTaskList);
-            TimeUtil.sleep(500);
+            recordOutcome(MemberResultPolicy.classify(jo));
+            paceSleep();
             if (jo == null) {
                 if (!force) {
                     handleFetchFailure("请求异常");
@@ -270,6 +277,84 @@ public abstract class BaseAntMember extends ModelTask {
         Log.i(TAG, message);
     }
 
+    /** 每日预算文件：落在 config/<uid>/ 下，切号按新 uid 隔离、跨重启保留。 */
+    private static final String BUDGET_FILE = "member_daily_budget.json";
+    /** 单轮节拍器：固定等待改「最小间隔 + 稳定抖动」，并带连续失败/风控/上限熔断。 */
+    protected static final MemberActionPacer PACER = new MemberActionPacer();
+    /** 单轮循环守卫：轮内请求预算 + 按 key 尝试上限 + 跨列表去重。 */
+    protected static final MemberLoopGuard GUARD = new MemberLoopGuard();
+
+    private static volatile MemberActionBudget memberBudget;
+    private static volatile String memberBudgetUid;
+
+    /** 当前 uid 对应的每日预算；切号时按新 uid 重建（落盘目录随 uid 切换）。 */
+    protected static MemberActionBudget budget() {
+        String uid = UserIdMap.getCurrentUid();
+        String key = uid == null ? "" : uid.trim();
+        MemberActionBudget b = memberBudget;
+        if (b != null && key.equals(memberBudgetUid)) {
+            return b;
+        }
+        synchronized (BaseAntMember.class) {
+            if (memberBudget == null || !key.equals(memberBudgetUid)) {
+                memberBudgetUid = key;
+                final File dir = key.isEmpty() ? null : FileUtil.getUserConfigDirectoryFile(key);
+                final File budgetFile = dir == null ? null : new File(dir, BUDGET_FILE);
+                memberBudget = new MemberActionBudget(new MemberActionBudget.Store() {
+                    @Override
+                    public String read() {
+                        return budgetFile == null ? "" : FileUtil.readFromFile(budgetFile);
+                    }
+
+                    @Override
+                    public void write(String content) {
+                        if (budgetFile != null) {
+                            FileUtil.write2File(content, budgetFile);
+                        }
+                    }
+                }, key, System.currentTimeMillis());
+            }
+            return memberBudget;
+        }
+    }
+
+    /** 每轮开头重置节拍/守卫并校验业务日预算。 */
+    protected static void beginMemberRound() {
+        PACER.reset();
+        GUARD.beginRound();
+        budget().roll(System.currentTimeMillis());
+    }
+
+    /** 占用一次每日额度；超限按分类只记一次日志，返回是否允许本次请求。 */
+    protected static boolean consumeBudget(String category) {
+        boolean ok = budget().tryConsume(category, System.currentTimeMillis());
+        if (!ok && !hasFlag("antmember::budget::" + category)) {
+            flagDay("antmember::budget::" + category);
+            Log.record("会员⏭️今日请求已达上限[" + MemberActionBudget.label(category) + "/"
+                    + budget().limit(category) + "]，跳过");
+        }
+        return ok;
+    }
+
+    /** 按节拍器的「最小间隔 + 抖动」等待；已熔断时不再等待。 */
+    protected static void paceSleep() {
+        if (PACER.isStopped()) {
+            return;
+        }
+        long wait = PACER.delayBeforeNext(System.currentTimeMillis());
+        if (wait > 0L) {
+            TimeUtil.sleep(wait);
+        }
+    }
+
+    /** 统一登记一次请求结果：节拍器与循环守卫同步驱动熔断。 */
+    protected static boolean recordOutcome(MemberResultPolicy.Outcome outcome) {
+        long now = System.currentTimeMillis();
+        boolean pacerOk = PACER.record(outcome, now);
+        boolean guardOk = GUARD.record(outcome);
+        return pacerOk && guardOk;
+    }
+
     /**
      * queryAllStatusTaskList 的成功判定。
      * <p>该接口成功时只返回 {@code ariverRpcTraceId} + {@code availableTaskList}，没有 {@code success}
@@ -305,8 +390,12 @@ public abstract class BaseAntMember extends ModelTask {
             return null;
         }
         try {
+            if (!consumeBudget(MemberActionBudget.CAT_TASK_QUERY)) {
+                return null;
+            }
             JSONObject jo = ThrottleRetry.call(TAG + " queryAllStatusTaskList", AntMemberRpcCall::queryAllStatusTaskList);
-            TimeUtil.sleep(500);
+            recordOutcome(MemberResultPolicy.classify(jo));
+            paceSleep();
             if (jo == null) {
                 return null;
             }
@@ -530,6 +619,11 @@ public abstract class BaseAntMember extends ModelTask {
                 return false;
             }
             String targetBusiness = targetBusinessArr.getString(0);
+            // 同一条任务可能同时出现在 signPageTaskList 与 queryAllStatusTaskList：本轮只处理一次
+            if (!GUARD.claim(adOnly ? "adBrowse" : "memberBrowse", name + ":" + id)) {
+                logSkipOnce("antmember::dup::" + name, label + "⏭️跳过[" + name + "]#本轮已处理");
+                return false;
+            }
             // targetBusiness 格式为 bizType#bizSubType#bizParam，第 1 段是 bizType。
             // 仅处理 BROWSE 类任务：其它类型（如 CALL_APP）与 executeTask 固定的 bizType=BROWSE
             // 组合不被服务端支持，跳过并打当日标记，避免每轮 applyTask/executeTask 反复失败刷屏
@@ -543,13 +637,25 @@ public abstract class BaseAntMember extends ModelTask {
                 return false;
             }
             for (int i = left; i <= right; i++) {
+                if (!GUARD.tryRequest()) {
+                    Log.i(TAG, label + "本轮请求预算已达上限，停止[" + name + "]后续次数");
+                    break;
+                }
+                if (!consumeBudget(MemberActionBudget.CAT_TASK_APPLY)) {
+                    break;
+                }
                 JSONObject jo = new JSONObject(AntMemberRpcCall.applyTask(name, id));
-                TimeUtil.sleep(300);
+                MemberResultPolicy.Outcome applyOutcome = MemberResultPolicy.classify(jo);
+                recordOutcome(applyOutcome);
+                paceSleep();
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     logSkipOnce("antmember::applyFail::" + name, label + "⏭️跳过[" + name + "]#申请失败: "
                             + StringUtil.truncate(jo.toString(), 160));
                     //检查并标记黑名单任务
                     MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", name, jo);
+                    if (MemberResultPolicy.shouldStopLoop(applyOutcome)) {
+                        break;
+                    }
                     continue;
                 }
                 String bizParam;
@@ -562,12 +668,17 @@ public abstract class BaseAntMember extends ModelTask {
                     bizSubType = targetBusinessArray[0];
                 }
                 jo = new JSONObject(AntMemberRpcCall.executeTask(bizParam, bizSubType));
-                TimeUtil.sleep(300);
+                MemberResultPolicy.Outcome execOutcome = MemberResultPolicy.classify(jo);
+                recordOutcome(execOutcome);
+                paceSleep();
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     logSkipOnce("antmember::execFail::" + name, label + "⏭️跳过[" + name + "]#上报失败: "
                             + StringUtil.truncate(jo.toString(), 160));
                     //检查并标记黑名单任务
                     MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", name, jo);
+                    if (MemberResultPolicy.shouldStopLoop(execOutcome)) {
+                        break;
+                    }
                     continue;
                 }
                 String ex = left == right && left == 1 ? "" : "(" + (i + 1) + "/" + right + ")";
@@ -603,7 +714,15 @@ public abstract class BaseAntMember extends ModelTask {
                 awardNum = Integer.parseInt(awardParamPoint);
             } catch (Throwable ignored) {
             }
+            if (!GUARD.claim("adTask", bizId + ":" + adId)) {
+                logSkipOnce("antmember::dupAd::" + name, label + "⏭️跳过[" + name + "]#本轮已处理");
+                return false;
+            }
+            if (!consumeBudget(MemberActionBudget.CAT_AD_TASK)) {
+                return false;
+            }
             JSONObject applyJo = new JSONObject(AntMemberRpcCall.applyAdTask(bizId, adId, awardNum, extMap));
+            recordOutcome(MemberResultPolicy.classify(applyJo));
             if (!isAdTaskOk(applyJo)) {
                 Log.record(label + "⏭️跳过[" + name + "]#广告任务申请失败");
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberAdTaskList", name, applyJo);
@@ -613,6 +732,8 @@ public abstract class BaseAntMember extends ModelTask {
             int browseSeconds = config.optInt("browseSeconds", 15);
             TimeUtil.sleep(Math.max(browseSeconds, 15) * 1000L);
             JSONObject finishJo = new JSONObject(AntMemberRpcCall.finishAdTask(bizId));
+            recordOutcome(MemberResultPolicy.classify(finishJo));
+            paceSleep();
             if (!isAdTaskOk(finishJo)) {
                 Log.record(label + "⏭️跳过[" + name + "]#广告任务完成失败");
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberAdTaskList", name, finishJo);

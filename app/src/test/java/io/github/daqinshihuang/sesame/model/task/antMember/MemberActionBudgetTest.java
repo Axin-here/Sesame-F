@@ -1,0 +1,125 @@
+package io.github.daqinshihuang.sesame.model.task.antMember;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Calendar;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.junit.Test;
+
+public class MemberActionBudgetTest {
+
+    private static final class MemStore implements MemberActionBudget.Store {
+        String content = "";
+
+        @Override
+        public String read() {
+            return content;
+        }
+
+        @Override
+        public void write(String value) {
+            content = value;
+        }
+    }
+
+    private static long beijing(int y, int mo, int d, int h) {
+        Calendar c = Calendar.getInstance(MemberClock.BUSINESS_TZ);
+        c.clear();
+        c.set(y, mo - 1, d, h, 0, 0);
+        return c.getTimeInMillis();
+    }
+
+    @Test
+    public void defaultLimitsCoverAllCategories() {
+        Map<String, Integer> m = MemberActionBudget.defaultLimits();
+        assertEquals(16, m.size());
+        for (Map.Entry<String, Integer> e : m.entrySet()) {
+            assertTrue(e.getKey(), e.getValue() > 0);
+            assertFalse(MemberActionBudget.label(e.getKey()).isEmpty());
+        }
+    }
+
+    @Test
+    public void consumesUntilLimitThenRejects() {
+        MemStore store = new MemStore();
+        long now = beijing(2026, 12, 24, 10);
+        Map<String, Integer> limits = new LinkedHashMap<>();
+        limits.put("test.cat", 2);
+        MemberActionBudget b = new MemberActionBudget(store, "u1", limits, now);
+        assertTrue(b.tryConsume("test.cat", now));
+        assertTrue(b.tryConsume("test.cat", now));
+        assertFalse(b.tryConsume("test.cat", now));
+        assertEquals(2, b.count("test.cat", now));
+        assertEquals(0, b.remaining("test.cat", now));
+    }
+
+    @Test
+    public void unknownCategoryIsRejected() {
+        MemberActionBudget b = new MemberActionBudget(new MemStore(), "u1",
+                beijing(2026, 12, 24, 10));
+        assertFalse(b.tryConsume("nope", beijing(2026, 12, 24, 10)));
+        assertEquals(0, b.limit("nope"));
+    }
+
+    @Test
+    public void persistsAndRestoresSameDayAndScope() {
+        MemStore store = new MemStore();
+        long now = beijing(2026, 12, 24, 10);
+        MemberActionBudget a = new MemberActionBudget(store, "u1", now);
+        assertTrue(a.tryConsume(MemberActionBudget.CAT_MEMBER_SIGN, now));
+        assertEquals(1, a.count(MemberActionBudget.CAT_MEMBER_SIGN, now));
+
+        MemberActionBudget b = new MemberActionBudget(store, "u1", now);
+        assertEquals(1, b.count(MemberActionBudget.CAT_MEMBER_SIGN, now));
+    }
+
+    @Test
+    public void scopeMismatchIgnoresOtherAccountCounts() {
+        MemStore store = new MemStore();
+        long now = beijing(2026, 12, 24, 10);
+        MemberActionBudget a = new MemberActionBudget(store, "u1", now);
+        assertTrue(a.tryConsume(MemberActionBudget.CAT_CERT_PAGE, now));
+
+        MemberActionBudget b = new MemberActionBudget(store, "u2", now);
+        assertEquals(0, b.count(MemberActionBudget.CAT_CERT_PAGE, now));
+    }
+
+    @Test
+    public void newBeijingDayResetsCounts() {
+        MemStore store = new MemStore();
+        long day1 = beijing(2026, 12, 24, 23);
+        long day2 = beijing(2026, 12, 25, 0);
+        MemberActionBudget b = new MemberActionBudget(store, "u1", day1);
+        assertTrue(b.tryConsume(MemberActionBudget.CAT_CERT_PAGE, day1));
+        assertEquals(1, b.count(MemberActionBudget.CAT_CERT_PAGE, day1));
+
+        b.roll(day2);
+        assertEquals(0, b.count(MemberActionBudget.CAT_CERT_PAGE, day2));
+        assertTrue(b.tryConsume(MemberActionBudget.CAT_CERT_PAGE, day2));
+    }
+
+    @Test
+    public void corruptPayloadTreatedAsEmptyBudget() {
+        MemStore store = new MemStore();
+        store.content = "{not json";
+        long now = beijing(2026, 12, 24, 10);
+        MemberActionBudget b = new MemberActionBudget(store, "u1", now);
+        assertEquals(0, b.count(MemberActionBudget.CAT_CERT_PAGE, now));
+        assertTrue(b.tryConsume(MemberActionBudget.CAT_CERT_PAGE, now));
+    }
+
+    @Test
+    public void summaryListsConsumedCategories() {
+        long now = beijing(2026, 12, 24, 10);
+        MemberActionBudget b = new MemberActionBudget(new MemStore(), "u1", now);
+        assertTrue(b.summary(now).contains("未消耗"));
+        assertTrue(b.tryConsume(MemberActionBudget.CAT_GOLD_TASK, now));
+        String s = b.summary(now);
+        assertTrue(s.contains("黄金票任务"));
+        assertTrue(s.contains("1/"));
+    }
+}
