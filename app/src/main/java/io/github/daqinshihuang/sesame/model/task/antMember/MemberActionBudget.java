@@ -154,6 +154,24 @@ public final class MemberActionBudget {
     public static final String CAT_GB_MALL_QUERY = "gb.mall.query";
     /** 金豆商城兑换（exchangeBenefit）。 */
     public static final String CAT_GB_MALL_ACTION = "gb.mall.action";
+    /** 蚂蚁新村自家主页 / 摊位列表 / 结余结算 / 邀请排行（self.home / shop.list / settle* / rank.invite.open）。 */
+    public static final String CAT_STALL_HOME = "stall.home";
+    /** 蚂蚁新村好友主页查询（friend.home，含摆摊选友 / 贴罚单预查）。 */
+    public static final String CAT_STALL_FRIEND = "stall.friend";
+    /** 蚂蚁新村任务链路（task.list / sign / finish / award / xlight 广告任务）。 */
+    public static final String CAT_STALL_TASK = "stall.task";
+    /** 蚂蚁新村摊位动作（摆摊 / 收摊 / 收摊预检 / 请走小摊 / 一键邀请摆摊）。 */
+    public static final String CAT_STALL_SHOP = "stall.shop";
+    /** 蚂蚁新村肥料链路（查询 / 收取 / 丢肥料 / 损失列表）。 */
+    public static final String CAT_STALL_MANURE = "stall.manure";
+    /** 蚂蚁新村分享助力与邀请开通（shareP2P / 助力 / 邀请注册）。 */
+    public static final String CAT_STALL_HELP = "stall.help";
+    /** 蚂蚁新村公益捐赠（信封 / 项目列表 / 详情 / 捐赠）。 */
+    public static final String CAT_STALL_PROJECT = "stall.project";
+    /** 蚂蚁新村贴罚单（找下一个好友 / 贴罚单）。 */
+    public static final String CAT_STALL_TICKET = "stall.ticket";
+    /** 蚂蚁新村其它动作（排行捐赠 / 解锁新村 / 路线图 / 拉起 schema）。 */
+    public static final String CAT_STALL_OTHER = "stall.other";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -219,6 +237,15 @@ public final class MemberActionBudget {
         m.put(CAT_GB_EXCHANGE, 40);
         m.put(CAT_GB_MALL_QUERY, 120);
         m.put(CAT_GB_MALL_ACTION, 30);
+        m.put(CAT_STALL_HOME, 80);
+        m.put(CAT_STALL_FRIEND, 160);
+        m.put(CAT_STALL_TASK, 160);
+        m.put(CAT_STALL_SHOP, 60);
+        m.put(CAT_STALL_MANURE, 20);
+        m.put(CAT_STALL_HELP, 80);
+        m.put(CAT_STALL_PROJECT, 20);
+        m.put(CAT_STALL_TICKET, 80);
+        m.put(CAT_STALL_OTHER, 40);
         return m;
     }
 
@@ -407,6 +434,33 @@ public final class MemberActionBudget {
         }
         if (CAT_GB_MALL_ACTION.equals(cat)) {
             return "金豆商城兑换";
+        }
+        if (CAT_STALL_HOME.equals(cat)) {
+            return "新村主页与摊位";
+        }
+        if (CAT_STALL_FRIEND.equals(cat)) {
+            return "新村好友主页";
+        }
+        if (CAT_STALL_TASK.equals(cat)) {
+            return "新村任务";
+        }
+        if (CAT_STALL_SHOP.equals(cat)) {
+            return "新村摆摊收摊";
+        }
+        if (CAT_STALL_MANURE.equals(cat)) {
+            return "新村肥料";
+        }
+        if (CAT_STALL_HELP.equals(cat)) {
+            return "新村助力邀请";
+        }
+        if (CAT_STALL_PROJECT.equals(cat)) {
+            return "新村公益捐赠";
+        }
+        if (CAT_STALL_TICKET.equals(cat)) {
+            return "新村贴罚单";
+        }
+        if (CAT_STALL_OTHER.equals(cat)) {
+            return "新村其它";
         }
         return cat;
     }
