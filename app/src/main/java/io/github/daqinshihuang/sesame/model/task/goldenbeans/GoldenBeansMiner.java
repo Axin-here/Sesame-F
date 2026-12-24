@@ -87,7 +87,7 @@ public final class GoldenBeansMiner {
             int remainingTimes = taskProgress.optInt("remainingTimes", 0);
             boolean canGrab = taskProgress.optBoolean("canGrab", false);
             int grabbedTimes = 0;
-            while (canGrab && remainingTimes > 0) {
+            while (canGrab && remainingTimes > 0 && !GoldenBeansRequestGate.isStopped()) {
                 String itemId = candidateIndex < beanItemIds.size() ? beanItemIds.get(candidateIndex) : "";
                 String expectedResult = itemId.isEmpty() ? "EMPTY" : "BEAN";
                 GoldenBeansSupport.pause(interval);

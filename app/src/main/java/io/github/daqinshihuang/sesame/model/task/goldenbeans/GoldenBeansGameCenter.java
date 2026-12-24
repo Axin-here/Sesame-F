@@ -47,6 +47,11 @@ public final class GoldenBeansGameCenter {
                 return false;
             }
             for (int round = 0; round < MAX_ROUND; round++) {
+                if (GoldenBeansRequestGate.isStopped()) {
+                    Log.record("金豆乐园⏸️请求闸门熔断[" + GoldenBeansRequestGate.stopDetail()
+                            + "]#本轮停止推进");
+                    return false;
+                }
                 JSONObject drawRights = GoldenBeansSupport.findObject(snapshot, "gameCenterDrawRights");
                 int quotaCanUse = drawRights != null ? Math.max(drawRights.optInt("quotaCanUse", 0), 0) : 0;
                 int usedQuota = drawRights != null ? Math.max(drawRights.optInt("usedQuota", 0), 0) : 0;

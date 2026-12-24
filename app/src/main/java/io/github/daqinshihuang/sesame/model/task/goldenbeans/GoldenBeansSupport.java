@@ -157,13 +157,9 @@ public final class GoldenBeansSupport {
         return "";
     }
 
-    /** 按操作间隔休眠，下限 200ms；线程中断时恢复中断标记 */
+    /** 按操作间隔休眠：走统一请求闸门节拍（最小间隔 + 抖动），并补足用户配置的更大间隔 */
     public static void pause(int interval) {
-        try {
-            Thread.sleep(Math.max(interval, 200));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        GoldenBeansRequestGate.pause(interval);
     }
 
     // ===== 每日标记：统一按北京时间业务日隔离 =====

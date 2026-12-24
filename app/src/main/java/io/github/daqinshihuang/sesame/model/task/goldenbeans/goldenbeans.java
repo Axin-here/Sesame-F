@@ -94,6 +94,8 @@ public class goldenbeans extends ModelTask {
     @Override
     public void run() {
         try {
+            // 每轮开头重置金豆请求闸门（节拍 / 尝试表 / 熔断）并对齐业务日预算
+            GoldenBeansRequestGate.beginRound();
             int interval = Math.max(executeInterval.getValue() != null ? executeInterval.getValue() : 500, 500);
 
             boolean signEnabled = GoldenBeansSupport.enabled(goldenBeansSign);

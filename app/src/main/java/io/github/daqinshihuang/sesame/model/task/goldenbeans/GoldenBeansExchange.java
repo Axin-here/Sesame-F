@@ -33,6 +33,10 @@ public final class GoldenBeansExchange {
      */
     public static void exchangeManure(int interval, int dailyLimit) {
         try {
+            if (GoldenBeansRequestGate.isStopped()) {
+                Log.record("金豆换豆⏸️请求闸门熔断[" + GoldenBeansRequestGate.stopDetail() + "]#本轮跳过");
+                return;
+            }
             if (GoldenBeansSupport.hasFlagToday(FLAG_MANURE_DAY_STOP)) {
                 Log.i(GoldenBeansSupport.TAG, "金豆换豆⏸️今日已达兑换上限#跳过");
                 return;
@@ -134,6 +138,10 @@ public final class GoldenBeansExchange {
      */
     public static void exchangeSesame(int interval, int dailyBeanLimit, int reserveManure) {
         try {
+            if (GoldenBeansRequestGate.isStopped()) {
+                Log.record("金豆芝麻粒换豆⏸️请求闸门熔断[" + GoldenBeansRequestGate.stopDetail() + "]#本轮跳过");
+                return;
+            }
             if (GoldenBeansSupport.hasFlagToday(FLAG_SESAME_DAY_STOP)) {
                 Log.i(GoldenBeansSupport.TAG, "金豆芝麻粒换豆⏸️今日已达兑换上限#跳过");
                 return;

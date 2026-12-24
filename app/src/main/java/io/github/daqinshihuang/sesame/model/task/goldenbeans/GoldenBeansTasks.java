@@ -269,6 +269,13 @@ public final class GoldenBeansTasks {
             int handled = 0;
             boolean changed = false;
             for (int i = 0; i < taskList.length(); i++) {
+                if (GoldenBeansRequestGate.isStopped()) {
+                    // 风控 / 上限 / 连续失败 / 单轮预算耗尽：停本轮剩余任务，下轮再续
+                    Log.record("金豆[" + entry.alias + "]任务⏸️请求闸门熔断["
+                            + GoldenBeansRequestGate.stopDetail() + "]#本轮剩余任务跳过");
+                    unresolved = true;
+                    break;
+                }
                 JSONObject task = taskList.optJSONObject(i);
                 if (task == null) {
                     continue;
@@ -351,6 +358,10 @@ public final class GoldenBeansTasks {
                     int remain = rightsTimesLimit > rightsTimes ? rightsTimesLimit - rightsTimes : 1;
                     boolean anyDone = false;
                     for (int cnt = 0; cnt < remain; cnt++) {
+                        if (GoldenBeansRequestGate.isStopped()) {
+                            unresolved = true;
+                            break;
+                        }
                         // 最后一档才走列表复核：中间档是"里程碑"语义（列表要打满才变完成），
                         // 按响应推进即可，否则中间档会被判"未完成"、break 掉后续档位
                         if (!finishTask(entry, taskId, taskName, rightsTimes + cnt, cnt == remain - 1)) {
@@ -836,6 +847,9 @@ public final class GoldenBeansTasks {
 
             // 两个入口的任务场景不同，需要分别同步各自的列表
             for (GoldenBeansEntry entry : GoldenBeansEntry.ALL) {
+                if (GoldenBeansRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject syncJo = GoldenBeansSupport.parse(goldenbeansRpcCall.pullOf(
                         entry.bizType, entry.source, "FARM_TASK", "TASK_LIST"));
                 if (!GoldenBeansSupport.ok(syncJo)) {

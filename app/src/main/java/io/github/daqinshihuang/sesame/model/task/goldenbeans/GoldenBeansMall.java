@@ -55,6 +55,11 @@ public final class GoldenBeansMall {
             }
             int exchanged = 0;
             for (int i = 0; i < items.length() && exchanged < MAX_EXCHANGE_PER_RUN; i++) {
+                if (GoldenBeansRequestGate.isStopped()) {
+                    Log.record("金豆商城⏸️请求闸门熔断[" + GoldenBeansRequestGate.stopDetail()
+                            + "]#本轮剩余兑换跳过");
+                    break;
+                }
                 JSONObject item = items.optJSONObject(i);
                 if (item == null) {
                     continue;

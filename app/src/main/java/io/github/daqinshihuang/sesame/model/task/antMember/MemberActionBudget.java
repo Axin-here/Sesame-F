@@ -136,6 +136,24 @@ public final class MemberActionBudget {
     public static final String CAT_EXCHANGE_ACTION = "exchange.action";
     /** 会员积分整点秒杀兑换（毫秒级连打，独立分类防误刷）。 */
     public static final String CAT_EXCHANGE_SECKILL = "exchange.seckill";
+    /** 金豆夺宝主页 / 数据同步 / 任务列表拉取（index / sync / 两入口 pull）。 */
+    public static final String CAT_GB_HOME = "gb.home";
+    /** 金豆夺宝每日签到（checkIn）。 */
+    public static final String CAT_GB_SIGN = "gb.sign";
+    /** 金豆夺宝营销弹窗触发（fire）。 */
+    public static final String CAT_GB_POPUP = "gb.popup";
+    /** 金豆夺宝任务完成 / 领奖 / 伪申报（submitTask / claimAward / doFarmTask）。 */
+    public static final String CAT_GB_TASK = "gb.task";
+    /** 金豆乐园列表查询与抽奖（queryGameList / drawGameCenterAward）。 */
+    public static final String CAT_GB_GAME = "gb.game";
+    /** 金猫矿工首页 / 抓取 / 同步（miner.index / miner.grab / pull）。 */
+    public static final String CAT_GB_MINER = "gb.miner";
+    /** 金豆换豆（肥料换豆 / 芝麻粒换豆）。 */
+    public static final String CAT_GB_EXCHANGE = "gb.exchange";
+    /** 金豆商城列表与订单回查（itemList / queryExchangeOrders）。 */
+    public static final String CAT_GB_MALL_QUERY = "gb.mall.query";
+    /** 金豆商城兑换（exchangeBenefit）。 */
+    public static final String CAT_GB_MALL_ACTION = "gb.mall.action";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -192,6 +210,15 @@ public final class MemberActionBudget {
         m.put(CAT_EXCHANGE_BALANCE, 120);
         m.put(CAT_EXCHANGE_ACTION, 20);
         m.put(CAT_EXCHANGE_SECKILL, 360);
+        m.put(CAT_GB_HOME, 180);
+        m.put(CAT_GB_SIGN, 8);
+        m.put(CAT_GB_POPUP, 12);
+        m.put(CAT_GB_TASK, 240);
+        m.put(CAT_GB_GAME, 120);
+        m.put(CAT_GB_MINER, 120);
+        m.put(CAT_GB_EXCHANGE, 40);
+        m.put(CAT_GB_MALL_QUERY, 120);
+        m.put(CAT_GB_MALL_ACTION, 30);
         return m;
     }
 
@@ -353,6 +380,33 @@ public final class MemberActionBudget {
         }
         if (CAT_EXCHANGE_SECKILL.equals(cat)) {
             return "会员整点秒杀";
+        }
+        if (CAT_GB_HOME.equals(cat)) {
+            return "金豆主页同步";
+        }
+        if (CAT_GB_SIGN.equals(cat)) {
+            return "金豆签到";
+        }
+        if (CAT_GB_POPUP.equals(cat)) {
+            return "金豆弹窗触发";
+        }
+        if (CAT_GB_TASK.equals(cat)) {
+            return "金豆任务完成";
+        }
+        if (CAT_GB_GAME.equals(cat)) {
+            return "金豆乐园抽奖";
+        }
+        if (CAT_GB_MINER.equals(cat)) {
+            return "金猫矿工";
+        }
+        if (CAT_GB_EXCHANGE.equals(cat)) {
+            return "金豆换豆";
+        }
+        if (CAT_GB_MALL_QUERY.equals(cat)) {
+            return "金豆商城查询";
+        }
+        if (CAT_GB_MALL_ACTION.equals(cat)) {
+            return "金豆商城兑换";
         }
         return cat;
     }
