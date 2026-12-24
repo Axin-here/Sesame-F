@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -200,7 +201,8 @@ fun ThemeCard(
     val glassOn = color == null && level != GlassLevel.OFF
     val backdrop = LocalLiquidGlassBackdrop.current
     val dark = palette.background.luminance() < 0.35f
-    if (glassOn && backdrop != null && LiquidGlass.supported) {
+    val glassStyle = remember(dark, LiquidGlass.refraction) { liquidGlassStyle(dark) }
+    if (glassOn && backdrop != null && LiquidGlass.realGlassSupported) {
         // 主题自己的「液态玻璃」选项：使用宿主提供的背景采样层绘制真实玻璃卡片
         Box(
             modifier
@@ -208,7 +210,7 @@ fun ThemeCard(
                 .glassPanel(
                     backdrop = requireNotNull(backdrop),
                     shape = GlassShape(cornerRadius = radius),
-                    style = liquidGlassStyle(dark),
+                    style = glassStyle,
                     material = liquidGlassMaterial(dark),
                     shading = level == GlassLevel.ENHANCED,
                     shadow = GlassShadows.Regular

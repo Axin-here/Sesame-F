@@ -79,6 +79,7 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.daqinshihuang.sesame.ui.theme.ThemeStore
 import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
 import io.github.daqinshihuang.sesame.ui.settings.PercentInputPolicy
+import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
 import kotlinx.coroutines.NonCancellable
 import io.github.daqinshihuang.sesame.ui.settings.ThemeFrameworkPolicy
 import androidx.compose.runtime.DisposableEffect
@@ -571,7 +572,7 @@ private fun ThemeSettingsScreen(
                             val summary = when {
                                 def.binding == BINDING_GLASS_LEVEL && isActive &&
                                     LiquidGlass.level == GlassLevel.ENHANCED && LiquidGlass.effectiveLevel != LiquidGlass.level ->
-                                    "当前设备不支持背景模糊，已按「标准」渲染"
+                                    LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)
                                 def.binding == BINDING_GLASS_REFRACTION && isActive && !LiquidGlass.supported ->
                                     "当前设备不支持背景模糊，玻璃强度已降级不生效"
                                 else -> baseSummary
@@ -814,12 +815,45 @@ private fun ThemeSettingsScreen(
                 color = MiuixTheme.colorScheme.onBackground
             )
             def.options.forEach { option ->
+                val capabilityHint = when (def.binding) {
+                    BINDING_GLASS_LEVEL -> LiquidGlassPolicy.optionHint(
+                        option.value,
+                        LiquidGlass.supported,
+                        LiquidGlass.backdropSampling
+                    )
+                    BINDING_GLASS_REFRACTION -> if (LiquidGlass.supported) "" else LiquidGlassPolicy.refractionUnsupportedText()
+                    else -> ""
+                }
+                val optionSummary = listOf(option.summary, capabilityHint)
+                    .filter { it.isNotBlank() }
+                    .joinToString("；")
                 RadioButtonPreference(
                     title = option.label,
-                    summary = option.summary.ifBlank { null },
+                    summary = optionSummary.ifBlank { null },
                     selected = current == option.value,
                     onClick = {
                         ThemePrefs.setSettingFor(context, theme, def.key, option.value)
+                        if (def.binding == BINDING_GLASS_LEVEL && ThemePrefs.activeTheme.prefId == theme.prefId) {
+                            val expected = when (option.value) {
+                                "standard" -> GlassLevel.STANDARD
+                                "enhanced" -> GlassLevel.ENHANCED
+                                else -> GlassLevel.OFF
+                            }
+                            if (LiquidGlass.level != expected) {
+                                ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())
+                            } else {
+                                ToastUtil.show(
+                                    context,
+                                    LiquidGlassPolicy.levelSwitchText(
+                                        expected.name,
+                                        LiquidGlass.supported,
+                                        LiquidGlass.backdropSampling
+                                    )
+                                )
+                            }
+                        } else if (def.binding == BINDING_GLASS_REFRACTION && !LiquidGlass.supported) {
+                            ToastUtil.show(context, LiquidGlassPolicy.refractionUnsupportedText())
+                        }
                         choiceDialog = null
                     }
                 )

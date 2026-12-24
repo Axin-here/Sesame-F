@@ -355,8 +355,13 @@ object ThemePrefs {
         val app = context.applicationContext
         val source = bindingSource()
         val def = source.effectiveSettings().firstOrNull { it.binding == binding } ?: return false
-        setSettingFor(app, source, def.key, value)
-        return true
+        return try {
+            setSettingFor(app, source, def.key, value)
+            true
+        } catch (t: Throwable) {
+            Log.err("ThemePrefs", "应用外观绑定失败（$binding）：${t.message ?: t.javaClass.simpleName}")
+            false
+        }
     }
 
     /** 把某个主题自己的字体与设置项清空，恢复主题包/内置定义的默认值 */

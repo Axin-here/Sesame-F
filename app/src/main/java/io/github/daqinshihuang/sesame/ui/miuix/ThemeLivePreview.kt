@@ -44,6 +44,7 @@ import io.github.daqinshihuang.sesame.ui.theme.ThemeDeclarativePage
 import io.github.daqinshihuang.sesame.ui.theme.ThemeNode
 import io.github.daqinshihuang.sesame.ui.theme.ThemePackage
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
+import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
 import io.github.daqinshihuang.sesame.ui.theme.layouts.NativeHomePreview
 import io.github.daqinshihuang.sesame.ui.theme.layouts.resolveNativeLayout
 import io.github.daqinshihuang.sesame.ui.theme.previewSampleIllustratedPage
@@ -154,19 +155,31 @@ private fun BuiltInThemePreview(
     val sample = remember { previewSampleIllustratedPage() }
     val scheme = MiuixTheme.colorScheme
     val isDark = dark || scheme.surface.luminance() < 0.35f
-    val previewGlass = remember(theme) {
+    // 主题设置页改「液态玻璃效果 / 玻璃强度」后必须立刻反映到预览：
+    // 读取放在 remember 外并作为 key，否则快照状态变化不会触发重算。
+    val glassLevelValue = ThemePrefs.settingValueFor(theme, "glassLevel")
+    val glassRefractionValue = ThemePrefs.settingValueFor(theme, "glassRefraction")
+    val previewGlass = remember(
+        theme,
+        glassLevelValue,
+        glassRefractionValue,
+        LiquidGlass.supported,
+        LiquidGlass.backdropSampling
+    ) {
         if (theme.id == THEME_ID_LIQUID_GLASS) {
-            val rawLevel = when (ThemePrefs.settingValueFor(theme, "glassLevel")) {
+            val rawLevel = when (glassLevelValue) {
                 "standard" -> GlassLevel.STANDARD
                 "off" -> GlassLevel.OFF
                 else -> GlassLevel.ENHANCED
             }
-            val level = when {
-                rawLevel == GlassLevel.OFF -> GlassLevel.OFF
-                rawLevel == GlassLevel.ENHANCED && !LiquidGlass.supported -> GlassLevel.STANDARD
-                else -> rawLevel
-            }
-            val refraction = when (ThemePrefs.settingValueFor(theme, "glassRefraction")) {
+            val level = GlassLevel.fromCode(
+                LiquidGlassPolicy.effectiveLevelCode(
+                    rawLevel.code,
+                    LiquidGlass.supported,
+                    LiquidGlass.backdropSampling
+                )
+            )
+            val refraction = when (glassRefractionValue) {
                 "weak" -> GlassRefraction.WEAK
                 "strong" -> GlassRefraction.STRONG
                 else -> GlassRefraction.MEDIUM

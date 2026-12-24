@@ -20,7 +20,6 @@ import io.github.daqinshihuang.sesame.BuildConfig
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig
 import io.github.daqinshihuang.sesame.ui.settings.NativeTabPolicy
 import io.github.daqinshihuang.sesame.ui.HostBridge
-import io.github.daqinshihuang.sesame.ui.glass.GlassSupport
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.ThemePrefs
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_FLOATING_NAV
@@ -28,6 +27,7 @@ import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_REFRACTION
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_MONET
 import io.github.daqinshihuang.sesame.ui.settings.AppearanceBindingPolicy
+import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
 import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
 import io.github.daqinshihuang.sesame.ui.settings.IconVisibilityPolicy
 import io.github.daqinshihuang.sesame.ui.settings.PermissionRefreshPolicy
@@ -2286,7 +2286,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
             summary = when {
                 glassLevelLocked -> AppearanceBindingPolicy.lockedHint(glassFixedLabel)
                 glassLevel == GlassLevel.ENHANCED && effectiveGlassLevel != glassLevel ->
-                    "当前设备不支持背景模糊，已按「标准」渲染"
+                    LiquidGlassPolicy.fallbackHint(LiquidGlass.supported, LiquidGlass.backdropSampling)
                 else -> "${glassLevel.label}：${glassLevel.summary}"
             },
             onClick = {
@@ -2319,13 +2319,26 @@ fun SettingsTab(activity: MiuixMainActivity) {
                     color = MiuixTheme.colorScheme.onBackground
                 )
                 GlassLevel.entries.forEach { lv ->
+                    val lvHint = LiquidGlassPolicy.optionHint(
+                        AppearanceBindingPolicy.glassLevelValue(lv.name),
+                        LiquidGlass.supported,
+                        LiquidGlass.backdropSampling
+                    )
                     RadioButtonPreference(
                         title = lv.label,
-                        summary = lv.summary,
+                        summary = if (lvHint.isEmpty()) lv.summary else lv.summary + "；" + lvHint,
                         selected = glassLevel == lv,
                         onClick = {
                             if (!ThemePrefs.applyGlobalBinding(context, BINDING_GLASS_LEVEL, AppearanceBindingPolicy.glassLevelValue(lv.name))) {
                                 LiquidGlass.setLevel(context, lv)
+                            }
+                            if (LiquidGlass.level != lv) {
+                                ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())
+                            } else {
+                                ToastUtil.show(
+                                    context,
+                                    LiquidGlassPolicy.levelSwitchText(lv.name, LiquidGlass.supported, LiquidGlass.backdropSampling)
+                                )
                             }
                             // 选增强档时保留弹窗，便于接着调下方的玻璃强度；其他档关闭
                             if (lv != GlassLevel.ENHANCED) showGlassLevelDialog = false
@@ -2342,15 +2355,22 @@ fun SettingsTab(activity: MiuixMainActivity) {
                     GlassRefraction.entries.forEach { r ->
                         RadioButtonPreference(
                             title = "${r.label}（${r.dp}dp）",
-                            summary = if (GlassSupport.canRefract) "边缘折射强度，越大边缘弯曲越明显" else "需要 Android 13 及以上",
+                            summary = if (LiquidGlass.supported) "边缘折射强度，越大边缘弯曲越明显" else "当前设备不支持背景模糊，需 Android 13 及以上",
                             selected = LiquidGlass.refraction == r,
                             onClick = {
                                 if (glassRefractionLocked) {
                                     ToastUtil.show(context, AppearanceBindingPolicy.lockedHint("固定强度"))
-                                } else if (GlassSupport.canRefract &&
-                                    !ThemePrefs.applyGlobalBinding(context, BINDING_GLASS_REFRACTION, AppearanceBindingPolicy.refractionValue(r.name))
-                                ) {
-                                    LiquidGlass.setRefraction(context, r)
+                                } else if (!LiquidGlass.supported) {
+                                    ToastUtil.show(context, LiquidGlassPolicy.refractionUnsupportedText())
+                                } else {
+                                    if (!ThemePrefs.applyGlobalBinding(context, BINDING_GLASS_REFRACTION, AppearanceBindingPolicy.refractionValue(r.name))) {
+                                        LiquidGlass.setRefraction(context, r)
+                                    }
+                                    if (LiquidGlass.refraction != r) {
+                                        ToastUtil.show(context, LiquidGlassPolicy.saveFailedText())
+                                    } else {
+                                        ToastUtil.show(context, LiquidGlassPolicy.refractionSwitchText(r.label))
+                                    }
                                 }
                             }
                         )

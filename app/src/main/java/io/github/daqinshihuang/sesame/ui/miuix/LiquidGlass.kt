@@ -72,6 +72,8 @@ import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.ui.glass.DropletBarState
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.glass.GlassSpringSpec
+import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
+import io.github.daqinshihuang.sesame.util.Log
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
@@ -158,6 +160,7 @@ object LiquidGlass {
     private const val KEY_ENABLED = "liquid_glass_enabled"
     private const val KEY_MONET = "monet_enabled"
     private const val KEY_FLOATING_NAV = "floating_nav_enabled"
+    private const val TAG = "LiquidGlass"
 
     private var loaded = false
 
@@ -169,13 +172,11 @@ object LiquidGlass {
     var refraction by mutableStateOf(GlassRefraction.MEDIUM)
         private set
 
-    /** 实际生效档位：设备不支持 RenderEffect 时，增强档自动降为标准档 */
+    /** 实际生效档位：不支持背景模糊或低端机降级时，增强档自动降为标准档 */
     val effectiveLevel: GlassLevel
-        get() = when {
-            level == GlassLevel.OFF -> GlassLevel.OFF
-            level == GlassLevel.ENHANCED && !supported -> GlassLevel.STANDARD
-            else -> level
-        }
+        get() = GlassLevel.fromCode(
+            LiquidGlassPolicy.effectiveLevelCode(level.code, supported, backdropSampling)
+        )
 
     /** 是否有任何玻璃效果（非关闭档） */
     val glassActive: Boolean
@@ -215,6 +216,7 @@ object LiquidGlass {
     val monetSupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+    @Synchronized
     fun ensureLoaded(context: Context) {
         if (loaded) return
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -225,7 +227,8 @@ object LiquidGlass {
             GlassLevel.ENHANCED
         }
         level = if (sp.contains(KEY_LEVEL)) {
-            GlassLevel.fromCode(sp.getInt(KEY_LEVEL, defaultLevel.code))
+            val stored = sp.getInt(KEY_LEVEL, defaultLevel.code)
+            if (LiquidGlassPolicy.isValidLevelCode(stored)) GlassLevel.fromCode(stored) else defaultLevel
         } else {
             // 旧版只有开/关：开 → 默认档（低版本会自动降为标准），关 → 关闭档
             val migrated = if (sp.getBoolean(KEY_ENABLED, true)) defaultLevel else GlassLevel.OFF
@@ -241,28 +244,57 @@ object LiquidGlass {
         loaded = true
     }
 
-    fun setLevel(context: Context, value: GlassLevel) {
+    /** 写入档位；值未变时跳过写盘，写盘异常时回滚内存状态并返回 false。 */
+    fun setLevel(context: Context, value: GlassLevel): Boolean {
+        if (LiquidGlassPolicy.shouldSkipWrite(loaded, level.name, value.name)) return true
+        val previous = level
         level = value
         loaded = true
-        prefs(context).edit().putInt(KEY_LEVEL, value.code).apply()
+        val saved = runCatching { prefs(context).edit().putInt(KEY_LEVEL, value.code).apply() }.isSuccess
+        if (!saved) {
+            level = previous
+            Log.err(TAG, "保存液态玻璃档位失败：${value.name}")
+        }
+        return saved
     }
 
-    fun setRefraction(context: Context, value: GlassRefraction) {
+    fun setRefraction(context: Context, value: GlassRefraction): Boolean {
+        if (LiquidGlassPolicy.shouldSkipWrite(loaded, refraction.name, value.name)) return true
+        val previous = refraction
         refraction = value
         loaded = true
-        prefs(context).edit().putInt(KEY_REFRACTION, value.code).apply()
+        val saved = runCatching { prefs(context).edit().putInt(KEY_REFRACTION, value.code).apply() }.isSuccess
+        if (!saved) {
+            refraction = previous
+            Log.err(TAG, "保存玻璃强度失败：${value.name}")
+        }
+        return saved
     }
 
-    fun setMonetEnabled(context: Context, value: Boolean) {
+    fun setMonetEnabled(context: Context, value: Boolean): Boolean {
+        if (loaded && monetEnabled == value) return true
+        val previous = monetEnabled
         monetEnabled = value
         loaded = true
-        prefs(context).edit().putBoolean(KEY_MONET, value).apply()
+        val saved = runCatching { prefs(context).edit().putBoolean(KEY_MONET, value).apply() }.isSuccess
+        if (!saved) {
+            monetEnabled = previous
+            Log.err(TAG, "保存动态取色失败：$value")
+        }
+        return saved
     }
 
-    fun setFloatingNavEnabled(context: Context, value: Boolean) {
+    fun setFloatingNavEnabled(context: Context, value: Boolean): Boolean {
+        if (loaded && floatingNavEnabled == value) return true
+        val previous = floatingNavEnabled
         floatingNavEnabled = value
         loaded = true
-        prefs(context).edit().putBoolean(KEY_FLOATING_NAV, value).apply()
+        val saved = runCatching { prefs(context).edit().putBoolean(KEY_FLOATING_NAV, value).apply() }.isSuccess
+        if (!saved) {
+            floatingNavEnabled = previous
+            Log.err(TAG, "保存悬浮底栏失败：$value")
+        }
+        return saved
     }
 
     private fun prefs(context: Context) =
@@ -362,7 +394,8 @@ fun GlassCardColumn(
     val spec = LiquidGlass.cardSpec(level)
     val scheme = MiuixTheme.colorScheme
     val dark = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
-    val glassBase = LiquidGlass.glassSurface(dark)
+    val activeRefraction = previewGlass?.refraction ?: LiquidGlass.refraction
+    val glassStyle = remember(dark, activeRefraction) { liquidGlassStyle(dark, activeRefraction) }
     val shape = remember { GlassCardShape }
     val density = LocalDensity.current
 
@@ -372,7 +405,7 @@ fun GlassCardColumn(
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 24.dp),
-            style = liquidGlassStyle(dark, previewGlass?.refraction ?: LiquidGlass.refraction),
+            style = glassStyle,
             material = liquidGlassMaterial(dark),
             // 官方边缘光会随折射软化；清晰描边由最上层单独绘制
             shading = level == GlassLevel.ENHANCED,
@@ -593,7 +626,7 @@ fun GlassSurface(
     val darkGlass = hostStyle?.dark ?: (scheme.surface.luminance() < 0.35f)
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val blur = remember(level, darkGlass) {
-        if (glass) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
+        if (glass && LiquidGlass.realGlassSupported) LiquidGlass.blurEffect(if (darkGlass) 42f else 55f) else null
     }
     var offsetInParent by remember { mutableStateOf(Offset.Zero) }
     Box(
@@ -676,6 +709,7 @@ fun FloatingGlassNavBar(
     val glassBase = LiquidGlass.glassSurface(darkGlass)
     val shape = remember { RoundedCornerShape(percent = 50) }
     val density = LocalDensity.current
+    val glassStyle = remember(darkGlass, LiquidGlass.refraction) { liquidGlassStyle(darkGlass) }
 
     // 整条底栏是悬浮玻璃胶囊；选中项胶囊再叠加一层更亮的凸起液玻。
     val canRefract = level == GlassLevel.ENHANCED
@@ -689,7 +723,7 @@ fun FloatingGlassNavBar(
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 32.dp),
-            style = liquidGlassStyle(darkGlass),
+            style = glassStyle,
             material = liquidGlassMaterial(darkGlass),
             stroke = liquidGlassStroke(darkGlass, big = false),
             shading = false,
@@ -771,9 +805,10 @@ fun FloatingGlassNavBar(
         var highlightX by remember { mutableFloatStateOf(Float.NaN) }
         val activeIndex = dragIndex ?: selectedIndex
 
-        // 外部选中变化驱动液滴：首帧吸附，之后动画；拖动中忽略，避免被页面切换拽走
-        LaunchedEffect(Unit) { dropletState.snapToIndex(dropletScope, selectedIndex) }
-        LaunchedEffect(selectedIndex) { dropletState.animateToIndex(dropletScope, selectedIndex) }
+        // 外部选中变化驱动液滴：首帧吸附，之后动画；拖动中忽略，避免被页面切换拽走。
+        // key 必须带上 dropletState：条目数变化会重建状态，旧 key 不会重新吸附。
+        LaunchedEffect(dropletState) { dropletState.snapToIndex(dropletScope, selectedIndex) }
+        LaunchedEffect(dropletState, selectedIndex) { dropletState.animateToIndex(dropletScope, selectedIndex) }
 
         // 同一颗胶囊负责静止、按压和滑动：没有静止胶囊 / 活动液滴两套绘制互相接管。
         // 图标始终在上方 crisp 绘制，胶囊只负责页面透镜与玻璃高光。
@@ -833,6 +868,7 @@ fun FloatingGlassNavBar(
                     // 单一手势源：tap 与 horizontal drag 统一处理，彻底消除两套手势抢事件的顿挫
                     if (rowSize.width > 0) {
                         Modifier.pointerInput(items.size, rowSize.width) {
+                            if (items.isEmpty()) return@pointerInput
                             // 该 Compose 发行版未公开 awaitEachGesture / awaitFirstDown，
                             // 用「每手势一个新 AwaitPointerEventScope」等价实现，单一手势源
                             // 统一处理 tap 与 horizontal drag，根除两套手势抢事件的顿挫。
@@ -978,6 +1014,7 @@ private fun DropletOverlay(
 ) {
     val density = LocalDensity.current
     val darkGlass = surfaceTint.luminance() < 0.35f
+    val glassStyle = remember(darkGlass, LiquidGlass.refraction) { liquidGlassStyle(darkGlass) }
     val highlightFactor = if (darkGlass) 0.35f else 1f
     val borderFactor = if (darkGlass) 0.6f else 1f
     val tabWidth = if (tabCount > 0) rowSize.width.toFloat() / tabCount else 0f
@@ -996,7 +1033,7 @@ private fun DropletOverlay(
         Modifier.glassPanel(
             backdrop = requireNotNull(backdrop),
             shape = GlassShape(cornerRadius = 32.dp),
-            style = liquidGlassStyle(darkGlass),
+            style = glassStyle,
             alpha = capsuleAlpha,
             shading = canRefract,
             shadow = null
