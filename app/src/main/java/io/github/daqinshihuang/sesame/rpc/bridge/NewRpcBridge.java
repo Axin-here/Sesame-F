@@ -232,11 +232,10 @@ public class NewRpcBridge implements RpcBridge {
                             newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + data + (relation == null ? "" : ",\"relationLocal\":" + relation) + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                                 @Override
                                 public Object invoke(Object proxy, Method innerMethod, Object[] args) {
-                                    if (innerMethod.getDeclaringClass() == Object.class) {
+if (innerMethod.getDeclaringClass() == Object.class) {
                                         return proxyObjectMethod(proxy, innerMethod, args);
                                     }
-                                    if (args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {
-                                        try {
+                                    if (args != null && args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {                                        try {
                                             Object obj = args[0];
                                             rpcEntity.setResponseObject(obj, (String) XHelpers.callMethod(obj, "toJSONString"));
                                             ServerGuard.onResponse(method, data, rpcEntity.getResponseString());

@@ -65,6 +65,41 @@ public class AntOrchardRpcCall {
         return call("com.alipay.antorchard.drawLottery", "[{\"lotteryScene\":\"receiveLotteryPlus\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]", "");
     }
 
+    private static final String SUPPORT_AGRI_VERSION = "20261211.01";
+
+    /** 农场懒加载入口：含助农活动入口 supportAgriInfo（期次、抽卡活动标识与可用刮卡数） */
+    public static String orchardLazyIndex() {
+        return call("com.alipay.antorchard.orchardLazyIndex",
+                "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]", "");
+    }
+
+    /** 助农活动详情：累计施肥成就档位与可用刮卡数；periodId 为空时由服务端返回当前期次 */
+    public static String querySupportAgriActivity(String periodId) {
+        String p = periodId != null && !periodId.isEmpty()
+                ? "\"periodId\":\"" + StringUtil.escapeJson(periodId) + "\"," : "";
+        return call("com.alipay.antorchard.querySupportAgriActivity",
+                "[{" + p + "\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]", periodId);
+    }
+
+    /** 助农刮卡活动资产查询（与官方打开弹窗调用一致，返回最新 drawAsset.blance） */
+    public static String enterSupportAgriDraw(String activityId, String drawScene) {
+        return call("com.alipay.antiepdrawprod.enterDrawActivityantorchard",
+                "[{\"activityId\":\"" + StringUtil.escapeJson(activityId) + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"" + StringUtil.escapeJson(drawScene) + "\",\"source\":\"antorchard\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]", activityId);
+    }
+
+    /** 助农一键连刮批量抽：服务端每批上限 5 张（调用方限制 times ≤ 5），返回 drawResultList 与最新 drawAsset */
+    public static String batchDrawSupportAgri(String activityId, String drawScene, int times) {
+        int safeTimes = Math.min(Math.max(times, 1), 5);
+        return call("com.alipay.antiepdrawprod.batchDrawantorchard",
+                "[{\"activityId\":\"" + StringUtil.escapeJson(activityId) + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"" + StringUtil.escapeJson(drawScene) + "\",\"source\":\"antorchard\",\"times\":" + safeTimes + ",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]", activityId);
+    }
+
+    /** 助农累计施肥成就领奖（官方入参为 periodId + stageId） */
+    public static String claimSupportAgriReward(String periodId, String stageId) {
+        return call("com.alipay.antorchard.claimSupportAgriReward",
+                "[{\"periodId\":\"" + StringUtil.escapeJson(periodId) + "\",\"stageId\":\"" + StringUtil.escapeJson(stageId) + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]", stageId);
+    }
+
     public static String orchardSyncIndex() {
         return call("com.alipay.antorchard.orchardSyncIndex", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"syncIndexTypes\":\"QUERY_MAIN_ACCOUNT_INFO\",\"version\":\"" + VERSION + "\"}]", "");
     }
@@ -77,6 +112,12 @@ public class AntOrchardRpcCall {
         String useBatchSpreadStr = Boolean.TRUE.equals(useBatchSpread) ? "true" : "false";
         String scene = (plantScene == null || plantScene.isEmpty()) ? "main" : plantScene;
         return call("com.alipay.antfarm.orchardSpreadManure", "[{\"plantScene\":\"" + scene + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"useBatchSpread\":" + useBatchSpreadStr + ",\"version\":\"" + VERSION + "\",\"wua\":\"" + (wua != null ? wua : "") + "\"}]", scene);
+    }
+
+    /** 收取芭芭农场肥料厂肥料锅：sceneCode=ORCHARD，G03 表示该锅未达最低收取量。 */
+    public static String collectManurePot(String manurePotNO) {
+        String args = "[{\"manurePotNOs\":\"" + manurePotNO + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]";
+        return call("com.alipay.antfarm.collectManurePot", args, "");
     }
 
     public static String receiveTaskAward(String sceneCode, String taskType) {
@@ -265,28 +306,6 @@ public class AntOrchardRpcCall {
     }
 
     /* ============ 助农刮刮乐（好农货抽抽乐 ORCHARD_GOODS_DRAW） ============ */
-
-    /** 助农活动接口版本：与农场首页（20250812.01）不同，勿混用 */
-    public static final String SUPPORT_AGRI_VERSION = "20261022.01";
-
-    /**
-     * 助农刮刮乐-查询活动信息与可刮次数。
-     * periodId 为活动期标识，会随活动更换（当前 ZHAOTONG_APPLE 昭通苹果），换活动后需同步更新。
-     */
-    public static String querySupportAgriActivity(String periodId) {
-        String args = "[{\"periodId\":\"" + periodId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]";
-        return call("com.alipay.antorchard.querySupportAgriActivity", args, periodId);
-    }
-
-    /**
-     * 助农刮刮乐-领取助农成就奖励（按阶段领，一个阶段一次）。
-     * <p>阶段奖励在查询响应里以 {@code personal.stages[].claimable=true} 标记可领，
-     * 领完服务端把该标记置回 false，故按阶段逐个调用天然幂等。
-     */
-    public static String claimSupportAgriReward(String periodId, String stageId) {
-        String args = "[{\"periodId\":\"" + periodId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"stageId\":\"" + stageId + "\",\"version\":\"" + SUPPORT_AGRI_VERSION + "\"}]";
-        return call("com.alipay.antorchard.claimSupportAgriReward", args, stageId);
-    }
 
     /**
      * 助农刮刮乐-进入活动（返回本轮可刮次数 drawAsset.blance）。

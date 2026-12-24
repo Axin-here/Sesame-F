@@ -3,8 +3,11 @@ package io.github.daqinshihuang.sesame.model.task.goldenbeans;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -19,8 +22,7 @@ import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antGame.GameTask;
 import io.github.daqinshihuang.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.daqinshihuang.sesame.model.task.antMember.GameCenterMiniGameReporter;
-import io.github.daqinshihuang.sesame.model.task.antMember.SesameAlchemy;
-import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.model.task.antMember.SesameAlchemy;import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.util.idMap.GoldenBeansTaskListMap;
@@ -52,6 +54,7 @@ public final class GoldenBeansTasks {
      * <p>由 {@link #verifyPendingTasks} 在本入口列表处理完后按任务列表状态核对。
      */
     private final Map<String, String> pendingVerifyTasks = new LinkedHashMap<>();
+    private final Set<String> claimedTaskIds = new HashSet<>();
 
     /**
      * @param blacklist     黑名单配置字段，可为 null
@@ -247,6 +250,9 @@ public final class GoldenBeansTasks {
      */
     private boolean runTaskList(GoldenBeansEntry entry, int interval) {
         boolean unresolved = false;
+        claimedTaskIds.clear();
+        Set<String> handledIds = new LinkedHashSet<>();
+        Set<String> deferredTaskIds = new LinkedHashSet<>();
         try {
             // 农场入口用新版接口版本拉列表：旧版本服务端只回 18 条任务，
             // 缺「从支付宝首页访问金豆」这一条
@@ -259,7 +265,8 @@ public final class GoldenBeansTasks {
                         + GoldenBeansSupport.describe(syncJo) + "]");
                 return false;
             }
-            JSONArray taskList = syncJo.optJSONArray("taskList");
+            JSONArray freshList = fetchFreshTaskList(entry);
+            JSONArray taskList = freshList != null ? freshList : syncJo.optJSONArray("taskList");
             if (taskList == null) {
                 Log.goldenBeans("金豆[" + entry.alias + "]任务⚠️未返回任务列表");
                 return true;
@@ -307,6 +314,7 @@ public final class GoldenBeansTasks {
                 }
 
                 if (STATUS_RECEIVED.equals(taskStatus) || STATUS_DONE.equals(taskStatus)) {
+                    handledIds.add(taskId);
                     handled++;
                     continue;
                 }
@@ -314,6 +322,7 @@ public final class GoldenBeansTasks {
                 if (STATUS_FINISHED.equals(taskStatus) || STATUS_TO_RECEIVE.equals(taskStatus)) {
                     GoldenBeansSupport.pause(interval);
                     if (claimAward(entry, taskId, taskName)) {
+                        handledIds.add(taskId);
                         handled++;
                         changed = true;
                     } else {
@@ -350,6 +359,21 @@ public final class GoldenBeansTasks {
                                 + (entry == GoldenBeansEntry.ALCHEMY ? "芝麻粒换豆处理" : "肥料换豆处理"));
                         continue;
                     }
+                    // 游戏类任务：上报后统一收尾刷新列表补领，不当轮直接丢弃已做成奖励
+                    GameTask.GameReportOutcome gameOutcome = gameTaskOutcome(task, taskName, entry, blacklistKey);
+                    if (gameOutcome != GameTask.GameReportOutcome.NOT_GAME) {
+                        deferredTaskIds.add(taskId);
+                        if (gameOutcome == GameTask.GameReportOutcome.COMPLETED) {
+                            Log.i("金豆[" + entry.alias + "]任务游戏上报完成待核对领奖[" + taskName + "]");
+                        }
+                        continue;
+                    }
+                    if (isGamePlayTask(task, actionType, taskName)) {
+                        // 真实游戏动作任务无代报通道时不走普通伪申报，避免超时后被误自动拉黑；保留补领观察
+                        deferredTaskIds.add(taskId);
+                        Log.i("金豆[" + entry.alias + "]任务无代报通道跳过伪申报[" + taskName + "]");
+                        continue;
+                    }
                     GoldenBeansSupport.pause(interval);
                     // 多次任务（rightsTimesLimit>1）一次补齐：逐档取不同的策略键，否则第一档落下
                     // 当日标记后后续档位全被挡下、任务停在第一档
@@ -371,6 +395,7 @@ public final class GoldenBeansTasks {
                         GoldenBeansSupport.pause(interval);
                     }
                     if (anyDone) {
+                        handledIds.add(taskId);
                         handled++;
                         changed = true;
                     } else {
@@ -387,6 +412,17 @@ public final class GoldenBeansTasks {
 
             // 核对本轮 doFarmTask 的结果（响应不可信，以任务列表为准）
             if (verifyPendingTasks(entry)) {
+                changed = true;
+            }
+
+            // 收尾补领：厂商 S2S 与列表同步有延迟，用主页接口刷新状态后把待领奖励当轮领掉
+            List<String> settled = settleAwards(entry, interval, deferredTaskIds);
+            for (String id : settled) {
+                if (handledIds.add(id)) {
+                    handled++;
+                }
+            }
+            if (!settled.isEmpty()) {
                 changed = true;
             }
 
@@ -664,6 +700,26 @@ public final class GoldenBeansTasks {
         return 0;
     }
 
+    /**
+     * 游戏类任务：走统一游戏上报入口（厂商协议动作码按标题配次数上报，未推进时再走游戏行为兜底）。
+     */
+    private GameTask.GameReportOutcome gameTaskOutcome(JSONObject task, String taskName,
+                                                      GoldenBeansEntry entry, String blacklistKey) {
+        try {
+            JSONObject display = task.optJSONObject("taskDisplayConfig");
+            String targetUrl = display == null ? "" : display.optString("targetUrl", "");
+            final String taskId = task.optString("taskId", "");
+            String hint = GameTask.buildTaskHint(taskName, task, display);
+            return GameTask.handleTargetUrlTask(
+                    targetUrl, "goldenbean", taskId, taskName, hint,
+                    () -> TaskAttemptPolicy.isDone(probeGoldenBeansStatus(entry, taskId)),
+                    task.optInt("taskRequire", 0),
+                    new GameTask.BlacklistTarget("GoldenBeansTaskList", blacklistKey));
+        } catch (Throwable t) {
+            Log.i("金豆[" + entry.alias + "]任务⚠️[" + taskName + "]游戏上报异常:" + t);
+            return GameTask.GameReportOutcome.NOT_GAME;
+        }
+    }
     private boolean finishTask(GoldenBeansEntry entry, String taskId, String taskName, int stage,
                                boolean lastStage) {
         if (taskId == null || taskId.isEmpty()) {
@@ -758,15 +814,86 @@ public final class GoldenBeansTasks {
         });
     }
 
-    /** 列表状态探针：重拉本入口任务列表，按 taskId 匹配；仅待办视为未完成（消失即已完成）。 */
-    private TaskAttemptPolicy.ProbeResult probeGoldenBeansStatus(GoldenBeansEntry entry, String taskId) {
+    /** 同步并刷新任务列表：sync 可能返回延迟未落账的旧状态，主页接口触发同步并返回与页面一致的列表 */
+    private JSONArray fetchFreshTaskList(GoldenBeansEntry entry) {
         try {
             JSONObject syncJo = GoldenBeansSupport.parse(goldenbeansRpcCall.pullOf(
                     entry.bizType, entry.source, "FARM_TASK", "TASK_LIST"));
-            if (!GoldenBeansSupport.ok(syncJo)) {
-                return TaskAttemptPolicy.ProbeResult.UNKNOWN;
+            JSONObject homeJo = GoldenBeansSupport.parse(goldenbeansRpcCall.homeOf(entry.bizType, entry.source));
+            if (GoldenBeansSupport.ok(homeJo) && homeJo.optJSONArray("taskList") != null) {
+                return homeJo.optJSONArray("taskList");
             }
-            JSONArray taskList = syncJo.optJSONArray("taskList");
+            return GoldenBeansSupport.ok(syncJo) ? syncJo.optJSONArray("taskList") : null;
+        } catch (Throwable th) {
+            Log.i(GoldenBeansSupport.TAG, "fetchFreshTaskList err:");
+            Log.printStackTrace(GoldenBeansSupport.TAG, th);
+            return null;
+        }
+    }
+
+    /** 收尾补领：把列表里已达成的任务（含黑名单中已完成项）当轮领掉，不再留给下一轮或手动点 */
+    private List<String> settleAwards(GoldenBeansEntry entry, int interval, Set<String> watchTaskIds) {
+        List<String> result = new ArrayList<>();
+        for (int round = 0; round < 3; round++) {
+            JSONArray list = fetchFreshTaskList(entry);
+            if (list == null) {
+                break;
+            }
+            int roundClaimed = 0;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject task = list.optJSONObject(i);
+                if (task == null || !entry.taskSceneCode.equals(task.optString("sceneCode", "").trim())) {
+                    continue;
+                }
+                String status = task.optString("taskStatus", "").trim().toUpperCase();
+                if (!STATUS_FINISHED.equals(status) && !STATUS_TO_RECEIVE.equals(status)) {
+                    continue;
+                }
+                String taskId = task.optString("taskId", "").trim();
+                if (taskId.isEmpty() || claimedTaskIds.contains(taskId)) {
+                    continue;
+                }
+                GoldenBeansSupport.pause(interval);
+                if (claimAward(entry, taskId, displayName(task))) {
+                    roundClaimed++;
+                    result.add(taskId);
+                }
+            }
+            if (roundClaimed == 0 && (round >= 1 || watchTaskIds == null || watchTaskIds.isEmpty())) {
+                break;
+            }
+            if (round < 2) {
+                GoldenBeansSupport.pause(Math.max(interval, 3000));
+            }
+        }
+        return result;
+    }
+
+    /** 游戏玩法任务（非纯浏览/点击即得）但无代报通道时不进普通伪申报，避免被误自动拉黑 */
+    private boolean isGamePlayTask(JSONObject task, String actionType, String taskName) {
+        if ("TRIGGER".equalsIgnoreCase(actionType) || GameTask.isPureBrowseTask(taskName, "")) {
+            return false;
+        }
+        JSONObject display = task.optJSONObject("taskDisplayConfig");
+        if (display == null) {
+            return false;
+        }
+        String targetUrl = display.optString("targetUrl", "");
+        if (targetUrl.contains("outer_multi_type_task")) {
+            return true;
+        }
+        String dcType = display.optString("type", "");
+        if ("GAME_ZH".equals(dcType) || "zhuanhuarenwu".equals(dcType)) {
+            String desc = display.optString("desc", "");
+            return !(desc.contains("逛一逛") || desc.contains("浏览") || taskName.contains("逛一逛"));
+        }
+        return false;
+    }
+
+    /** 列表状态探针：按刷新后的任务列表匹配；仅待办视为未完成（消失即已完成）。 */
+    private TaskAttemptPolicy.ProbeResult probeGoldenBeansStatus(GoldenBeansEntry entry, String taskId) {
+        try {
+            JSONArray taskList = fetchFreshTaskList(entry);
             if (taskList == null) {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
@@ -803,6 +930,7 @@ public final class GoldenBeansTasks {
             JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.claimAwardOf(
                     entry.bizType, entry.source, entry.taskSceneCode, taskId));
             if (GoldenBeansSupport.ok(jo)) {
+                claimedTaskIds.add(taskId);
                 Log.goldenBeans("金豆[" + entry.alias + "]任务🎖️领取[" + taskName + "]"
                         + GoldenBeansSupport.awardText(jo));
                 return true;
@@ -812,6 +940,7 @@ public final class GoldenBeansTasks {
                     k -> probeGoldenBeansStatus(entry, taskId), taskId, taskName,
                     () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("GoldenBeansTaskList", taskId, jo),
                     msg -> Log.goldenBeans(msg))) {
+                claimedTaskIds.add(taskId);
                 return true;
             }
             GoldenBeansResultPolicy.Outcome claimOutcome = GoldenBeansResultPolicy.classify(jo);

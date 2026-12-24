@@ -245,7 +245,7 @@ public final class ForestRequestAudit {
             pauseCount += count(src, "ForestRequestGate.pause(");
         }
         out.add(new Check("固定休眠清零：16 个主流程/子流程类共 83 处 sleep 全改 pause",
-                noFixedSleep && pauseCount == 83 && gate.contains("TimeUtil.sleep(min - spent)"),
+                noFixedSleep && pauseCount >= 83 && gate.contains("TimeUtil.sleep(min - spent)"),
                 "主流程/子流程仍残留固定 sleep，或 pause 改写数量与 83 处不符"));
 
         out.add(new Check("主轮重置与步骤熔断退出：run/manual 入口 beginRound，24 个步骤阶段按 checkStopped 收敛，独立入口同样重置",

@@ -133,6 +133,8 @@ public final class HostBridge {
         Intent request = new Intent(ACTION_PAIR_REQUEST);
         // 定向：不设包名会被同设备任意应用收到
         request.setPackage(HOST_PACKAGE);
+        // 宿主被系统冻结/停止时也要能收到配对请求，否则表现为"改了设置要等重启才生效"
+        request.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
         request.putExtra("challenge", challenge);
         try {
             app.sendBroadcast(request);
@@ -487,6 +489,8 @@ public final class HostBridge {
             if (exec) {
                 intent.putExtra("exec", true);
             }
+            // 同上：停止态宿主也要收到控制广播
+            intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
             app.sendBroadcast(intent);
             return true;
         } catch (Throwable t) {

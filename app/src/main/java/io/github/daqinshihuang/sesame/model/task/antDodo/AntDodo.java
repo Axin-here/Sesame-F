@@ -21,8 +21,8 @@ import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.TaskRewardPolicy;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
+import io.github.daqinshihuang.sesame.model.task.antGame.GameTask;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
-import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -716,21 +716,36 @@ public class AntDodo extends ModelTask {
                         if (TaskAttemptPolicy.isCyclicTask(taskBaseInfo)) {
                             continue;
                         }
-                        // 链接字段不同接口名字不同：targetUrl / taskJumpUrl / link 逐级回落（兼容空串）
-                        String targetUrl = TaskAlternative.firstNonEmpty(bizInfo.optString("targetUrl"),
+// 链接字段不同接口名字不同：targetUrl / taskJumpUrl / link 逐级回落（兼容空串）
+                        String jumpUrl = TaskAlternative.firstNonEmpty(bizInfo.optString("targetUrl"),
                                 bizInfo.optString("taskJumpUrl"), bizInfo.optString("link"));
+                        String hint = GameTask.buildTaskHint(taskTitle, bizInfo);
+                        java.util.function.BooleanSupplier verifyDone =
+                                () -> TaskAttemptPolicy.isDone(probeDodoStatus(sceneCode, taskType));
+                        GameTask.GameReportOutcome gameOutcome = GameTask.isFloatBallDurationTask(taskBaseInfo)
+                                ? GameTask.finishDurationTaskFast(
+                                        "dodo::" + sceneCode + "/" + taskType, verifyDone,
+                                        () -> AntDodoRpcCall.finishTask(sceneCode, taskType))
+                                : GameTask.handleTargetUrlTask(
+                                        jumpUrl, "af-biodiversity", taskType, taskTitle, hint, verifyDone,
+                                        0, new GameTask.BlacklistTarget("AntDodoTaskList", taskTitle));
+                        if (gameOutcome != GameTask.GameReportOutcome.NOT_GAME) {
+                            if (gameOutcome == GameTask.GameReportOutcome.COMPLETED) {
+                                receiveTaskAward(sceneCode, taskType, taskTitle);
+                            }
+                            continue;
+                        }
                         // 游戏类任务剩余档数=taskRequire-taskProgress（如「完成10个居民订单」=5档，每档2单）
                         int taskRemain = Math.max(0, taskBaseInfo.optInt("taskRequire", 0)
                                 - taskBaseInfo.optInt("taskProgress", 0));
-                        if (finishTask(sceneCode, taskType, taskTitle, targetUrl,
+                        if (finishTask(sceneCode, taskType, taskTitle, jumpUrl,
                                 taskBaseInfo.optString("taskMode"),
                                 taskBaseInfo.optString("taskPlayType", taskBaseInfo.optString("taskProdPlayType")),
                                 rightsTimes, rightsTimesLimit, taskRemain,
                                 bizInfo.optString("taskDesc"))) {
                             if (!Status.hasFlagToday(flagKey) && receiveTaskAward(sceneCode, taskType, taskTitle)) {
                                 Status.flagToday(flagKey);
-                            }
-                        }
+                            }                        }
                     } catch (Throwable itemErr) {
                         // 单条坏任务不拖停整组任务与领奖
                         Log.i(TAG, "taskList item err: " + itemErr.getMessage());
@@ -748,7 +763,7 @@ public class AntDodo extends ModelTask {
         //第1步：黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
         if (AntDodoTaskList.getValue().contains(taskTitle)) {
             Log.forest("神奇物种🦕跳过[" + taskTitle + "]#已在任务黑名单，可在配置里取消勾选");
-            TaskAlternative.handleGameTask(new GameTask("AntDodoTaskList",
+            TaskAlternative.handleGameTask(new io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask("AntDodoTaskList",
                     taskTitle, taskDesc, targetUrl, "TODO")
                     .bizKey(taskType)
                     .rights(rightsTimes, rightsTimesLimit)
@@ -772,7 +787,7 @@ public class AntDodo extends ModelTask {
         }
         // 新任务/改版任务：RPC 完成不了但带真实跳转链接时，补一次链接模拟兜底
         if (outcome == Outcome.UNABLE && targetUrl != null && !targetUrl.isEmpty()) {
-            boolean triggered = TaskAlternative.handleGameTask(new GameTask("AntDodoTaskList",
+            boolean triggered = TaskAlternative.handleGameTask(new io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask("AntDodoTaskList",
                     taskTitle, taskDesc, targetUrl, "TODO")
                     .bizKey(taskType)
                     .rights(rightsTimes, rightsTimesLimit)

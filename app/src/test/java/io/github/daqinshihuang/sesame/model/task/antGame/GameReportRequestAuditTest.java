@@ -17,6 +17,7 @@ public class GameReportRequestAuditTest {
     public TemporaryFolder tmp = new TemporaryFolder();
 
     private static final String J = "app/src/main/java/io/github/daqinshihuang/sesame/model/task/antGame/";
+    private static final String U = "app/src/main/java/io/github/daqinshihuang/sesame/util/";
 
     private void write(String relative, String content) throws Exception {
         File file = new File(tmp.getRoot(), relative);
@@ -32,7 +33,7 @@ public class GameReportRequestAuditTest {
             if (check.pass) passed++;
         }
         assertEquals(0, passed);
-        assertEquals(7, checks.size());
+        assertEquals(8, checks.size());
     }
 
     @Test
@@ -61,6 +62,7 @@ public class GameReportRequestAuditTest {
                         + "    key.equals(budgetUid);\n"
                         + "    return null;\n"
                         + "  }\n"
+                        + "  public static GameReportResultPolicy.Outcome reportGameEventRpc() { return null; }\n"
                         + "  void report() {\n"
                         + "    budget().tryConsume(appId, now);\n"
                         + "    budget().tryConsume(appId, now);\n"
@@ -91,12 +93,16 @@ public class GameReportRequestAuditTest {
                         + "    Log.record(\"连续失败熔断中\");\n"
                         + "  }\n"
                         + "}\n");
+        write(U + "GameEventReporter.java",
+                "class GameEventReporter {\n"
+                        + "  void report() { GameTask.reportGameEventRpc(appId, method, data); }\n"
+                        + "}\n");
 
         List<GameReportRequestAudit.Check> checks = GameReportRequestAudit.run(tmp.getRoot().getAbsolutePath());
         int passed = 0;
         for (GameReportRequestAudit.Check check : checks) {
             if (check.pass) passed++;
         }
-        assertEquals(7, passed);
+        assertEquals(8, passed);
     }
 }

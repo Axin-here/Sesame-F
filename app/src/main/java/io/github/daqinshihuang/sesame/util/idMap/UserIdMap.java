@@ -343,6 +343,11 @@ public class UserIdMap {
         Log.setAccountLabel(getAccountLabel(userId));
     }
     
+    /** 当前登录用户 uid，尚未读取到时为 null */
+    public static String getCurrentUserId() {
+        return currentUid;
+    }
+
     public static String getCurrentMaskName() {
         return getMaskName(currentUid);
     }

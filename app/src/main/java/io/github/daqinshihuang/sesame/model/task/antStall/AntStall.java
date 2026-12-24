@@ -12,6 +12,7 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.data.task.ModelTask;
 import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy;
+import io.github.daqinshihuang.sesame.model.task.antGame.GameTask;
 import io.github.daqinshihuang.sesame.data.task.TaskAward;
 import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy.Outcome;
 import io.github.daqinshihuang.sesame.entity.AlipayAntStallTaskList;
@@ -19,7 +20,6 @@ import io.github.daqinshihuang.sesame.entity.AlipayUser;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
-import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
 import io.github.daqinshihuang.sesame.model.task.readingDada.ReadingDada;
 import io.github.daqinshihuang.sesame.util.*;
 import io.github.daqinshihuang.sesame.util.idMap.AntStallTaskListMap;
@@ -799,6 +799,7 @@ public class AntStall extends ModelTask {
             }
             
             JSONArray taskModels = jo.getJSONArray("taskModels");
+            boolean blockToday = Status.hasFlagToday("antstall::blockTask");
             for (int i = 0; i < taskModels.length(); i++) {
                 if (StallRequestGate.isStopped()) {
                     return;
@@ -816,9 +817,9 @@ public class AntStall extends ModelTask {
                     receiveTaskAward(taskType, title);
                     continue;
                 }
-                //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
+                // 黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
                 if (AntStallTaskList.getValue().contains(title)) {
-                    TaskAlternative.handleGameTask(new GameTask("AntStallTaskList",
+                    TaskAlternative.handleGameTask(new io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask("AntStallTaskList",
                             title, TaskAlternative.firstNonEmpty(bizInfo.optString("desc"),
                             bizInfo.optString("taskDesc")),
                             TaskAlternative.firstNonEmpty(bizInfo.optString("targetUrl"),
@@ -834,15 +835,25 @@ public class AntStall extends ModelTask {
                             .version(AntStallRpcCall.VERSION));
                     continue;
                 }
-                
+
                 if (Objects.equals(TaskStatus.TODO.name(), taskStatus)) {
+                    // doTaskOnce 已完整跑过一轮后：当天已试过的 TODO 不再刷；未试过的访问即得/时长任务只补做一次
+                    String onceKey = "stall::onceTodo::" + taskType;
+                    if (blockToday) {
+                        if (Status.hasFlagToday(onceKey)
+                                || (!"VISIT_AUTO_FINISH".equals(bizInfo.optString("actionType"))
+                                    && !GameTask.isFloatBallDurationTask(task))) {
+                            continue;
+                        }
+                    }
+                    Status.flagToday(onceKey);
                     if (!doStallTask(task, title)) {
                         continue;
                     }
                     Log.farm("新村任务🧾完成[" + title + "]");
                     StallRequestGate.pause(1000);
+                    receiveTaskAward(taskType, title);
                 }
-                receiveTaskAward(taskType, title);
             }
             //为了防止异常，新村任务只做一次
             if (doTaskOnce.getValue()) {
@@ -862,7 +873,15 @@ public class AntStall extends ModelTask {
             if (TaskAttemptPolicy.isCyclicTask(task)) {
                 return false;
             }
-            if (Objects.equals("VISIT_AUTO_FINISH", bizInfo.getString("actionType")) || taskTypeList.contains(taskType)) {
+            // 访问自动完成由服务端按 actionType 定性（历史 taskType 可能带 chongzhi 等旧拼音），直接本家 finishTask 结项，绕开交易词误判
+            if (Objects.equals("VISIT_AUTO_FINISH", bizInfo.optString("actionType"))) {
+                int rTimes = task.optInt("rightsTimes", 0);
+                return GameTask.finishDurationTaskFast(
+                        "stall::visitAuto::" + taskType + "#" + rTimes,
+                        () -> TaskAttemptPolicy.isDone(probeStallStatus(taskType)),
+                        () -> AntStallRpcCall.finishTask(taskType)) == GameTask.GameReportOutcome.COMPLETED;
+            }
+            if (taskTypeList.contains(taskType)) {
                 return finishTask(taskType, title);
             }
             switch (taskType) {
@@ -879,19 +898,7 @@ public class AntStall extends ModelTask {
                     MessageUtil.MarkTaskBlackList("AntStall", "AntStallTaskList", "新村任务", title);
                     return false;
                 case "ANTSTALL_TASK_taojinbihuanduan": {
-                    // 进入淘宝芭芭农场
-                    String sceneCode = JsonUtil.getValueByPath(task, "bizInfo.targetUrl").replaceAll(".*sceneCode%3D([^&]+).*", "$1");
-                    if (sceneCode.isEmpty()) {
-                        return false;
-                    }
-                    JSONObject jo = parse(AntStallRpcCall.queryCallAppSchema(sceneCode));
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
-                        return false;
-                    }
-                    StallRequestGate.pause(5000);
-                    querySelfHome();
-                    AntStallRpcCall.taskList();
-                    StallRequestGate.pause(5000);
+                    // 外跳唤端类不做：直接跳过，不空查 schema 空等
                     return false;
                 }
                 case "ANTSTALL_XLIGHT_VARIABLE_AWARD": {
@@ -906,8 +913,20 @@ public class AntStall extends ModelTask {
                     return outcome == Outcome.DONE || outcome == Outcome.TRIGGERED;
                 }
                 default:
-                    // 未识别的 taskType 不再静默跳过（原先 switch 无 default，落到方法末尾 return false，
-                    // 调用点直接 continue 且无日志，表现为"列表拿到了却没动作"）：先留痕，再兜底走通用完成接口
+                    // 悬浮球时长任务极速结项；其余游戏内行为类任务走统一游戏上报入口，已处理的不走通用 finishTask
+                    java.util.function.BooleanSupplier verifyDone =
+                            () -> TaskAttemptPolicy.isDone(probeStallStatus(taskType));
+                    GameTask.GameReportOutcome gameOutcome = GameTask.isFloatBallDurationTask(task)
+                            ? GameTask.finishDurationTaskFast("stall::" + taskType, verifyDone,
+                                    () -> AntStallRpcCall.finishTask(taskType))
+                            : GameTask.handleTargetUrlTask(
+                                    bizInfo.optString("targetUrl", ""), "AST", taskType, title, verifyDone,
+                                    new GameTask.BlacklistTarget("AntStallTaskList", title));
+            if (gameOutcome != GameTask.GameReportOutcome.NOT_GAME) {
+                // 仅列表确认完成才交由调用方领奖并记完成日志；ATTEMPTED 不虚报完成
+                return gameOutcome == GameTask.GameReportOutcome.COMPLETED;
+            }
+                    // 未识别的 taskType 不再静默跳过：先留痕，再兜底走通用完成接口
                     Log.i("新村任务⚠️未识别类型[" + title + "]#taskType=" + taskType + "，尝试兜底完成");
                     return finishTask(taskType, title);
             }

@@ -444,7 +444,7 @@ public final class MemberActionBudget {
         m.put(CAT_SESAME_CLAIM, 20);
         m.put(CAT_SESAME_SIGN, 1);
         m.put(CAT_EXPRESS_TASK, 12);
-        m.put(CAT_GAME_PRIZE, 1);
+        m.put(CAT_GAME_PRIZE, 40);
         m.put(CAT_ALCHEMY_SIGN, 2);
         m.put(CAT_ALCHEMY_QUERY, 20);
         m.put(CAT_ALCHEMY_ACTION, 30);

@@ -125,7 +125,8 @@ public final class MemberRequestAudit {
                         && member.contains("consumeBudget(MemberActionBudget.CAT_SESAME_CLAIM)")
                         && member.contains("consumeBudget(MemberActionBudget.CAT_SESAME_SIGN)")
                         && member.contains("consumeBudget(MemberActionBudget.CAT_EXPRESS_TASK)")
-                        && member.contains("consumeBudget(MemberActionBudget.CAT_GAME_PRIZE)")
+                        && (member.contains("consumeBudget(MemberActionBudget.CAT_GAME_PRIZE)")
+                                || member.contains("gameCenterRpc(MemberActionBudget.CAT_GAME_PRIZE"))
                         && member.contains("GUARD.claim(\"sesameTask\"")
                         && member.contains("GUARD.claim(\"expressRecommend\"")
                         && member.contains("GUARD.claim(\"expressOrdinary\""),

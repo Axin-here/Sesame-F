@@ -12,8 +12,8 @@ import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy;
 import io.github.daqinshihuang.sesame.data.task.TaskAward;
 import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy.Outcome;
+import io.github.daqinshihuang.sesame.model.task.antGame.GameTask;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
-import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.Statistics;
@@ -123,6 +123,41 @@ public class ForestChouChouLe {
                         JSONObject taskRights = taskInfo.getJSONObject("taskRights");
                         int rightsTimes = taskRights.getInt("rightsTimes");
                         int rightsTimesLimit = taskRights.getInt("rightsTimesLimit");
+
+                        // 游戏类任务（如「【限时】玩游戏得2次机会」）：统一走游戏上报入口，
+                        // 厂商动作码上报 + 游戏行为兜底，由入口做当日防重；已完成(FINISHED)时下方领奖分支照常处理
+                        try {
+                            if ("TODO".equals(taskStatus) && !AntForestHuntTaskList.contains(taskType)) {
+                                String gameTarget = bizInfo.optString("targetUrl", "");
+                                String gameHint = taskName + " " + desc;
+                                io.github.daqinshihuang.sesame.util.idMap.AntForestHuntTaskListMap.load();
+                                io.github.daqinshihuang.sesame.util.idMap.AntForestHuntTaskListMap.add(taskType, taskName);
+                                io.github.daqinshihuang.sesame.util.idMap.AntForestHuntTaskListMap.save();
+                                java.util.function.BooleanSupplier verifyDone =
+                                        () -> TaskAttemptPolicy.isDone(
+                                                probeChouChouLeStatus(sceneCode, taskSceneCode, taskType));
+                                GameTask.GameReportOutcome gameOutcome = GameTask.isFloatBallDurationTask(taskBaseInfo)
+                                        ? GameTask.finishDurationTaskFast(
+                                                "forestCcl::" + taskSceneCode + "/" + taskType + "#" + rightsTimes,
+                                                verifyDone,
+                                                () -> AntForestRpcCall.finishTask(taskSceneCode, taskType))
+                                        : GameTask.handleTargetUrlTask(
+                                                gameTarget, "lianyun_senlin_leyuan",
+                                                taskType + "#" + rightsTimes, gameHint, verifyDone,
+                                                new GameTask.BlacklistTarget("AntForestHuntTaskList", taskType));
+                                if (gameOutcome == GameTask.GameReportOutcome.COMPLETED) {
+                                    Log.forest("森林寻宝✅[" + taskName + "]已上报");
+                                    doublecheck = true;
+                                    continue;
+                                }
+                                // 已按游戏任务动作过的不再走下方通用 finishTask/doFarmTask（防风控与误拉黑）
+                                if (gameOutcome == GameTask.GameReportOutcome.ATTEMPTED) {
+                                    continue;
+                                }
+                            }
+                        } catch (Throwable t) {
+                            Log.i("森林寻宝⚠️游戏任务上报失败:" + t.getMessage());
+                        }
 
                         // ==================== 活力值兑换任务 =====================
                         // 2/2 多次任务：每兑换一次活力值即达一个领奖里程碑（1/2、2/2 均可领奖）；
@@ -256,8 +291,8 @@ public class ForestChouChouLe {
                         }
 
                         //黑名单任务跳过（游戏/跳转第三方任务由 TaskAlternative 执行一次后跳过）
-                        if (AntForestHuntTaskList.contains(taskName)) {
-                            TaskAlternative.handleGameTask(new GameTask("AntForestHuntTaskList",
+                        if (AntForestHuntTaskList.contains(taskName) || AntForestHuntTaskList.contains(taskType)) {
+                            TaskAlternative.handleGameTask(new io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask("AntForestHuntTaskList",
                                     taskName, desc,
                                     //森林寻宝任务链接字段是 taskJumpUrl，兼容旧结构回落 targetUrl
                                     TaskAlternative.firstNonEmpty(bizInfo.optString("targetUrl"),
@@ -271,8 +306,7 @@ public class ForestChouChouLe {
                                     .taskMode(taskBaseInfo.optString("taskMode"))
                                     .taskSceneCode(taskSceneCode)
                                     .scene(taskSceneCode, "ADBASICLIB")
-                                    .version(TaskAlternative.DEFAULT_VERSION));
-                            continue;
+                                    .version(TaskAlternative.DEFAULT_VERSION));                            continue;
                         }
 
                         if (taskType.contains("_DRAW_SHARE") && ForestHuntHelp) {

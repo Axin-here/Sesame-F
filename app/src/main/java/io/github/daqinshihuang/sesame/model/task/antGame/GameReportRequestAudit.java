@@ -10,8 +10,8 @@ import java.util.List;
  * 外网游戏上报请求治理接入复核（CI 可跑）。在仓库根运行：
  * {@code java io.github.daqinshihuang.sesame.model.task.antGame.GameReportRequestAudit <repoRoot>}
  *
- * <p>检查每日上报预算、按 appId 熔断、随机源收敛与抓包重放入口是否已接入。
- * 未接入基线应 0/7；按本轮接入后 7/7。
+ * <p>检查每日上报预算、按 appId 熔断、随机源收敛、抓包重放与平台行为事件入口是否已接入。
+ * 未接入基线应 0/8；按本轮接入后 8/8。
  */
 public final class GameReportRequestAudit {
 
@@ -35,6 +35,7 @@ public final class GameReportRequestAudit {
     private static final String PACER = J + "GameReportPacer.java";
     private static final String TASK = J + "GameTask.java";
     private static final String PLAYER = J + "GameSpecPlayer.java";
+    private static final String EVENT = "app/src/main/java/io/github/daqinshihuang/sesame/util/GameEventReporter.java";
 
     public static List<Check> run(String repoRoot) {
         List<Check> out = new ArrayList<>();
@@ -42,6 +43,7 @@ public final class GameReportRequestAudit {
         String pacer = read(repoRoot, PACER);
         String task = read(repoRoot, TASK);
         String player = read(repoRoot, PLAYER);
+        String event = read(repoRoot, EVENT);
 
         out.add(new Check("每日上报预算类存在（单游戏/全局上限与最小间隔）",
                 budget.contains("DEFAULT_PER_GAME_DAILY") && budget.contains("DEFAULT_GLOBAL_DAILY")
@@ -95,6 +97,12 @@ public final class GameReportRequestAudit {
                         && player.contains("连续失败熔断中")
                         && budget.contains("public synchronized void roll(long nowMillis)"),
                 "限额/熔断触发无日志，线上无法确认是预算还是风控导致提前结束"));
+
+        out.add(new Check("平台行为事件复用同一游戏预算、节拍与熔断",
+                task.contains("public static GameReportResultPolicy.Outcome reportGameEventRpc(")
+                        && event.contains("GameTask.reportGameEventRpc(appId, method,")
+                        && !event.contains("ApplicationHook.requestString("),
+                "GameEventReporter 直接调用 ApplicationHook，行为事件序列可绕过预算、最小间隔与连续失败熔断"));
 
         return out;
     }

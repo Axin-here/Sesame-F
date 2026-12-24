@@ -25,8 +25,7 @@ public class AlipayMiniMarkHelper {
     /** nebula 在不同支付宝版本里换过包名，先按已知名试，不中再扫 dex */
     private static final String[] KNOWN_CLASSES = {
             "com.alipay.mobile.nebula.util.H5HttpUtils",
-            "com.alipay.mobile.nebula.utils.H5HttpUtils",
-            "com.alibaba.mobile.nebula.util.H5HttpUtils",
+            "com.alipay.mobile.nebula.utils.H5HttpUtils",            "com.alibaba.mobile.nebula.util.H5HttpUtils",
             "com.alibaba.ariver.nebula.util.H5HttpUtils",
     };
     private static ClassLoader classLoader;
@@ -69,8 +68,7 @@ public class AlipayMiniMarkHelper {
                 return "";
             }
             return base.getAbsolutePath() + "|" + base.length() + "|" + base.lastModified();
-        } catch (Throwable t) {
-            return "";
+        } catch (Throwable t) {            return "";
         }
     }
 
@@ -143,8 +141,7 @@ public class AlipayMiniMarkHelper {
      *
      * @param appId 游戏appid
      * @param version 游戏版本号
-     * @return 小程序标记字符串，失败返回空字符串
-     */
+     * @return 小程序标记字符串，失败返回空字符串     */
     public static String getAlipayMiniMark(String appId, String version) {
         for (Method method : CANDIDATES) {
             try {

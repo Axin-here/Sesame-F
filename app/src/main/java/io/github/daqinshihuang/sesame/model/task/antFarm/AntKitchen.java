@@ -278,10 +278,10 @@ public class AntKitchen {
                     AntKitchenTaskListMap.add(title, title);
                     changed = true;
                 }
-                if ("TODO".equals(status) && blackList != null && blackList.contains(title)) {
+// 黑名单只挡去做，不挡已达成 FINISHED 领奖；日志按日去重避免刷屏
+                if (blackList != null && blackList.contains(title) && !"FINISHED".equals(status)) {
                     logOncePerDay("blacklist::" + title,
-                            "小鸡大厨任务[" + title + "]在黑名单中，跳过自动执行");
-                    continue;
+                            "小鸡大厨任务[" + title + "]在黑名单中，跳过自动执行");                    continue;
                 }
                 int awardCount = task.optInt("canReceiveAwardCount", 0);
                 if (!"FINISHED".equals(status) || awardCount <= 0 || StringUtil.isEmpty(taskId)) {

@@ -6,9 +6,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.util.Status;
 import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
-import io.github.daqinshihuang.sesame.util.Status;
 
 import java.util.UUID;
 
@@ -179,8 +179,7 @@ public class AntStallRpcCall {
 
     public static String taskList() {
         if (Status.hasFlagToday(StallClock.dayScoped("antstall::blockTask", System.currentTimeMillis()))){return null;}
-        return call("com.alipay.antstall.task.list",
-                "[{\"source\":\"ch_appcenter__chsub_9patch\",\"systemType\":\"android\",\"version\":\"" +
+        return call("com.alipay.antstall.task.list",                "[{\"source\":\"ch_appcenter__chsub_9patch\",\"systemType\":\"android\",\"version\":\"" +
                         VERSION + "\"}]", "");
     }
 

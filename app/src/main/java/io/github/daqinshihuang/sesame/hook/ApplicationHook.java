@@ -29,6 +29,8 @@ import io.github.daqinshihuang.sesame.util.XHelpers;
 import io.github.daqinshihuang.sesame.util.compat.XC_LoadPackage;
 
 import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Objects;
 
 import java.text.SimpleDateFormat;
@@ -136,8 +138,8 @@ public class ApplicationHook {
     private static volatile boolean runtimeFrameworkRoot;
     private static volatile String runtimeModuleApkPath;
 
-    private static final Map<Object, Object[]> rpcHookMap = new ConcurrentHashMap<>();
-
+    // 回调对象可能是 JDK Proxy，用 IdentityHashMap 避免 put/get 触发其 hashCode()
+    private static final Map<Object, Object[]> rpcHookMap = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<String, PendingIntent> wakenAtTimeAlarmMap = new ConcurrentHashMap<>();
 
     @Getter
@@ -153,7 +155,6 @@ public class ApplicationHook {
     public static volatile String processName; // 供其他方法（如 startIfNeeded）调用
     /** 本地 HTTP 实际监听端口（0=未启动）：8080 被占用时会换备用端口，配对回包要把它带给模块 App */
     public static volatile int httpPort;
-
     /** 模块 App 自己的包名：须与 app/build.gradle 的 applicationId 一致，用于校验广播发送方 */
     private static final String MODULE_PACKAGE_NAME = BuildConfig.APPLICATION_ID;
     /** 宿主包名：配对回包与状态回包必须定向到它，否则第三方也能收到 */
@@ -238,6 +239,12 @@ public class ApplicationHook {
 
     @Getter
     private static volatile AlipayVersion alipayVersion = new AlipayVersion("");
+
+    /** 当前宿主版本号字符串；未注入时返回空串（厂商上报拼 User-Agent 用） */
+    public static String getAlipayVersionString() {
+        AlipayVersion ver = alipayVersion;
+        return ver == null ? "" : ver.getVersionString();
+    }
 
     @Getter
     private static volatile boolean hooked = false;
@@ -507,6 +514,34 @@ public class ApplicationHook {
             // 主进程首次使用 WebView 就会抛出 RuntimeException 并被系统反复拉起
             isolateSubProcessWebViewData(lpparam.packageName, lpparam.processName);
             installSubProcessCapture(lpparam);
+            // 授权码跨进程代取：只有 :lite* 是 ariver 游戏容器，才有 Oauth2AuthCodeServiceImpl 的服务环境；
+            // 其他子进程（:push/:tools/:gpu_process 等）调用会直接 NPE，不要起 worker
+            if (lpparam.processName != null && lpparam.processName.contains(":lite")) {
+                try {
+                    classLoader = lpparam.classLoader;
+                    AuthCodeHelper.init(lpparam.classLoader);
+                    new Thread(() -> {
+                        while (!Thread.currentThread().isInterrupted()) {
+                            try {
+                                Thread.sleep(1_500);
+                                for (String appId : AuthCodeBridge.pending()) {
+                                    String code = AuthCodeHelper.fetchDirect(appId);
+                                    if (code != null) {
+                                        AuthCodeBridge.put(appId, code);
+                                        Log.record("授权码桥✅[" + lpparam.processName + "][" + appId + "]");
+                                    }
+                                }
+                            } catch (InterruptedException e) {
+                                return;
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }, "authcode-worker").start();
+                    Log.record("授权码桥🧩容器进程[" + lpparam.processName + "]已就绪");
+                } catch (Throwable t) {
+                    Log.record("授权码桥⚠️容器进程挂载失败[" + lpparam.processName + "]:" + t);
+                }
+            }
             return;
         }
         if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName) && ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
@@ -738,6 +773,8 @@ public class ApplicationHook {
 
                         context = appService.getApplicationContext();
                         service = appService;
+                        // 载入游戏协议映射（模块自带 games.json）；失败只影响扩展游戏，内置条目不受影响
+                        io.github.daqinshihuang.sesame.model.task.antGame.GameTask.load();
                         mainHandler = new Handler(Looper.getMainLooper());
                         mainTask = BaseTask.newInstance("MAIN_TASK", new Runnable() {
 
@@ -1358,7 +1395,7 @@ public class ApplicationHook {
                 // （反射调用支付宝服务不能在主线程做，否则会卡住宿主）
                 AccountSwitchController.configure(accountSwitchHost);
                 AccountSwitchController.requestAccountSync();
-
+                io.github.daqinshihuang.sesame.util.MessageUtil.releaseMisBlacklistedTasksOnce();
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
                     Log.record("芝麻粒-F已关闭（配置-基础-模块开关）");
