@@ -79,6 +79,9 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.daqinshihuang.sesame.ui.theme.ThemeStore
 import io.github.daqinshihuang.sesame.ui.theme.resolveThemePalette
 import io.github.daqinshihuang.sesame.ui.settings.PercentInputPolicy
+import kotlinx.coroutines.NonCancellable
+import io.github.daqinshihuang.sesame.ui.settings.ThemeFrameworkPolicy
+import androidx.compose.runtime.DisposableEffect
 import io.github.daqinshihuang.sesame.ui.settings.ThemeResetPolicy
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import kotlinx.coroutines.Dispatchers
@@ -125,31 +128,59 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     var pendingDelete by remember { mutableStateOf<ThemePackage?>(null) }
     var zoomTheme by remember { mutableStateOf<ThemePackage?>(null) }
 
+    // 页面销毁时放弃还没确认覆盖的导入：否则 .tmp- 目录要等到下次列主题且超过 1 小时才会被清理
+    DisposableEffect(Unit) {
+        onDispose { pendingImport?.let { ThemeStore.discardImport(it) } }
+    }
+
     fun select(prefId: String) {
+        if (!ThemeFrameworkPolicy.canStartAction(busy, pendingImport != null)) return
         if (ThemePrefs.themeId == prefId) return
-        ThemePrefs.setThemeId(context, prefId)
-        ToastUtil.show(context, "已切换为「${ThemePrefs.activeTheme.name}」")
+        val targetName = ThemePrefs.installedThemes.firstOrNull { it.prefId == prefId }?.name
+            ?: BuiltInThemes.firstOrNull { it.prefId == prefId }?.name
+            ?: prefId
+        if (ThemePrefs.setThemeId(context, prefId)) {
+            ToastUtil.show(context, ThemeFrameworkPolicy.switchSuccessText(ThemePrefs.activeTheme.name))
+        } else {
+            ToastUtil.show(context, ThemeFrameworkPolicy.switchFailedText(targetName))
+        }
     }
 
     fun commitPrepared(prepared: PreparedThemeImport) {
+        if (busy) {
+            ThemeStore.discardImport(prepared)
+            return
+        }
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { ThemeStore.commitImport(context, prepared) }
-            }
-            busy = false
-            result.onSuccess { pkg ->
-                ThemePrefs.refreshInstalled(context)
-                ThemePrefs.setThemeId(context, pkg.prefId)
-                ToastUtil.show(context, "已导入并应用「${pkg.name}」")
-            }.onFailure { t ->
-                ToastUtil.show(context, t.message ?: "导入失败")
+            // 提交一旦开始就不能因页面销毁被取消：文件已落盘但状态没刷新会留下「装好了却没生效」的中间态
+            withContext(NonCancellable) {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { ThemeStore.commitImport(context, prepared) }
+                }
+                result.onSuccess { pkg ->
+                    ThemePrefs.refreshInstalled(context)
+                    val switched = ThemePrefs.setThemeId(context, pkg.prefId)
+                    busy = false
+                    ToastUtil.show(
+                        context,
+                        if (switched) ThemeFrameworkPolicy.importDoneText(pkg.name)
+                        else ThemeFrameworkPolicy.switchFailedText(pkg.name)
+                    )
+                }.onFailure { t ->
+                    busy = false
+                    ToastUtil.show(context, t.message ?: ThemeFrameworkPolicy.importFailedFallbackText())
+                }
             }
         }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null || busy) return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (!ThemeFrameworkPolicy.canStartAction(busy, pendingImport != null)) {
+            ToastUtil.show(context, ThemeFrameworkPolicy.busyText())
+            return@rememberLauncherForActivityResult
+        }
         busy = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -170,21 +201,25 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
 
     fun deleteTheme(pkg: ThemePackage) {
         if (busy) return
+        val wasActive = ThemePrefs.themeId == pkg.prefId
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { ThemeStore.deleteInstalled(context, pkg.id) }
-            }
-            busy = false
-            result.onSuccess { deleted ->
-                if (deleted) ThemePrefs.clearThemeSettings(context, pkg.prefId)
-                ThemePrefs.refreshInstalled(context)
-                ToastUtil.show(
-                    context,
-                    if (deleted) "已删除「${pkg.name}」" else "主题不存在或已删除"
-                )
-            }.onFailure { t ->
-                ToastUtil.show(context, t.message ?: "删除失败")
+            withContext(NonCancellable) {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { ThemeStore.deleteInstalled(context, pkg.id) }
+                }
+                busy = false
+                result.onSuccess { deleted ->
+                    if (deleted) ThemePrefs.onThemeDeleted(context, pkg.prefId)
+                    else ThemePrefs.refreshInstalled(context)
+                    ToastUtil.show(
+                        context,
+                        if (deleted) ThemeFrameworkPolicy.deleteDoneText(pkg.name, wasActive)
+                        else ThemeFrameworkPolicy.deleteMissingText()
+                    )
+                }.onFailure { t ->
+                    ToastUtil.show(context, t.message ?: ThemeFrameworkPolicy.deleteFailedText())
+                }
             }
         }
     }
@@ -248,7 +283,15 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                     title = "在线主题",
                     summary = "官方示例与已订阅仓库 / 链接；实时预览后按需下载安装",
                     onClick = {
-                        context.startActivity(Intent(context, MiuixThemeOnlineActivity::class.java))
+                        if (ThemeFrameworkPolicy.canStartAction(busy, pendingImport != null)) {
+                            try {
+                                context.startActivity(Intent(context, MiuixThemeOnlineActivity::class.java))
+                            } catch (t: Throwable) {
+                                ToastUtil.show(context, ThemeFrameworkPolicy.openOnlineFailedText())
+                            }
+                        } else {
+                            ToastUtil.show(context, ThemeFrameworkPolicy.busyText())
+                        }
                     }
                 )
             }

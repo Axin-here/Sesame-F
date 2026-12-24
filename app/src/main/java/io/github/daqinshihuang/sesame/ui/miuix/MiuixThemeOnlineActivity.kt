@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.daqinshihuang.sesame.ui.settings.ThemeOnlinePolicy
+import kotlinx.coroutines.NonCancellable
 import io.github.daqinshihuang.sesame.ui.theme.LocalHostThemeStyle
 import io.github.daqinshihuang.sesame.ui.theme.PreparedThemeImport
 import io.github.daqinshihuang.sesame.ui.theme.ThemeActionButton
@@ -200,7 +201,8 @@ private fun ThemeOnlineRoot() {
         ThemeOnlinePrefs(context).saveSubscriptionUrls(newList)
         val snapshot = ThemeOnlineRepository.CacheSnapshot(System.currentTimeMillis(), official, sources)
         scope.launch {
-            withContext(Dispatchers.IO) { ThemeOnlineRepository.saveCache(context, snapshot) }
+            // 离开页面不应丢掉刚删除订阅后的缓存快照，否则下次进入仍会看到已删来源
+            withContext(Dispatchers.IO + NonCancellable) { ThemeOnlineRepository.saveCache(context, snapshot) }
         }
         ToastUtil.show(context, ThemeOnlinePolicy.removeDoneToast())
     }
@@ -545,7 +547,10 @@ private fun OnlineThemeDetailPage(
     }
 
     DisposableEffect(entry.fileUrl) {
-        onDispose { cancelHandle?.cancel() }
+        onDispose {
+            cancelHandle?.cancel()
+            pendingImport?.let { ThemeStore.discardImport(it) }
+        }
     }
 
     fun commitPrepared(prepared: PreparedThemeImport) {
@@ -553,16 +558,19 @@ private fun OnlineThemeDetailPage(
         committing = true
         downloading = false
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { ThemeStore.commitImport(context, prepared) }
-            }
-            committing = false
-            result.onSuccess { saved ->
-                ThemePrefs.refreshInstalled(context)
-                ThemePrefs.setThemeId(context, saved.prefId)
-                ToastUtil.show(context, ThemeOnlinePolicy.installedToast(saved.name))
-            }.onFailure { t ->
-                ToastUtil.show(context, t.message ?: ThemeOnlinePolicy.commitErrorFallback())
+            // 与主题页一致：提交开始后即使离开详情页也完成应用，避免包已写入但当前主题没刷新的中间态
+            withContext(NonCancellable) {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { ThemeStore.commitImport(context, prepared) }
+                }
+                committing = false
+                result.onSuccess { saved ->
+                    ThemePrefs.refreshInstalled(context)
+                    ThemePrefs.setThemeId(context, saved.prefId)
+                    ToastUtil.show(context, ThemeOnlinePolicy.installedToast(saved.name))
+                }.onFailure { t ->
+                    ToastUtil.show(context, t.message ?: ThemeOnlinePolicy.commitErrorFallback())
+                }
             }
         }
     }

@@ -154,7 +154,10 @@ object ThemeStore {
         }
     }
 
-    fun commitImport(context: Context, prepared: PreparedThemeImport): ThemePackage {
+    /** 提交替换与删除互斥：主题页与在线主题页可能同时对同一 id 操作，交叉 rename 会让备份回滚错位 */
+    private val storeLock = Any()
+
+    fun commitImport(context: Context, prepared: PreparedThemeImport): ThemePackage = synchronized(storeLock) {
         if (prepared.consumed) throw ThemeImportException("该导入已处理")
         prepared.consumed = true
         val root = themesDir(context)
@@ -172,6 +175,8 @@ object ThemeStore {
                 throw ThemeImportException("保存主题失败")
             }
             if (movedOld) backupDir.deleteRecursively()
+            // 覆盖同 id 时清掉旧解析缓存：新 theme.json 若恰好同大小同 mtime，缓存会继续命中旧主题
+            themeCache.remove(finalDir.absolutePath)
             activeTempPaths.remove(prepared.tempDir.absolutePath)
             return prepared.theme.copy(dirPath = finalDir.absolutePath)
         } catch (t: Throwable) {
@@ -200,13 +205,15 @@ object ThemeStore {
         }
     }
 
-    fun deleteInstalled(context: Context, id: String): Boolean {
+    fun deleteInstalled(context: Context, id: String): Boolean = synchronized(storeLock) {
         if (!ID_REGEX.matches(id) || isBuiltInThemeId(id)) return false
         val dir = File(themesDir(context), id)
         if (!dir.exists()) return false
-        val deleted = dir.deleteRecursively()
-        if (deleted) themeCache.remove(dir.absolutePath)
-        return deleted
+        dir.deleteRecursively()
+        themeCache.remove(dir.absolutePath)
+        // deleteRecursively 遇到个别文件失败会返回 false，但目录可能已被部分删除；
+        // 以「目录是否真的消失」为准，避免上层当成成功、下次列表里又出现半个主题。
+        !dir.exists()
     }
 
     private fun parseThemeDir(dir: File, appVersion: String): ThemePackage? {

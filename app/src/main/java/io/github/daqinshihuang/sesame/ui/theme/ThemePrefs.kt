@@ -17,6 +17,7 @@ import io.github.daqinshihuang.sesame.ui.settings.ThemeKeyPolicy
 import io.github.daqinshihuang.sesame.ui.settings.ThemeResetPolicy
 import io.github.daqinshihuang.sesame.ui.settings.ThemePrefsCache
 import io.github.daqinshihuang.sesame.ui.settings.ThemeWriteBatch
+import io.github.daqinshihuang.sesame.util.Log
 
 /**
  * 全局主题偏好与「按主题独立保存」的设置项。
@@ -144,15 +145,52 @@ object ThemePrefs {
         applyActive(app, resolved)
     }
 
-    fun setThemeId(context: Context, prefId: String) {
+    /**
+     * 切换当前主题。返回 false 表示应用过程抛异常，此时内存状态与持久化 id 都回滚到切换前，
+     * 并把旧主题重新应用一遍，避免出现「选中了新主题但界面还是旧的」或一半绑定的中间态。
+     * 主题集合签名没变时不再重读全部主题配置，切换只更新当前主题与其绑定。
+     */
+    fun setThemeId(context: Context, prefId: String): Boolean {
         val app = context.applicationContext
-        refreshInstalledInternal(app)
-        reloadAllThemeValues(app)
-        prefsCache.markReloaded(themeSignature())
-        val resolved = resolve(prefId)
-        themeId = resolved.prefId
-        prefs(app).edit().putString(KEY_ACTIVE_ID, themeId).apply()
-        applyActive(app, resolved)
+        val previousId = themeId
+        val previousTheme = activeTheme
+        val previousFont = fontPercent
+        val previousUi = uiPercent
+        val previousSettings = settingValues
+        var resolved = resolve(prefId)
+        if (resolved.prefId == DefaultBuiltInTheme.prefId && prefId != DefaultBuiltInTheme.prefId) {
+            // 目标不在内存列表里：可能刚在别处导入，或已被删除；再扫一次磁盘确认
+            refreshInstalledInternal(app)
+            resolved = resolve(prefId)
+        }
+        val signature = themeSignature()
+        if (prefsCache.shouldReload(signature)) {
+            if (prefsCache.shouldClean(signature)) {
+                cleanupOrphanThemeSettings(app)
+            } else {
+                SettingMetrics.onThemeCleanupSkipped()
+            }
+            reloadAllThemeValues(app)
+            prefsCache.markReloaded(signature)
+        } else {
+            SettingMetrics.onThemeReloadSkipped()
+        }
+        return try {
+            themeId = resolved.prefId
+            prefs(app).edit().putString(KEY_ACTIVE_ID, themeId).apply()
+            applyActive(app, resolved)
+            true
+        } catch (t: Throwable) {
+            themeId = previousId
+            activeTheme = previousTheme
+            fontPercent = previousFont
+            uiPercent = previousUi
+            settingValues = previousSettings
+            runCatching { prefs(app).edit().putString(KEY_ACTIVE_ID, previousId).apply() }
+            runCatching { applyActive(app, previousTheme) }
+            Log.err("ThemePrefs", "切换主题失败：${t.message ?: t.javaClass.simpleName}")
+            false
+        }
     }
 
     /** 经典布局页面跟随主题时的文字/强调色 */
@@ -373,24 +411,40 @@ object ThemePrefs {
             }
             return source.fixedBindings[binding]
         }
+        fun applySafely(binding: String, action: () -> Unit) {
+            try {
+                action()
+            } catch (t: Throwable) {
+                Log.err("ThemePrefs", "应用主题绑定失败（$binding）：${t.message ?: t.javaClass.simpleName}")
+            }
+        }
         // 主题声明了底栏/取色才应用；未声明的导入主题不影响系统当前底栏与取色状态
         // 只写与当前生效值不同的项：基线每次页面 onCreate 都会 4 次 edit().apply() 全量写盘
-        valueOf(BINDING_FLOATING_NAV)?.toBooleanStrictOrNull()?.let {
-            if (LiquidGlass.floatingNavEnabled == it) SettingMetrics.onBindingWriteSkipped()
-            else LiquidGlass.setFloatingNavEnabled(context, it)
+        // 四个绑定各自隔离：某一项失败（如宿主设置页缺权限）不能阻断其余三项生效
+        applySafely(BINDING_FLOATING_NAV) {
+            valueOf(BINDING_FLOATING_NAV)?.toBooleanStrictOrNull()?.let {
+                if (LiquidGlass.floatingNavEnabled == it) SettingMetrics.onBindingWriteSkipped()
+                else LiquidGlass.setFloatingNavEnabled(context, it)
+            }
         }
-        valueOf(BINDING_MONET)?.toBooleanStrictOrNull()?.let {
-            if (LiquidGlass.monetEnabled == it) SettingMetrics.onBindingWriteSkipped()
-            else LiquidGlass.setMonetEnabled(context, it)
+        applySafely(BINDING_MONET) {
+            valueOf(BINDING_MONET)?.toBooleanStrictOrNull()?.let {
+                if (LiquidGlass.monetEnabled == it) SettingMetrics.onBindingWriteSkipped()
+                else LiquidGlass.setMonetEnabled(context, it)
+            }
         }
         // 未声明液态玻璃的主题按“经典风格”处理（关闭玻璃），需要玻璃由液态玻璃主题或主题包显式声明
-        val glassLevel = valueOf(BINDING_GLASS_LEVEL)?.let { glassLevelFromValue(it) } ?: GlassLevel.OFF
-        if (LiquidGlass.level == glassLevel) SettingMetrics.onBindingWriteSkipped()
-        else LiquidGlass.setLevel(context, glassLevel)
-        val refraction = valueOf(BINDING_GLASS_REFRACTION)?.let { glassRefractionFromValue(it) }
-            ?: GlassRefraction.MEDIUM
-        if (LiquidGlass.refraction == refraction) SettingMetrics.onBindingWriteSkipped()
-        else LiquidGlass.setRefraction(context, refraction)
+        applySafely(BINDING_GLASS_LEVEL) {
+            val glassLevel = valueOf(BINDING_GLASS_LEVEL)?.let { glassLevelFromValue(it) } ?: GlassLevel.OFF
+            if (LiquidGlass.level == glassLevel) SettingMetrics.onBindingWriteSkipped()
+            else LiquidGlass.setLevel(context, glassLevel)
+        }
+        applySafely(BINDING_GLASS_REFRACTION) {
+            val refraction = valueOf(BINDING_GLASS_REFRACTION)?.let { glassRefractionFromValue(it) }
+                ?: GlassRefraction.MEDIUM
+            if (LiquidGlass.refraction == refraction) SettingMetrics.onBindingWriteSkipped()
+            else LiquidGlass.setRefraction(context, refraction)
+        }
     }
 
     /** 主题配置结构版本：后续字段升级/迁移在此集中处理 */
@@ -404,6 +458,35 @@ object ThemePrefs {
     /** 删除主题时清理它的全部独立配置（设置项、全局字体、分界面字体） */
     fun clearThemeSettings(context: Context, prefId: String) {
         val app = context.applicationContext
+        removeThemeSettingsKeys(app, prefId)
+        cleanupOrphanThemeSettings(app)
+        reloadAllThemeValues(app)
+        prefsCache.markReloaded(themeSignature())
+    }
+
+    /**
+     * 删除主题后的单次刷新：清配置 → 重扫已安装列表 → 裁孤儿 key → 重读全部主题值 →
+     * 当前主题失效则回退默认并重新应用绑定。
+     * 不再分两步调用：基线 clearThemeSettings 执行时 installedThemes 还含已删除主题，
+     * 随后 refreshInstalled 又全量重载一次，既重复扫描也暴露「配置已清但列表未刷新」的中间态。
+     */
+    fun onThemeDeleted(context: Context, prefId: String) {
+        val app = context.applicationContext
+        removeThemeSettingsKeys(app, prefId)
+        refreshInstalledInternal(app)
+        cleanupOrphanThemeSettings(app)
+        reloadAllThemeValues(app)
+        prefsCache.markReloaded(themeSignature())
+        val resolved = resolve(themeId)
+        if (resolved.prefId != themeId) {
+            themeId = resolved.prefId
+            prefs(app).edit().putString(KEY_ACTIVE_ID, themeId).apply()
+        }
+        applyActive(app, resolved)
+    }
+
+    /** 把某个主题的配置键从 sesame_theme_state 移除（先刷掉延迟批次，避免稍后又写回来） */
+    private fun removeThemeSettingsKeys(app: Context, prefId: String) {
         flushPendingWrites()
         val sp = prefs(app)
         val editor = sp.edit()
@@ -417,9 +500,6 @@ object ThemePrefs {
             }
         }
         editor.apply()
-        cleanupOrphanThemeSettings(app)
-        reloadAllThemeValues(app)
-        prefsCache.markReloaded(themeSignature())
     }
 
     /** 清理已卸载/已删除导入主题残留的孤儿配置，避免同 id 再次导入继承旧配置 */
