@@ -98,6 +98,32 @@ public final class MemberActionBudget {
     public static final String CAT_GAME_MINIGAME = "game.minigame";
     /** 游戏中心赚现金曝光任务上报。 */
     public static final String CAT_GAME_EXPOSED = "game.exposed";
+    /** 福利金每日签到。 */
+    public static final String CAT_WELFARE_SIGN = "welfare.sign";
+    /** 福利金任务列表查询。 */
+    public static final String CAT_WELFARE_QUERY = "welfare.query";
+    /** 福利金任务报名 / 完成触发。 */
+    public static final String CAT_WELFARE_TASK = "welfare.task";
+    /** 商家服务开通校验（transcodeCheck）。 */
+    public static final String CAT_MERCHANT_CHECK = "merchant.check";
+    /** 商家服务签到（攒钱金查询/执行、开门打卡查询/报名）。 */
+    public static final String CAT_MERCHANT_SIGN = "merchant.sign";
+    /** 商家服务任务 / 乐豆查询。 */
+    public static final String CAT_MERCHANT_QUERY = "merchant.query";
+    /** 商家服务任务完成 / 领取 / 动作上报。 */
+    public static final String CAT_MERCHANT_ACTION = "merchant.action";
+    /** 蚂蚁保障只读查询（保障金列表 / 抽奖资格 / 安心豆账户 / 兑换详情）。 */
+    public static final String CAT_INSURANCE_QUERY = "insurance.query";
+    /** 蚂蚁保障领取动作（保障金 / 抽奖 / 签到 / 兑换）。 */
+    public static final String CAT_INSURANCE_ACTION = "insurance.action";
+    /** 青春特权只读查询（签到模型 / 任务模型 / 抽奖首页 / 体验金查询）。 */
+    public static final String CAT_YOUTH_QUERY = "youth.query";
+    /** 青春特权动作（签到 / 报名 / 完成 / 体验金触发 / 十连抽）。 */
+    public static final String CAT_YOUTH_ACTION = "youth.action";
+    /** 包裹游历只读查询（奖励 / 账户 / 棋盘 / 任务列表）。 */
+    public static final String CAT_PARCEL_QUERY = "parcel.query";
+    /** 包裹游历动作（一键领取 / 任务触发 / 棋盘报名 / 掷骰 / 领奖）。 */
+    public static final String CAT_PARCEL_ACTION = "parcel.action";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -135,6 +161,19 @@ public final class MemberActionBudget {
         m.put(CAT_GAME_CASH, 12);
         m.put(CAT_GAME_MINIGAME, 80);
         m.put(CAT_GAME_EXPOSED, 24);
+        m.put(CAT_WELFARE_SIGN, 2);
+        m.put(CAT_WELFARE_QUERY, 20);
+        m.put(CAT_WELFARE_TASK, 60);
+        m.put(CAT_MERCHANT_CHECK, 4);
+        m.put(CAT_MERCHANT_SIGN, 8);
+        m.put(CAT_MERCHANT_QUERY, 40);
+        m.put(CAT_MERCHANT_ACTION, 60);
+        m.put(CAT_INSURANCE_QUERY, 20);
+        m.put(CAT_INSURANCE_ACTION, 20);
+        m.put(CAT_YOUTH_QUERY, 30);
+        m.put(CAT_YOUTH_ACTION, 40);
+        m.put(CAT_PARCEL_QUERY, 60);
+        m.put(CAT_PARCEL_ACTION, 80);
         return m;
     }
 
@@ -239,6 +278,45 @@ public final class MemberActionBudget {
         }
         if (CAT_GAME_EXPOSED.equals(cat)) {
             return "游戏中心曝光上报";
+        }
+        if (CAT_WELFARE_SIGN.equals(cat)) {
+            return "福利金签到";
+        }
+        if (CAT_WELFARE_QUERY.equals(cat)) {
+            return "福利金任务查询";
+        }
+        if (CAT_WELFARE_TASK.equals(cat)) {
+            return "福利金任务执行";
+        }
+        if (CAT_MERCHANT_CHECK.equals(cat)) {
+            return "商家服务开通校验";
+        }
+        if (CAT_MERCHANT_SIGN.equals(cat)) {
+            return "商家服务签到";
+        }
+        if (CAT_MERCHANT_QUERY.equals(cat)) {
+            return "商家服务查询";
+        }
+        if (CAT_MERCHANT_ACTION.equals(cat)) {
+            return "商家服务动作";
+        }
+        if (CAT_INSURANCE_QUERY.equals(cat)) {
+            return "蚂蚁保障查询";
+        }
+        if (CAT_INSURANCE_ACTION.equals(cat)) {
+            return "蚂蚁保障领取";
+        }
+        if (CAT_YOUTH_QUERY.equals(cat)) {
+            return "青春特权查询";
+        }
+        if (CAT_YOUTH_ACTION.equals(cat)) {
+            return "青春特权动作";
+        }
+        if (CAT_PARCEL_QUERY.equals(cat)) {
+            return "包裹游历查询";
+        }
+        if (CAT_PARCEL_ACTION.equals(cat)) {
+            return "包裹游历动作";
         }
         return cat;
     }

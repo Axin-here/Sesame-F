@@ -61,12 +61,42 @@ public class ParcelJourney extends ModelTask {
 
     private static final String FLAG_DONE = "ParcelJourney::done";
 
+    /**
+     * 包裹游历请求闸门：独立 ModelTask（非会员主轮），共享会员每日预算；
+     * 节拍 700ms + 0~350ms 抖动，单轮 90 次、24 轮；棋盘/查询类 key 放宽尝试上限，
+     * 风控 / 上限 / 繁忙 / 终态 / 连续 3 次失败即熔断并退出循环。
+     */
+    private static final MemberRequestGate GATE = new MemberRequestGate("parcelJourney",
+            new MemberActionPacer(90, 700L, 350L, 3), new MemberLoopGuard(90, 24, 3, 3, 3),
+            BaseAntMember::consumeBudget);
+
+    /** 各 RPC 的轮内尝试上限：棋盘状态/掷骰循环轮数较多，批量任务触发放宽。 */
+    private static int maxAttemptsFor(String method) {
+        if (RPC_BOARD_QUERY_LATEST.equals(method) || RPC_BOARD_ROLL.equals(method)) {
+            return 24;
+        }
+        if (RPC_TRIGGER.equals(method)) {
+            return 40;
+        }
+        if (RPC_QUERY_TASK_REWARDS.equals(method)) {
+            return 10;
+        }
+        return 6;
+    }
+
+    /** 方法所属预算分类：只读查询 vs 写动作。 */
+    private static String categoryOf(String method) {
+        if (RPC_QUERY_TASK_REWARDS.equals(method) || RPC_QUERY_POINT_ACCOUNT.equals(method)
+                || RPC_BOARD_QUERY_LATEST.equals(method) || RPC_BOARD_LIST.equals(method)
+                || RPC_LIST.equals(method)) {
+            return MemberActionBudget.CAT_PARCEL_QUERY;
+        }
+        return MemberActionBudget.CAT_PARCEL_ACTION;
+    }
+
     private BooleanModelField parcelJourney;
 
-    /** 单个任务两段式之间的等待，抓包里真实点击间隔 0.3~11 秒 */
-    private static final long STAGE_INTERVAL = 900L;
-
-    /** 做完任务后等待服务端将「非直塞」裹力橙异步落入 parcelMap 待领池的间隔 */
+    /** 做完任务后等待服务端将「非直塞」裹力橙异步落入 parcelMap 待领池的间隔（业务落账等待，非请求节拍） */
     private static final long REWARD_SETTLE_WAIT = 1500L;
 
     /** 信息记录（info 日志）快照：每轮只输出一行，实例字段避免并发串写。 */
@@ -111,6 +141,7 @@ public class ParcelJourney extends ModelTask {
     }
 
     private void runInternal() {
+        GATE.beginRound();
         try {
             if (Status.hasFlagToday(FLAG_DONE)) {
                 Log.i("包裹游历📦[今日已处理，跳过]");
@@ -193,7 +224,9 @@ public class ParcelJourney extends ModelTask {
         }
         boolean ok = doReceiveAll(1);
         for (int retry = 2; retry <= 3; retry++) {
-            TimeUtil.sleep(completedTasks ? 1000L : 500L);
+            if (GATE.isStopped()) {
+                break;
+            }
             int pendingAfter = queryPendingTaskRewardAmount();
             if (pendingAfter <= 0) {
                 break;
@@ -270,6 +303,9 @@ public class ParcelJourney extends ModelTask {
         int signed = 0;
         int rolls = 0;
         for (int round = 0; round < 20; round++) {
+            if (GATE.isStopped()) {
+                break;
+            }
             JSONObject latest = rpc(RPC_BOARD_QUERY_LATEST, JsonUtil.jsonOf());
             JSONObject data = latest == null ? null : latest.optJSONObject("data");
             if (data == null) {
@@ -315,7 +351,6 @@ public class ParcelJourney extends ModelTask {
             if (rollResp == null) {
                 break;
             }
-            TimeUtil.sleep(800L);
         }
         if (signed > 0 || rolls > 0) {
             Log.i("包裹游历📦[连续向前冲]报名" + signed + "组/掷骰" + rolls + "轮");
@@ -334,6 +369,9 @@ public class ParcelJourney extends ModelTask {
      * @return 报名成功返回 true
      */
     private boolean signupBestRedPacket(Set<String> handledTaskIds) {
+        if (GATE.isStopped()) {
+            return false;
+        }
         JSONObject response = rpc(RPC_BOARD_LIST, JsonUtil.jsonOf());
         if (response == null || !response.optBoolean("success")) {
             return false;
@@ -407,6 +445,9 @@ public class ParcelJourney extends ModelTask {
 
     /** 进度 100% 后领取棋盘主奖励（如 0.78 元红包），返回是否领成功 */
     private boolean grantBoardReward(String orderId) {
+        if (GATE.isStopped()) {
+            return false;
+        }
         JSONObject response = rpc(RPC_BOARD_GRANT, JsonUtil.jsonOf("orderId", orderId));
         if (response == null) {
             return false;
@@ -446,6 +487,9 @@ public class ParcelJourney extends ModelTask {
         int attempted = 0;
         int done = 0;
         for (int i = 0; i < list.length(); i++) {
+            if (GATE.isStopped()) {
+                break;
+            }
             JSONObject task = list.optJSONObject(i);
             if (task == null) {
                 continue;
@@ -496,7 +540,6 @@ public class ParcelJourney extends ModelTask {
                 continue;
             }
             if (trigger(appletId, "signup")) {
-                TimeUtil.sleep(STAGE_INTERVAL);
                 if (trigger(appletId, "send")) {
                     done++;
                     infoBeans += rewardOf(task);
@@ -599,15 +642,22 @@ public class ParcelJourney extends ModelTask {
 
 
     private JSONObject rpc(String method, JSONObject requestData) {
+        if (GATE.isStopped() || !GATE.tryRequest(method, maxAttemptsFor(method))
+                || !GATE.consumeBudget(categoryOf(method))) {
+            return null;
+        }
+        JSONObject response;
         try {
-            return new JSONObject(ApplicationHook.requestString(method, new JSONArray().put(requestData).toString()));
+            response = new JSONObject(ApplicationHook.requestString(method,
+                    new JSONArray().put(requestData).toString()));
         } catch (Throwable t) {
             Log.i(TAG + " RPC异常 " + method + ":" + t);
-            try {
-                return new JSONObject("{\"success\":false}");
-            } catch (JSONException ignored) {
-                return new JSONObject();
-            }
+            GATE.record(MemberResultPolicy.Outcome.RETRYABLE);
+            GATE.sleep();
+            return null;
         }
+        GATE.record(response);
+        GATE.sleep();
+        return response;
     }
 }
