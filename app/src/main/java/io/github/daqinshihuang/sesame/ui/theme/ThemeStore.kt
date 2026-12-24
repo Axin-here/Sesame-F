@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import io.github.daqinshihuang.sesame.BuildConfig
+import io.github.daqinshihuang.sesame.ui.settings.ThemePackagePolicy
 import io.github.daqinshihuang.sesame.ui.settings.ThemeTempPolicy
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -114,10 +116,12 @@ object ThemeStore {
             val parsed = ThemeParser.parse(jsonFile.readText(Charsets.UTF_8), appVersion)
             var previewName = parsed.preview
             if (previewName == null) {
-                val autoPreview = tempDir.listFiles()?.firstOrNull {
-                    it.isFile && it.name.startsWith("preview.", ignoreCase = true) &&
-                        ThemeParser.isSafeAssetName(it.name)
-                }
+                val autoPreview = tempDir.listFiles()
+                    ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                    ?.firstOrNull {
+                        it.isFile && it.name.startsWith("preview.", ignoreCase = true) &&
+                            ThemeParser.isSafeAssetName(it.name)
+                    }
                 if (autoPreview != null) previewName = autoPreview.name
             }
             val withPreview = parsed.copy(preview = previewName)
@@ -229,6 +233,9 @@ object ThemeStore {
         val parsed = ThemeParser.parse(jsonFile.readText(Charsets.UTF_8), appVersion)
         if (parsed.id != dir.name) return null
         val pkg = parsed.copy(dirPath = dir.absolutePath)
+        if (themeCache.size > 48) {
+            themeCache.entries.minByOrNull { it.value.stamp }?.let { themeCache.remove(it.key) }
+        }
         themeCache[dir.absolutePath] = CachedTheme(stamp, size, appVersion, pkg)
         return pkg
     }
@@ -263,8 +270,14 @@ object ThemeStore {
                 if (entries > MAX_ENTRIES) throw ThemeImportException("主题包文件数量过多（上限 $MAX_ENTRIES 个）")
                 val name = entry.name
                 if (entry.isDirectory || name.endsWith("/")) {
+                    if (!ThemePackagePolicy.isValidZipEntryPath(name)) {
+                        throw ThemeImportException("主题包包含非法目录：$name")
+                    }
                     zip.closeEntry()
                     continue
+                }
+                if (!ThemePackagePolicy.isValidZipEntryPath(name)) {
+                    throw ThemeImportException("主题包包含非法路径：$name")
                 }
                 if (name != THEME_JSON_NAME && !ThemeParser.isSafeAssetName(name)) {
                     throw ThemeImportException("主题包包含不允许的文件：$name")
@@ -307,6 +320,53 @@ object ThemeStore {
             }
         }
         return total
+    }
+
+    /**
+     * 将已安装的第三方主题重新打包为 .sftheme 输出流，供主题页「导出」按钮使用。
+     * 只导出 theme.json 与主题实际引用的资源，不包含临时目录或其它多余文件。
+     */
+    fun exportInstalled(context: Context, id: String, output: OutputStream): Boolean {
+        if (!ID_REGEX.matches(id) || isBuiltInThemeId(id)) return false
+        val dir = File(themesDir(context), id)
+        if (!dir.isDirectory || !dir.absoluteFile.equals(dir.canonicalFile)) return false
+        val pkg = try {
+            parseThemeDir(dir, BuildConfig.VERSION_NAME)
+        } catch (t: Throwable) {
+            null
+        } ?: return false
+        val jsonBytes = runCatching { ThemeParser.toJson(pkg).toByteArray(Charsets.UTF_8) }
+            .getOrElse { return false }
+        val referenced = listOfNotNull(
+            pkg.backgroundLight, pkg.backgroundDark, pkg.preview
+        ).distinct()
+        val frameworkAssets = listOf("crystal_shield", "crystal_suitcase", "crystal_banner")
+            .flatMap { base -> listOf("$base.webp", "$base.png", "$base.jpg", "$base.jpeg") }
+            .filter { File(dir, it).isFile }
+        val assetNames = (referenced + frameworkAssets).distinct().filter { name ->
+            ThemeParser.isSafeAssetName(name) && File(dir, name).isFile
+        }
+        val files = LinkedHashMap<String, File>()
+        files[THEME_JSON_NAME] = File(dir, THEME_JSON_NAME)
+        for (name in assetNames) files[name] = File(dir, name)
+        val zip = ZipOutputStream(BufferedOutputStream(output, 16 * 1024))
+        var totalBytes = 0L
+        return try {
+            for ((name, file) in files) {
+                val bytes = if (name == THEME_JSON_NAME) jsonBytes else file.readBytes()
+                totalBytes += bytes.size
+                if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) return false
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            zip.flush()
+            true
+        } catch (t: Throwable) {
+            false
+        } finally {
+            runCatching { zip.close() }
+        }
     }
 
     private fun validateImage(file: File, label: String) {

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
+import io.github.daqinshihuang.sesame.ui.settings.ThemePackagePolicy
 import java.util.Locale
 
 /** 主题包解析/校验失败时抛出，message 直接展示给用户 */
@@ -102,6 +103,9 @@ object ThemeParser {
         val updateSummary = optionalText(root, "updateSummary", "updateSummary", 300).takeIf { it.isNotBlank() }
         val minAppVersion = optionalText(root, "minAppVersion", "minAppVersion", MAX_VERSION_LENGTH)
             .takeIf { it.isNotBlank() }
+        if (minAppVersion != null && !ThemePackagePolicy.isValidVersion(minAppVersion)) {
+            throw ThemeImportException("minAppVersion 版本号格式非法：$minAppVersion")
+        }
         if (minAppVersion != null && currentAppVersion.isNotBlank() &&
             compareAppVersions(currentAppVersion, minAppVersion) < 0
         ) {
@@ -196,7 +200,7 @@ object ThemeParser {
                     if (!item.isTextual) throw ThemeImportException("nav.hideOn 每项必须是字符串")
                     val pageId = item.asText().trim()
                     if (!PAGE_ID_REGEX.matches(pageId)) throw ThemeImportException("nav.hideOn 页面 id 非法：$pageId")
-                    hideOn.add(pageId)
+                    if (pageId in pages) hideOn.add(pageId)
                 }
             }
         }
@@ -294,7 +298,13 @@ object ThemeParser {
         while (fields.hasNext()) {
             val e = fields.next()
             if (e.key == "type" || e.key == "children") continue
-            props[e.key] = toKotlinValue(e.value, "$path.${e.key}")
+            if (!ThemePackagePolicy.isPropsKeyAllowed(e.key)) {
+                throw ThemeImportException("$path 属性名过长：${e.key}")
+            }
+            if (props.size >= ThemePackagePolicy.MAX_PROPS_KEYS) {
+                throw ThemeImportException("$path 属性数量过多（上限 ${ThemePackagePolicy.MAX_PROPS_KEYS}）")
+            }
+            props[e.key] = toKotlinValue(e.value, "$path.${e.key}", 0)
         }
         val childrenNode = node.get("children")
         val children = ArrayList<ThemeNode>()
@@ -313,24 +323,42 @@ object ThemeParser {
         return ThemeNode(type = type, props = props, children = children)
     }
 
-    private fun toKotlinValue(node: JsonNode?, path: String): Any? {
+    private fun toKotlinValue(node: JsonNode?, path: String, depth: Int): Any? {
         if (node == null || node.isNull) return null
+        if (!ThemePackagePolicy.isPropsDepthAllowed(depth)) {
+            throw ThemeImportException("$path 属性值嵌套层级过深（上限 ${ThemePackagePolicy.MAX_PROPS_DEPTH}）")
+        }
         return when {
-            node.isTextual -> node.asText()
+            node.isTextual -> {
+                val text = node.asText()
+                if (!ThemePackagePolicy.isPropsStringAllowed(text)) {
+                    throw ThemeImportException("$path 字符串过长（上限 ${ThemePackagePolicy.MAX_PROPS_STRING_LENGTH}）")
+                }
+                text
+            }
             node.isBoolean -> node.asBoolean()
             node.isIntegralNumber -> node.asLong()
             node.isFloatingPointNumber -> node.asDouble()
             node.isArray -> {
+                if (!ThemePackagePolicy.isPropsArrayAllowed(node.size())) {
+                    throw ThemeImportException("$path 数组元素过多（上限 ${ThemePackagePolicy.MAX_PROPS_ARRAY_ITEMS}）")
+                }
                 val list = ArrayList<Any?>()
-                for (item in node) list.add(toKotlinValue(item, path))
+                for (item in node) list.add(toKotlinValue(item, path, depth + 1))
                 list
             }
             node.isObject -> {
+                if (!ThemePackagePolicy.isPropsCountAllowed(node.size())) {
+                    throw ThemeImportException("$path 对象属性过多（上限 ${ThemePackagePolicy.MAX_PROPS_KEYS}）")
+                }
                 val map = LinkedHashMap<String, Any?>()
                 val fields = node.fields()
                 while (fields.hasNext()) {
                     val e = fields.next()
-                    map[e.key] = toKotlinValue(e.value, "$path.${e.key}")
+                    if (!ThemePackagePolicy.isPropsKeyAllowed(e.key)) {
+                        throw ThemeImportException("$path.${e.key} 属性名过长")
+                    }
+                    map[e.key] = toKotlinValue(e.value, "$path.${e.key}", depth + 1)
                 }
                 map
             }
@@ -344,6 +372,7 @@ object ThemeParser {
         if (node.size() > MAX_SETTINGS) throw ThemeImportException("settings 最多 $MAX_SETTINGS 项")
         val result = ArrayList<ThemeSettingDefinition>()
         val keys = HashSet<String>()
+        val bindings = HashSet<String>()
         for (item in node) {
             if (!item.isObject) throw ThemeImportException("settings 每一项必须是对象")
             val key = requireText(item, "key", "settings[].key", 32)
@@ -352,6 +381,9 @@ object ThemeParser {
             }
             if (!keys.add(key)) throw ThemeImportException("设置项 key 重复：$key")
             val binding = requireText(item, "binding", "settings[].binding", 32)
+            if (!bindings.add(binding)) {
+                throw ThemeImportException("设置项 binding 重复：$binding（同一外观能力不能声明多个设置项）")
+            }
             val expectedType = BINDING_TYPES[binding]
                 ?: throw ThemeImportException("设置项 $key 的 binding 不支持：$binding（支持：${SUPPORTED_SETTING_BINDINGS.joinToString(", ")}）")
             val typeText = requireText(item, "type", "settings[].type", 16)
@@ -540,7 +572,7 @@ object ThemeParser {
     private fun requireText(parent: JsonNode, key: String, field: String, maxLength: Int): String {
         val node = parent.get(key) ?: throw ThemeImportException("theme.json 缺少 $field")
         if (!node.isTextual) throw ThemeImportException("$field 必须是字符串")
-        val text = node.asText().trim()
+        val text = ThemePackagePolicy.cleanText(node.asText())
         if (text.isEmpty()) throw ThemeImportException("$field 不能为空")
         if (text.length > maxLength) throw ThemeImportException("$field 过长（上限 $maxLength 字）")
         return text
@@ -550,7 +582,7 @@ object ThemeParser {
         val node = parent.get(key) ?: return ""
         if (node.isNull) return ""
         if (!node.isTextual) throw ThemeImportException("$field 必须是字符串")
-        val text = node.asText().trim()
+        val text = ThemePackagePolicy.cleanText(node.asText())
         if (text.length > maxLength) throw ThemeImportException("$field 过长（上限 $maxLength 字）")
         return text
     }

@@ -84,6 +84,7 @@ import kotlinx.coroutines.NonCancellable
 import io.github.daqinshihuang.sesame.ui.settings.ThemeFrameworkPolicy
 import androidx.compose.runtime.DisposableEffect
 import io.github.daqinshihuang.sesame.ui.settings.ThemeResetPolicy
+import io.github.daqinshihuang.sesame.ui.settings.ThemePackagePolicy
 import io.github.daqinshihuang.sesame.util.ToastUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -127,6 +128,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     var busy by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PreparedThemeImport?>(null) }
     var pendingDelete by remember { mutableStateOf<ThemePackage?>(null) }
+    var pendingExport by remember { mutableStateOf<ThemePackage?>(null) }
     var zoomTheme by remember { mutableStateOf<ThemePackage?>(null) }
 
     // 页面销毁时放弃还没确认覆盖的导入：否则 .tmp- 目录要等到下次列主题且超过 1 小时才会被清理
@@ -195,7 +197,35 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                     commitPrepared(prepared)
                 }
             }.onFailure { t ->
-                ToastUtil.show(context, t.message ?: "导入失败")
+                ToastUtil.show(context, ThemePackagePolicy.importFailedText(t.message))
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val pkg = pendingExport
+        pendingExport = null
+        if (uri == null || pkg == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        ThemeStore.exportInstalled(context, pkg.id, out)
+                    } ?: false
+                }
+            }
+            busy = false
+            result.onSuccess { ok ->
+                ToastUtil.show(
+                    context,
+                    if (ok) ThemePackagePolicy.exportDoneText(pkg.name)
+                    else ThemePackagePolicy.exportFailedText("")
+                )
+            }.onFailure { t ->
+                ToastUtil.show(context, ThemePackagePolicy.exportFailedText(t.message))
             }
         }
     }
@@ -277,8 +307,14 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
             CardColumn {
                 ArrowPreference(
                     title = if (busy) "正在处理…" else "导入主题包",
-                    summary = "选择 .sftheme（zip）文件；同 id 主题会先确认再覆盖",
-                    onClick = { if (!busy) importLauncher.launch(arrayOf("*/*")) }
+                    summary = "选择 .sftheme（zip）文件；同 id 主题会先确认再覆盖；已安装主题可在卡片上导出备份",
+                    onClick = {
+                        if (ThemeFrameworkPolicy.canStartAction(busy, pendingImport != null)) {
+                            importLauncher.launch(arrayOf("*/*"))
+                        } else {
+                            ToastUtil.show(context, ThemeFrameworkPolicy.busyText())
+                        }
+                    }
                 )
                 ArrowPreference(
                     title = "在线主题",
@@ -324,6 +360,24 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
                         onClick = { select(pkg.prefId) },
                         actions = {
                             ThemeActionButton(text = "设置", onClick = { settingsThemeId = pkg.prefId })
+                            ThemeActionButton(text = "导出", onClick = {
+                                if (ThemeFrameworkPolicy.canStartAction(busy, pendingImport != null)) {
+                                    pendingExport = pkg
+                                    try {
+                                        exportLauncher.launch(
+                                            ThemePackagePolicy.exportFileName(pkg.id, pkg.version)
+                                        )
+                                    } catch (t: Throwable) {
+                                        pendingExport = null
+                                        ToastUtil.show(
+                                            context,
+                                            ThemePackagePolicy.exportFailedText("无法打开文件选择器")
+                                        )
+                                    }
+                                } else {
+                                    ToastUtil.show(context, ThemeFrameworkPolicy.busyText())
+                                }
+                            })
                             ThemeActionButton(text = "删除", onClick = { if (!busy) pendingDelete = pkg })
                         },
                         onPreviewClick = { zoomTheme = pkg }
@@ -346,10 +400,10 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     pendingImport?.let { prepared ->
         val oldTheme = installedThemes.firstOrNull { it.id == prepared.theme.id }
         val oldLabel = oldTheme?.let { "v${it.version}「${it.name}」" } ?: "id 为「${prepared.theme.id}」的主题"
-        val updateNote = prepared.theme.updateSummary?.takeIf { it.isNotBlank() } ?: "未提供更新说明"
+        val newLabel = "v${prepared.theme.version}「${prepared.theme.name}」"
         ConfirmDialog(
             title = "覆盖已有主题",
-            text = "已存在 $oldLabel，继续导入会替换为 v${prepared.theme.version}「${prepared.theme.name}」。更新内容：$updateNote",
+            text = ThemePackagePolicy.overwriteDialogText(oldLabel, newLabel, prepared.theme.updateSummary),
             onConfirm = {
                 pendingImport = null
                 commitPrepared(prepared)
@@ -364,7 +418,7 @@ fun ThemeScreen(activity: MiuixThemeActivity) {
     pendingDelete?.let { pkg ->
         ConfirmDialog(
             title = "删除主题",
-            text = "确定删除「${pkg.name}」吗？删除后无法恢复；若正在使用该主题会自动回退到默认内置主题。",
+            text = ThemePackagePolicy.deleteDialogText(pkg.name),
             onConfirm = {
                 pendingDelete = null
                 deleteTheme(pkg)
