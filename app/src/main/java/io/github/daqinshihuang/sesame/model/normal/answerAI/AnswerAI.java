@@ -14,12 +14,15 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.StringModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.TextModelField.ReadOnlyTextModelField;
 import io.github.daqinshihuang.sesame.ui.HostBridge;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
+import io.github.daqinshihuang.sesame.util.TimeUtil;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +41,15 @@ public class AnswerAI extends Model {
 
     /** 答案缓存：题干 + 选项完全一致才复用，默认 6 小时过期，最多 256 条 */
     private static final AnswerAICache answerCache = new AnswerAICache();
+
+    /** 通道路由与熔断：AI 连续失败/鉴权失败后短路一段时间，避免每题等满超时。 */
+    private static final AnswerAIProviderRouter router = new AnswerAIProviderRouter();
+
+    /** 通道埋点：题库/缓存/AI/百度/兜底/命令统一计数。 */
+    private static final AnswerAIMetrics metrics = new AnswerAIMetrics();
+
+    /** 每日预算：按北京业务日落盘（answer_ai_budget.json，作用域 global）。 */
+    private static volatile AnswerAIBudget aiBudget;
 
     private static final String AI_TEST_PROMPT = "这是一次接口连通性测试。请只回复 OK。";
     private static final int AI_TEST_RESULT_MAX_LENGTH = 120;
@@ -123,6 +135,63 @@ public class AnswerAI extends Model {
         if (customAI == null && tongyiAI == null && geminiAI == null) {
             Log.record("AI🧠未配置任何可用提供商，答题不会调用AI，将直接使用题库或首个选项");
         }
+        // 配置已变化（令牌/地址/提供商），旧熔断状态不再适用，重新给 AI 一次机会
+        router.resetAll();
+    }
+
+    /** 当前选定提供商对应的实现；未配置时为 null。 */
+    private static AnswerAIInterface activeAI() {
+        if (aiProviderChoice == AIProvider.TONGYI) {
+            return tongyiAI;
+        }
+        if (aiProviderChoice == AIProvider.GEMINI) {
+            return geminiAI;
+        }
+        return customAI;
+    }
+
+    private static String activeProviderKey() {
+        return AnswerAIProviderRouter.providerKey(aiProviderChoice);
+    }
+
+    private static String aiBudgetCategory(String provider) {
+        if ("tongyi".equals(provider)) {
+            return AnswerAIBudget.CAT_AI_TONGYI;
+        }
+        if ("gemini".equals(provider)) {
+            return AnswerAIBudget.CAT_AI_GEMINI;
+        }
+        return AnswerAIBudget.CAT_AI_CUSTOM;
+    }
+
+    /**
+     * 每日预算（全局作用域 + 北京业务日）：AI 用量按进程累计，切号不重置，防止 tokens 被
+     * 重试/多账号放大；落盘失败只影响跨进程延续，不影响本次内存计数。
+     */
+    private static AnswerAIBudget budget() {
+        if (aiBudget == null) {
+            synchronized (AnswerAI.class) {
+                if (aiBudget == null) {
+                    aiBudget = new AnswerAIBudget(new AnswerAIBudget.Store() {
+                        private final File file = FileUtil.MAIN_DIRECTORY_FILE == null
+                                ? null : new File(FileUtil.MAIN_DIRECTORY_FILE, "answer_ai_budget.json");
+
+                        @Override
+                        public String read() {
+                            return file == null ? "" : FileUtil.readFromFile(file);
+                        }
+
+                        @Override
+                        public void write(String content) {
+                            if (file != null) {
+                                FileUtil.write2File(content, file);
+                            }
+                        }
+                    }, "global", System.currentTimeMillis());
+                }
+            }
+        }
+        return aiBudget;
     }
 
     /** 日志用：压缩空白并超长截断，避免整题与全部选项把日志撑大 */
@@ -466,7 +535,15 @@ public class AnswerAI extends Model {
             if (!isValid(guard)) {
                 return "操作已取消。";
             }
+            if (!budget().tryConsume(AnswerAIBudget.CAT_COMMAND, System.currentTimeMillis())) {
+                metrics.skip("command", "budget");
+                Log.record("AI指令🧠今日解释次数已达上限，跳过AI");
+                return null;
+            }
+            long commandStart = System.nanoTime();
             String result = request(ai, prompt);
+            metrics.record("command", result != null && !result.trim().isEmpty(),
+                    (System.nanoTime() - commandStart) / 1_000_000L);
             if (result.trim().isEmpty() || !isValid(guard)) {
                 return isValid(guard) ? null : "操作已取消。";
             }
@@ -623,65 +700,138 @@ public class AnswerAI extends Model {
             Log.record("知识问答🧠题目[" + trimForLog(text, LOG_TITLE_MAX_LENGTH) + "]#无选项");
             return "";
         }
+        long startNs = System.nanoTime();
+        String question = text == null ? "" : text;
         try {
             // 题目与选项都截断：整题 + 全部选项全量写入会显著撑大日志
-            Log.record("知识问答🧠题目[" + trimForLog(text, LOG_TITLE_MAX_LENGTH)
+            Log.record("知识问答🧠题目[" + trimForLog(question, LOG_TITLE_MAX_LENGTH)
                     + "]#共" + answerList.size() + "项" + trimForLog(answerList.toString(), LOG_OPTIONS_MAX_LENGTH));
             long now = System.currentTimeMillis();
-            // 题库优先：TokenConfig 里存的是服务端回传过的正确答案（庄园答题结束后会带出次日题目与答案），
-            // 命中且仍在候选选项内时直接采用，0 次请求返回
-            String bankAnswer = TokenConfig.getAnswer(text);
-            if (bankAnswer != null && answerList.contains(bankAnswer)) {
-                answerStr = bankAnswer;
-                Log.record("题库命中🧠[" + answerStr + "]");
-                return answerStr;
+            // 1. 题库优先：服务端回传过的正确答案最可信，命中后不再花 AI token / 百度请求
+            String library = TokenConfig.getAnswer(question);
+            boolean libraryHit = library != null && answerList.contains(library);
+            if (library != null && !libraryHit) {
+                Log.record("题库答案不在选项内，忽略本次纠错");
             }
-            // 跨轮答案缓存：同一道题（题干 + 选项完全一致）命中过就不再重复请求
-            String cachedAnswer = answerCache.get(text, answerList, now);
-            if (cachedAnswer != null && !cachedAnswer.isEmpty()) {
-                Log.record("答案缓存🧠[" + cachedAnswer + "]");
-                return cachedAnswer;
+            // 2. 本地答案缓存：同题重试/多任务并发直接复用
+            String cached = libraryHit ? null : answerCache.get(question, answerList, now);
+            boolean cacheHit = cached != null && answerList.contains(cached);
+            // 3. AI 通道：已启用 + 已配置 + 熔断未打开
+            String provider = activeProviderKey();
+            boolean aiEnabledAndConfigured = Boolean.TRUE.equals(enable) && activeAI() != null;
+            boolean aiUsable = aiEnabledAndConfigured && router.allows(provider, now);
+            if (aiEnabledAndConfigured && !aiUsable) {
+                metrics.skip("ai", "circuit");
+                Log.record("AI🧠连续失败熔断中，本轮跳过AI直接走后续通道");
             }
-            // enable 是 Boolean，配置缺失时为 null，用 TRUE.equals 避免拆箱 NPE
-            if (Boolean.TRUE.equals(enable)) {
-                Integer answer = null;
-                if (aiProviderChoice == AIProvider.TONGYI && tongyiAI != null) {
-                    answer = tongyiAI.getAnswer(text, answerList);
-                } else if (aiProviderChoice == AIProvider.GEMINI && geminiAI != null) {
-                    answer = geminiAI.getAnswer(text, answerList);
-                } else if (customAI != null) {
-                    answer = customAI.getAnswer(text, answerList);
+            for (AnswerAIProviderRouter.Channel channel
+                    : AnswerAIProviderRouter.plan(libraryHit, cacheHit, aiUsable, true)) {
+                if (!answerStr.isEmpty()) {
+                    break;
                 }
-                if (answer != null && answer >= 0 && answer < answerList.size()) {
-                    answerStr = answerList.get(answer);
-                    Log.record("智能回答🧠[" + answerStr + "]");
-                } else {
-                    Log.record("AI🧠未返回有效答案");
+                switch (channel) {
+                    case LIBRARY:
+                        answerStr = library;
+                        metrics.record("library", true, 0);
+                        Log.record("题库命中🧠[" + answerStr + "]");
+                        break;
+                    case CACHE:
+                        answerStr = cached;
+                        metrics.record("cache", true, 0);
+                        Log.record("答案缓存🧠[" + answerStr + "]");
+                        break;
+                    case AI:
+                        answerStr = answerByAI(question, answerList, now, startNs);
+                        break;
+                    case BAIDU:
+                        answerStr = answerByBaidu(question, answerList, now, startNs);
+                        break;
+                    case FIRST_OPTION:
+                    default:
+                        if (answerList.get(0) != null) {
+                            answerStr = answerList.get(0);
+                            metrics.record("fallback", true, 0);
+                            Log.record("兜底回答🤖[" + answerStr + "]");
+                        }
+                        break;
                 }
-            } else {
-                Log.record("AI🧠未启用或未配置，不使用AI作答");
             }
-            // AI 未启用/未配置接口地址或令牌、或未返回有效答案时，改用百度搜索答案
-            if (answerStr.isEmpty()) {
-                String baiduAnswer = BaiduAnswerSearch.searchAnswer(text, answerList);
-                if (!baiduAnswer.isEmpty()) {
-                    answerStr = baiduAnswer;
-                    Log.record("百度搜索🤖[" + answerStr + "]");
-                } else {
-                    Log.record("百度搜索未命中答案");
-                }
-            }
-            // 只缓存 AI / 百度给出的答案；兜底首项不入缓存，避免把错误结果复用一整天
             if (!answerStr.isEmpty()) {
-                answerCache.put(text, answerList, answerStr, now);
-            } else {
-                answerStr = answerList.get(0);
-                Log.record("兜底回答🤖[" + answerStr + "]");
+                answerCache.put(question, answerList, answerStr, now);
             }
+            Log.record(metrics.summary());
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
-        return answerStr;
+        return answerStr == null ? "" : answerStr;
+    }
+
+    /** 走 AI 通道：预算/间隔 → 请求 → 结果分级并回报熔断与埋点。 */
+    private static String answerByAI(String question, List<String> answerList, long now, long startNs) {
+        AnswerAIInterface ai = activeAI();
+        String provider = activeProviderKey();
+        if (ai == null) {
+            return "";
+        }
+        String category = aiBudgetCategory(provider);
+        if (!budget().tryConsume(category, now)) {
+            metrics.skip("ai", "budget");
+            Log.record("AI🧠今日调用已达上限(" + category + ")，跳过AI");
+            return "";
+        }
+        long waitMs = budget().delayBefore(category, now);
+        if (waitMs > 0) {
+            TimeUtil.sleep(waitMs);
+        }
+        budget().markRequest(category, System.currentTimeMillis());
+        try {
+            Integer answer = ai.getAnswer(question, answerList);
+            long costMs = (System.nanoTime() - startNs) / 1_000_000L;
+            if (answer != null && answer >= 0 && answer < answerList.size()
+                    && answerList.get(answer) != null) {
+                String picked = answerList.get(answer);
+                router.record(provider, AnswerAIResultPolicy.Outcome.SUCCESS, now);
+                metrics.record("ai", true, costMs);
+                Log.record("智能回答🧠[" + picked + "]");
+                return picked;
+            }
+            AnswerAIResultPolicy.Outcome outcome = ai.lastOutcome();
+            if (outcome == null || outcome == AnswerAIResultPolicy.Outcome.SUCCESS) {
+                outcome = AnswerAIResultPolicy.Outcome.INVALID_INDEX;
+            }
+            router.record(provider, outcome, now);
+            metrics.record("ai", outcome, costMs);
+            Log.record("AI🧠未返回有效答案(" + outcome + ")");
+        } catch (Throwable t) {
+            router.record(provider, AnswerAIResultPolicy.classifyError(t), now);
+            metrics.record("ai", false, (System.nanoTime() - startNs) / 1_000_000L);
+            Log.printStackTrace(TAG, t);
+        }
+        return "";
+    }
+
+    /** 走百度兜底：预算/间隔 → 搜索 → 埋点。 */
+    private static String answerByBaidu(String question, List<String> answerList, long now, long startNs) {
+        if (!budget().tryConsume(AnswerAIBudget.CAT_BAIDU, now)) {
+            metrics.skip("baidu", "budget");
+            Log.record("百度搜索今日次数已达上限，跳过");
+            return "";
+        }
+        long waitMs = budget().delayBefore(AnswerAIBudget.CAT_BAIDU, now);
+        if (waitMs > 0) {
+            TimeUtil.sleep(waitMs);
+        }
+        budget().markRequest(AnswerAIBudget.CAT_BAIDU, System.currentTimeMillis());
+        String baiduAnswer = BaiduAnswerSearch.searchAnswer(question, answerList);
+        long costMs = (System.nanoTime() - startNs) / 1_000_000L;
+        if (baiduAnswer != null && !baiduAnswer.isEmpty()) {
+            metrics.record("baidu", true, costMs);
+            Log.record("百度搜索🤖[" + baiduAnswer + "]");
+            return baiduAnswer;
+        }
+        metrics.record("baidu", false, costMs);
+        Log.record("百度搜索未命中答案");
+        return "";
     }
 
 }

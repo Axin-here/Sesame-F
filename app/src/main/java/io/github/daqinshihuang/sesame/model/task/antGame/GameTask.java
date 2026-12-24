@@ -3,11 +3,14 @@ package io.github.daqinshihuang.sesame.model.task.antGame;
 import io.github.daqinshihuang.sesame.hook.AlipayMiniMarkHelper;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.AuthCodeHelper;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 import org.json.JSONObject;
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.InputStreamReader;
@@ -62,6 +65,50 @@ public enum GameTask {
      */
     private static final long TOKEN_REUSE_MS = 5 * 60 * 1000L;
 
+    /** 全局随机源：替代循环内反复创建随机源。 */
+    private static final Random RANDOM = new Random();
+    /** 按 appId 隔离的连续失败熔断：外部游戏服故障时不再每轮硬等超时。 */
+    private static final GameReportPacer PACER = new GameReportPacer();
+
+    /** 每日上报预算文件名（落在 config/<uid>/ 目录下，跨天/跨账号隔离）。 */
+    private static final String BUDGET_FILE = "game_report_budget.json";
+    private static volatile GameReportBudget reportBudget;
+    private static volatile String budgetUid;
+
+    /**
+     * 每日上报预算：按当前 uid + 北京业务日落盘到 game_report_budget.json。
+     * 切号时按新 uid 重建预算对象（文件目录也随 uid 切换），避免上一个账号的次数算到新账号头上。
+     */
+    private static GameReportBudget budget() {
+        String uid = UserIdMap.getCurrentUid();
+        String key = uid == null ? "" : uid.trim();
+        GameReportBudget b = reportBudget;
+        if (b != null && key.equals(budgetUid)) {
+            return b;
+        }
+        synchronized (GameTask.class) {
+            if (reportBudget == null || !key.equals(budgetUid)) {
+                budgetUid = key;
+                final File dir = key.isEmpty() ? null : FileUtil.getUserConfigDirectoryFile(key);
+                final File budgetFile = dir == null ? null : new File(dir, BUDGET_FILE);
+                reportBudget = new GameReportBudget(new GameReportBudget.Store() {
+                    @Override
+                    public String read() {
+                        return budgetFile == null ? "" : FileUtil.readFromFile(budgetFile);
+                    }
+
+                    @Override
+                    public void write(String content) {
+                        if (budgetFile != null) {
+                            FileUtil.write2File(content, budgetFile);
+                        }
+                    }
+                }, key, System.currentTimeMillis());
+            }
+            return reportBudget;
+        }
+    }
+
     /**
      * 根据小程序 appId 匹配游戏任务（金豆乐园游戏权益上报使用）
      */
@@ -107,7 +154,7 @@ public enum GameTask {
             // 小程序标记（紧邻的 alipayMiniMark 请求头）：新版本宿主类可能改名，
             // AlipayMiniMarkHelper 会多候选探测并用 DEX 扫描兜底，取不到时返回空串。
             String mark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, version);
-            String reqId = System.currentTimeMillis() + "_" + new Random().nextInt(350) + 1;
+            String reqId = System.currentTimeMillis() + "_" + RANDOM.nextInt(350) + 1;
 
             JSONObject bodyJson = new JSONObject();
             bodyJson.put("v", version);
@@ -222,6 +269,10 @@ public enum GameTask {
                 Log.record("任务流程⚠️账号已切换，停止上报");
                 return;
             }
+            if (!PACER.allows(appId, System.currentTimeMillis())) {
+                Log.record("任务流程⚠️[" + title + "]连续失败熔断中，跳过本轮");
+                return;
+            }
             this.cachedToken = ensureToken();
             if (this.cachedToken == null || this.cachedToken.isEmpty()) {
                  Log.error("无法获取⚠️有效的Token，放弃上报任务");
@@ -234,13 +285,25 @@ public enum GameTask {
                     Log.record("任务流程⚠️账号已切换，停止上报");
                     break;
                 }
-                if (executeSingleReport(gameType, i, totalNeeded) != GameReportResultPolicy.Outcome.SUCCESS) {
+                long now = System.currentTimeMillis();
+                if (!budget().tryConsume(appId, now)) {
+                    Log.record("任务流程⚠️今日上报已达上限[" + title + "]，提前结束");
+                    break;
+                }
+                long wait = budget().delayBefore(appId, now);
+                if (wait > 0) {
+                    TimeUtil.sleep(wait);
+                }
+                budget().markRequest(appId, System.currentTimeMillis());
+                GameReportResultPolicy.Outcome outcome = executeSingleReport(gameType, i, totalNeeded);
+                PACER.record(appId, outcome, System.currentTimeMillis());
+                if (outcome != GameReportResultPolicy.Outcome.SUCCESS) {
                     // 具体的错误原因已在 executeSingleReport 中详细输出
                     break;
                 }
                 if (i < totalNeeded) {
                     try {
-                        Thread.sleep(new Random().nextInt(2001) + 1000); // 1000-3000ms随机休眠
+                        Thread.sleep(GameReportPacer.randomDelayMs(RANDOM, 1000, 3000));
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         break;
@@ -295,6 +358,10 @@ public enum GameTask {
         if (reportUid == null || reportUid.isEmpty()) {
             return 0;
         }
+        if (!PACER.allows(appId, System.currentTimeMillis())) {
+            Log.i("游戏上报⚠️[" + title + "]连续失败熔断中，跳过");
+            return 0;
+        }
         this.cachedToken = ensureToken();
         if (this.cachedToken == null || this.cachedToken.isEmpty()) {
             Log.error("无法获取⚠️有效的Token，放弃上报任务");
@@ -307,8 +374,20 @@ public enum GameTask {
                 Log.record("任务流程⚠️账号已切换，停止上报");
                 break;
             }
-            if (executeSingleReport(gameType, i, maxReports, channelOverride)
-                    != GameReportResultPolicy.Outcome.SUCCESS) {
+            long now = System.currentTimeMillis();
+            if (!budget().tryConsume(appId, now)) {
+                Log.i("游戏上报⚠️今日上报已达上限[" + title + "]，提前结束");
+                break;
+            }
+            long wait = budget().delayBefore(appId, now);
+            if (wait > 0) {
+                TimeUtil.sleep(wait);
+            }
+            budget().markRequest(appId, System.currentTimeMillis());
+            GameReportResultPolicy.Outcome outcome =
+                    executeSingleReport(gameType, i, maxReports, channelOverride);
+            PACER.record(appId, outcome, System.currentTimeMillis());
+            if (outcome != GameReportResultPolicy.Outcome.SUCCESS) {
                 break;
             }
             successfulReports++;
@@ -318,7 +397,7 @@ public enum GameTask {
             }
             if (i < maxReports) {
                 try {
-                    Thread.sleep(new Random().nextInt(2001) + 1000);
+                    Thread.sleep(GameReportPacer.randomDelayMs(RANDOM, 1000, 3000));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -343,7 +422,7 @@ public enum GameTask {
         try {
             // 同 login()：取不到小程序标记时返回空串，header 值不变
             String mark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, version);
-            String reqId = System.currentTimeMillis() + "_" + (new Random().nextInt(90) + 10); // 10-99随机数
+            String reqId = System.currentTimeMillis() + "_" + (RANDOM.nextInt(90) + 10); // 10-99随机数
 
             // 构建请求体
             JSONObject bodyJson = new JSONObject();

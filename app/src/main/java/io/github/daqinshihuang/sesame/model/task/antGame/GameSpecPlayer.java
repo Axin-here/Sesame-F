@@ -14,9 +14,12 @@ import java.util.Random;
 import io.github.daqinshihuang.sesame.hook.AlipayMiniMarkHelper;
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.AuthCodeHelper;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
+
+import java.io.File;
 
 /** 使用抓包学习到的 {@link GameSpec} 重放 gamesapi2 任务上报。 */
 public final class GameSpecPlayer {
@@ -24,8 +27,43 @@ public final class GameSpecPlayer {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 8_000;
     private static final Random RANDOM = new Random();
+    /** 按 appId 隔离的连续失败熔断。 */
+    private static final GameReportPacer PACER = new GameReportPacer();
+    private static final String BUDGET_FILE = "game_report_budget.json";
+    private static volatile GameReportBudget reportBudget;
+    private static volatile String budgetUid;
 
     private GameSpecPlayer() {
+    }
+
+    private static GameReportBudget budget() {
+        String uid = UserIdMap.getCurrentUid();
+        String key = uid == null ? "" : uid.trim();
+        GameReportBudget b = reportBudget;
+        if (b != null && key.equals(budgetUid)) {
+            return b;
+        }
+        synchronized (GameSpecPlayer.class) {
+            if (reportBudget == null || !key.equals(budgetUid)) {
+                budgetUid = key;
+                final File dir = key.isEmpty() ? null : FileUtil.getUserConfigDirectoryFile(key);
+                final File budgetFile = dir == null ? null : new File(dir, BUDGET_FILE);
+                reportBudget = new GameReportBudget(new GameReportBudget.Store() {
+                    @Override
+                    public String read() {
+                        return budgetFile == null ? "" : FileUtil.readFromFile(budgetFile);
+                    }
+
+                    @Override
+                    public void write(String content) {
+                        if (budgetFile != null) {
+                            FileUtil.write2File(content, budgetFile);
+                        }
+                    }
+                }, key, System.currentTimeMillis());
+            }
+            return reportBudget;
+        }
     }
 
     public static int reportSync(GameSpec spec, String gameType, int eggCount, String channelOverride) {
@@ -34,6 +72,10 @@ public final class GameSpecPlayer {
         }
         String reportUid = UserIdMap.getCurrentUid();
         if (reportUid == null || reportUid.isEmpty()) {
+            return 0;
+        }
+        if (!PACER.allows(spec.appId, System.currentTimeMillis())) {
+            Log.record("抓包游戏⚠️[" + spec.gid + "]连续失败熔断中，跳过");
             return 0;
         }
         String token = login(spec);
@@ -48,8 +90,20 @@ public final class GameSpecPlayer {
                 Log.record("抓包游戏⚠️账号已切换，停止上报");
                 break;
             }
-            if (reportOnce(spec, token, gameType, i, required, channelOverride)
-                    != GameReportResultPolicy.Outcome.SUCCESS) {
+            long now = System.currentTimeMillis();
+            if (!budget().tryConsume(spec.appId, now)) {
+                Log.record("抓包游戏⚠️今日上报已达上限[" + spec.gid + "]，提前结束");
+                break;
+            }
+            long wait = budget().delayBefore(spec.appId, now);
+            if (wait > 0) {
+                TimeUtil.sleep(wait);
+            }
+            budget().markRequest(spec.appId, System.currentTimeMillis());
+            GameReportResultPolicy.Outcome outcome =
+                    reportOnce(spec, token, gameType, i, required, channelOverride);
+            PACER.record(spec.appId, outcome, System.currentTimeMillis());
+            if (outcome != GameReportResultPolicy.Outcome.SUCCESS) {
                 break;
             }
             success++;
