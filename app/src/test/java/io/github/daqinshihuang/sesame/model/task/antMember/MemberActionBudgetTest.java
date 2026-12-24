@@ -36,7 +36,7 @@ public class MemberActionBudgetTest {
     @Test
     public void defaultLimitsCoverAllCategories() {
         Map<String, Integer> m = MemberActionBudget.defaultLimits();
-        assertEquals(186, m.size());
+        assertEquals(192, m.size());
         String[] added = {
                 MemberActionBudget.CAT_ALCHEMY_SIGN, MemberActionBudget.CAT_ALCHEMY_QUERY,
                 MemberActionBudget.CAT_ALCHEMY_ACTION, MemberActionBudget.CAT_POINT_BOX,
@@ -126,7 +126,10 @@ public class MemberActionBudgetTest {
                 MemberActionBudget.CAT_CG_SIGNUP, MemberActionBudget.CAT_CG_SEND,
                 MemberActionBudget.CAT_CG_RECEIVE, MemberActionBudget.CAT_CG_SIGN,
                 MemberActionBudget.CAT_CG_BOX, MemberActionBudget.CAT_CG_PROMO,
-                MemberActionBudget.CAT_CG_ADS, MemberActionBudget.CAT_CG_OTHER};
+                MemberActionBudget.CAT_CG_ADS, MemberActionBudget.CAT_CG_OTHER,
+                MemberActionBudget.CAT_TREE_HOME, MemberActionBudget.CAT_TREE_DISTRICT,
+                MemberActionBudget.CAT_TREE_PROJECT, MemberActionBudget.CAT_TREE_PROTECT,
+                MemberActionBudget.CAT_TREE_EXCHANGE, MemberActionBudget.CAT_TREE_OTHER};
         for (String cat : added) {
             assertTrue(cat, m.containsKey(cat));
         }

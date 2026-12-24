@@ -413,6 +413,19 @@ public final class MemberActionBudget {
     /** 消费金其它（未归类）。 */
     public static final String CAT_CG_OTHER = "cg.other";
 
+    /** 古树首页与城市概览（homePage）。 */
+    public static final String CAT_TREE_HOME = "tree.home";
+    /** 古树区县详情与古树列表（districtDetail）。 */
+    public static final String CAT_TREE_DISTRICT = "tree.district";
+    /** 古树项目详情（projectDetail）。 */
+    public static final String CAT_TREE_PROJECT = "tree.project";
+    /** 古树保护（protect）。 */
+    public static final String CAT_TREE_PROTECT = "tree.protect";
+    /** 古树兑换列表（queryTreeItemsForExchange）。 */
+    public static final String CAT_TREE_EXCHANGE = "tree.exchange";
+    /** 古树其它（未归类）。 */
+    public static final String CAT_TREE_OTHER = "tree.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -602,6 +615,12 @@ public final class MemberActionBudget {
         m.put(CAT_CG_PROMO, 60);
         m.put(CAT_CG_ADS, 120);
         m.put(CAT_CG_OTHER, 30);
+        m.put(CAT_TREE_HOME, 60);
+        m.put(CAT_TREE_DISTRICT, 200);
+        m.put(CAT_TREE_PROJECT, 300);
+        m.put(CAT_TREE_PROTECT, 120);
+        m.put(CAT_TREE_EXCHANGE, 60);
+        m.put(CAT_TREE_OTHER, 30);
         return m;
     }
 
@@ -1165,6 +1184,24 @@ public final class MemberActionBudget {
         }
         if (CAT_CG_OTHER.equals(cat)) {
             return "消费金其它";
+        }
+        if (CAT_TREE_HOME.equals(cat)) {
+            return "古树首页概览";
+        }
+        if (CAT_TREE_DISTRICT.equals(cat)) {
+            return "古树区县详情";
+        }
+        if (CAT_TREE_PROJECT.equals(cat)) {
+            return "古树项目详情";
+        }
+        if (CAT_TREE_PROTECT.equals(cat)) {
+            return "古树保护";
+        }
+        if (CAT_TREE_EXCHANGE.equals(cat)) {
+            return "古树兑换列表";
+        }
+        if (CAT_TREE_OTHER.equals(cat)) {
+            return "古树其它";
         }
         return cat;
     }
