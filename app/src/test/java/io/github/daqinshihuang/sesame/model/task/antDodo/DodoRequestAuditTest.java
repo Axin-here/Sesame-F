@@ -278,7 +278,7 @@ public class DodoRequestAuditTest {
         write(T + "MemberActionBudgetTest.java",
                 "class MemberActionBudgetTest {\n"
                         + "    void t() {\n"
-                        + "        assertEquals(156, m.size());\n"
+                        + "        assertEquals(166, m.size());\n"
                         + "        MemberActionBudget.CAT_DODO_HOME.getClass();\n"
                         + "        MemberActionBudget.CAT_DODO_TASK.getClass();\n"
                         + "        MemberActionBudget.CAT_DODO_COLLECT.getClass();\n"

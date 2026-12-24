@@ -350,6 +350,27 @@ public final class MemberActionBudget {
     /** 读书听书其它（未归类）。 */
     public static final String CAT_BOOK_OTHER = "book.other";
 
+    /** 保护生态首页与项目/保护地列表（地图树苗、可兑换项目列表）。 */
+    public static final String CAT_PROTECT_HOME = "protect.home";
+    /** 保护生态合种列表与明细（合种列表、合种详情）。 */
+    public static final String CAT_PROTECT_COOP = "protect.coop";
+    /** 保护生态合种浇水与排行（合种浇水、日/总排行）。 */
+    public static final String CAT_PROTECT_COOPWATER = "protect.coopwater";
+    /** 保护生态森林与保护地查询（单项目可兑换详情）。 */
+    public static final String CAT_PROTECT_TREE = "protect.tree";
+    /** 保护生态保护兑换与点亮（森林/保护地/护林员兑换与动物证书）。 */
+    public static final String CAT_PROTECT_EXCHANGE = "protect.exchange";
+    /** 保护生态碳中和助力（马拉松 / 古树医生）。 */
+    public static final String CAT_PROTECT_CARBON = "protect.carbon";
+    /** 保护生态能量PK古树（赛季地图 / 关卡 / 浇水）。 */
+    public static final String CAT_PROTECT_PK = "protect.pk";
+    /** 保护生态海洋查询（保护地列表与详情）。 */
+    public static final String CAT_PROTECT_OCEAN = "protect.ocean";
+    /** 保护生态海洋兑换（净滩保护兑换）。 */
+    public static final String CAT_PROTECT_OCEANEX = "protect.oceanex";
+    /** 保护生态其它（未归类）。 */
+    public static final String CAT_PROTECT_OTHER = "protect.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -509,6 +530,16 @@ public final class MemberActionBudget {
         m.put(CAT_BOOK_ADS, 120);
         m.put(CAT_BOOK_CATALOG, 120);
         m.put(CAT_BOOK_OTHER, 60);
+        m.put(CAT_PROTECT_HOME, 120);
+        m.put(CAT_PROTECT_COOP, 180);
+        m.put(CAT_PROTECT_COOPWATER, 300);
+        m.put(CAT_PROTECT_TREE, 320);
+        m.put(CAT_PROTECT_EXCHANGE, 360);
+        m.put(CAT_PROTECT_CARBON, 180);
+        m.put(CAT_PROTECT_PK, 160);
+        m.put(CAT_PROTECT_OCEAN, 280);
+        m.put(CAT_PROTECT_OCEANEX, 180);
+        m.put(CAT_PROTECT_OTHER, 60);
         return m;
     }
 
@@ -982,6 +1013,36 @@ public final class MemberActionBudget {
         }
         if (CAT_BOOK_OTHER.equals(cat)) {
             return "读书听书其它";
+        }
+        if (CAT_PROTECT_HOME.equals(cat)) {
+            return "保护生态首页与项目列表";
+        }
+        if (CAT_PROTECT_COOP.equals(cat)) {
+            return "保护生态合种列表与明细";
+        }
+        if (CAT_PROTECT_COOPWATER.equals(cat)) {
+            return "保护生态合种浇水与排行";
+        }
+        if (CAT_PROTECT_TREE.equals(cat)) {
+            return "保护生态森林与保护地查询";
+        }
+        if (CAT_PROTECT_EXCHANGE.equals(cat)) {
+            return "保护生态保护兑换与点亮";
+        }
+        if (CAT_PROTECT_CARBON.equals(cat)) {
+            return "保护生态碳中和助力";
+        }
+        if (CAT_PROTECT_PK.equals(cat)) {
+            return "保护生态能量PK古树";
+        }
+        if (CAT_PROTECT_OCEAN.equals(cat)) {
+            return "保护生态海洋查询";
+        }
+        if (CAT_PROTECT_OCEANEX.equals(cat)) {
+            return "保护生态海洋兑换";
+        }
+        if (CAT_PROTECT_OTHER.equals(cat)) {
+            return "保护生态其它";
         }
         return cat;
     }
