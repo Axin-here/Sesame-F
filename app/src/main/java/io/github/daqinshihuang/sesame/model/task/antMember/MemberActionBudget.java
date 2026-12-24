@@ -124,6 +124,18 @@ public final class MemberActionBudget {
     public static final String CAT_PARCEL_QUERY = "parcel.query";
     /** 包裹游历动作（一键领取 / 任务触发 / 棋盘报名 / 掷骰 / 领奖）。 */
     public static final String CAT_PARCEL_ACTION = "parcel.action";
+    /** 会员兑换拉库浏览流（导航分类 / 专区 / 积分区间流 / 翻页 / 闪蝶 / 热门）。 */
+    public static final String CAT_EXCHANGE_BROWSE = "exchange.browse";
+    /** 会员兑换详情补全 / 库存刷新（querySingleBenefitDetail）。 */
+    public static final String CAT_EXCHANGE_DETAIL = "exchange.detail";
+    /** 会员兑换搜索（关键词补充 / 按名称查找）。 */
+    public static final String CAT_EXCHANGE_SEARCH = "exchange.search";
+    /** 会员积分余额查询（queryMemberInfo / 通道探测）。 */
+    public static final String CAT_EXCHANGE_BALANCE = "exchange.balance";
+    /** 会员积分普通兑换动作（纯积分兑换 / 混合支付换算）。 */
+    public static final String CAT_EXCHANGE_ACTION = "exchange.action";
+    /** 会员积分整点秒杀兑换（毫秒级连打，独立分类防误刷）。 */
+    public static final String CAT_EXCHANGE_SECKILL = "exchange.seckill";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -174,6 +186,12 @@ public final class MemberActionBudget {
         m.put(CAT_YOUTH_ACTION, 40);
         m.put(CAT_PARCEL_QUERY, 60);
         m.put(CAT_PARCEL_ACTION, 80);
+        m.put(CAT_EXCHANGE_BROWSE, 420);
+        m.put(CAT_EXCHANGE_DETAIL, 600);
+        m.put(CAT_EXCHANGE_SEARCH, 120);
+        m.put(CAT_EXCHANGE_BALANCE, 120);
+        m.put(CAT_EXCHANGE_ACTION, 20);
+        m.put(CAT_EXCHANGE_SECKILL, 360);
         return m;
     }
 
@@ -317,6 +335,24 @@ public final class MemberActionBudget {
         }
         if (CAT_PARCEL_ACTION.equals(cat)) {
             return "包裹游历动作";
+        }
+        if (CAT_EXCHANGE_BROWSE.equals(cat)) {
+            return "会员兑换拉库";
+        }
+        if (CAT_EXCHANGE_DETAIL.equals(cat)) {
+            return "会员兑换详情";
+        }
+        if (CAT_EXCHANGE_SEARCH.equals(cat)) {
+            return "会员兑换搜索";
+        }
+        if (CAT_EXCHANGE_BALANCE.equals(cat)) {
+            return "会员积分余额";
+        }
+        if (CAT_EXCHANGE_ACTION.equals(cat)) {
+            return "会员积分兑换";
+        }
+        if (CAT_EXCHANGE_SECKILL.equals(cat)) {
+            return "会员整点秒杀";
         }
         return cat;
     }
