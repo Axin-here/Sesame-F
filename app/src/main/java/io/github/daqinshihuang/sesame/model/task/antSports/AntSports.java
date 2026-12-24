@@ -70,7 +70,19 @@ public class AntSports extends ModelTask {
     private static JSONObject cachedJson(String key, SportsHomeCache.Loader loader) {
         try {
             String raw = sportsCache.get(key, loader, nowMs());
-            return raw == null ? null : new JSONObject(raw);
+            return parse(raw);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 空安全解析：闸门拒绝 / 网络失败返回 null 时不再 new JSONObject(null) 抛异常打断主流程。 */
+    private static JSONObject parse(String raw) {
+        try {
+            if (raw == null || raw.trim().isEmpty()) {
+                return null;
+            }
+            return new JSONObject(raw);
         } catch (Throwable t) {
             return null;
         }
@@ -276,11 +288,13 @@ public class AntSports extends ModelTask {
             if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipModuleIfUnavailable(TAG, "本轮运动任务")) {
                 return;
             }
+            // 每轮重置请求闸门（节拍/同 key 计数/熔断）并对齐当日预算
+            SportsRequestGate.beginRound();
             // 跨轮开头清空快照缓存：本轮重新拉最新状态
             sportsCache.invalidateAll();
             int hour = Integer.parseInt(Log.getFormatTime().split(":")[0]);
             // 主动推送使用独立标记 sport::syncStepPush，失败/废弃都不再影响 readDailyStep hook
-            if (!hasFlag("sport::syncStepPush") && hour >= earliestSyncStepTime.getValue()) {
+            if (!checkStopped("同步步数") && !hasFlag("sport::syncStepPush") && hour >= earliestSyncStepTime.getValue()) {
                 JSONObject jo = walkStepRaw();
                 if (jo == null || !MessageUtil.checkResultCode(TAG, jo)) {
                     return;
@@ -306,13 +320,13 @@ public class AntSports extends ModelTask {
                 }));
             }
 
-            if (walk.getValue()) {
+            if (!checkStopped("行走路线") && walk.getValue()) {
                 walk(syncStepCount.getValue());
             }
 
 
             //初始任务列表
-            if (!hasFlag("BlackList::initAntSports")) {
+            if (!checkStopped("任务列表初始化") && !hasFlag("BlackList::initAntSports")) {
                 // 只有真正同步成功才写当日标记：原实现无条件置位，首轮网络失败后当天不再同步
                 if (initAntSportsTaskListMap(AutoAntSportsTaskList.getValue(), sportsTasks.getValue())) {
                     flagDay("BlackList::initAntSports");
@@ -320,7 +334,7 @@ public class AntSports extends ModelTask {
             }
 
             //初始化行走主题列表
-            if (!hasFlag("WalkPathTheme::init")) {
+            if (!checkStopped("路线主题初始化") && !hasFlag("WalkPathTheme::init")) {
                 if (initWalkPathThemeMap()) {
                     flagDay("WalkPathTheme::init");
                 }
@@ -330,46 +344,56 @@ public class AntSports extends ModelTask {
             //    coinExchangeItem("AMS2024032927086104");
            // }
 
-            if (minExchangeCount.getValue() > 0) {
+            if (!checkStopped("公益捐步") && minExchangeCount.getValue() > 0) {
                 queryWalkStep();
             }
 
-            if (tiyubiz.getValue()) {
+            if (tiyubiz.getValue() && !checkStopped("文体中心")) {
                 userTaskGroupQuery("SPORTS_DAILY_SIGN_GROUP");
-                userTaskGroupQuery("SPORTS_DAILY_GROUP");
-                userTaskRightsReceive();
-                pathFeatureQuery();
+                if (!checkStopped("文体中心")) {
+                    userTaskGroupQuery("SPORTS_DAILY_GROUP");
+                }
+                if (!checkStopped("文体中心")) {
+                    userTaskRightsReceive();
+                }
+                if (!checkStopped("文体中心")) {
+                    pathFeatureQuery();
+                }
                 //{"error":3000,"errorMessage":"系统出错，正在排查","errorNo":3,"errorTip":"3000"}
             }
 
-            if (club.getValue()) {
+            if (!checkStopped("抢好友") && club.getValue()) {
                 queryClubHome();
             }
 
-            if (sportsTasks.getValue()) {
+            if (!checkStopped("运动任务") && sportsTasks.getValue()) {
                 sportsTasks();
             }
 
-            if (receiveCoinAsset.getValue()) {
+            if (!checkStopped("收取能量球") && receiveCoinAsset.getValue()) {
                 receiveCoinAsset();
-                handlePickAllEnergyBall();
+                if (!checkStopped("收取能量球")) {
+                    handlePickAllEnergyBall();
+                }
             }
 
             //执行悦动健康岛
             //if (neverLand.getValue() && checkAuth()) {
-            if (neverLand.getValue()) {
+            if (!checkStopped("悦动健康岛") && neverLand.getValue()) {
                 neverlandrun();
                 // 悦动健康岛信息记录（能量余额/当前岛/建筑进度）
-                healthIslandInfo();
+                if (!checkStopped("悦动健康岛")) {
+                    healthIslandInfo();
+                }
             }
 
             // 行走路线信息记录(仅开启"行走路线"时查询)
-            if (walk.getValue()) {
+            if (!checkStopped("路线信息") && walk.getValue()) {
                 routeInfo();
             }
 
             // 3小时公益捐步：每3小时一轮，当日已跑过则跳过（移植自 Xu）
-            if (threeHourDonate.getValue() && !hasFlag("antSports::threeHourDonate")) {
+            if (!checkStopped("3小时公益") && threeHourDonate.getValue() && !hasFlag("antSports::threeHourDonate")) {
                 ThreeHoursDonate.run();
             }
 
@@ -434,6 +458,9 @@ public class AntSports extends ModelTask {
             Set<String> whiteList = new HashSet<>();
             //whiteList.add("逛一逛树");
             for (String task : blackList) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 AntSportsTaskListMap.add(task, task);
             }
 
@@ -451,6 +478,9 @@ public class AntSports extends ModelTask {
                 if (jo.has("taskList")) {
                     JSONArray taskLists = jo.getJSONArray("taskList");
                     for (int i = 0; i < taskLists.length(); i++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject taskList = taskLists.getJSONObject(i);
                         String taskName = taskList.getString("taskName");
                         AntSportsTaskListMap.add(taskName, taskName);
@@ -496,6 +526,9 @@ public class AntSports extends ModelTask {
                 JSONArray themeList = data.optJSONArray("themeList");
                 if (themeList != null) {
                     for (int i = 0; i < themeList.length(); i++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject theme = themeList.optJSONObject(i);
                         String themeId = theme.optString("themeId");
                         String themeName = theme.optString("themeName");
@@ -530,6 +563,15 @@ public class AntSports extends ModelTask {
 
     /** 运动「做任务得运动币:签到」当日完成标记（服务端回读 signed=true 才落） */
     private static final String FLAG_SIGN_IN_COIN_TASK = "sports::signInCoinTask";
+
+    /** 主流程步骤守卫：闸门熔断后跳过剩余步骤并记录阶段，返回是否已停。 */
+    private static boolean checkStopped(String stage) {
+        if (!SportsRequestGate.isStopped()) {
+            return false;
+        }
+        Log.record("运动中心⏹️[" + stage + "]请求已熔断提前结束：" + SportsRequestGate.stopDetail());
+        return true;
+    }
 
     /** 命中风控就打当日标记并记一条结果日志；返回是否命中 */
     private static boolean markIfRisk(JSONObject jo) {
@@ -567,7 +609,7 @@ public class AntSports extends ModelTask {
 
     /** 任务之间随机间隔，避免机器式的固定频率 */
     private void sleepTaskInterval() {
-        TimeUtil.sleep(RandomUtil.nextInt(TASK_INTERVAL_MIN_MS, TASK_INTERVAL_MAX_MS));
+        SportsRequestGate.pause(RandomUtil.nextInt(TASK_INTERVAL_MIN_MS, TASK_INTERVAL_MAX_MS));
     }
 
     // 运动
@@ -594,6 +636,9 @@ public class AntSports extends ModelTask {
             }
             JSONArray taskList = jo.getJSONArray("taskList");
             for (int i = 0; i < taskList.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 jo = taskList.getJSONObject(i);
                 String taskName = jo.getString("taskName");
                 String taskStatus = jo.getString("taskStatus");
@@ -700,7 +745,7 @@ public class AntSports extends ModelTask {
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntSportsTaskList", taskName, jo);
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.other("运动任务🧾完成[得运动币:" + taskName + "]");
-                TimeUtil.sleep(1000);
+                SportsRequestGate.pause(1000);
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
@@ -747,12 +792,18 @@ public class AntSports extends ModelTask {
     /** 列表状态探针：重拉浏览任务列表，按标题匹配；完成后服务端移出，故仍在列表即视为未完成。 */
     private static TaskAttemptPolicy.ProbeResult probeBrowseStatus(String taskName) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryTaskInfo());
+            JSONObject jo = parse(AntSportsRpcCall.queryTaskInfo());
+            if (jo == null) {
+                return TaskAttemptPolicy.ProbeResult.UNKNOWN;
+            }
             if (!MessageUtil.checkSuccess(TAG, jo) || !jo.has("data") || !jo.getJSONObject("data").has("taskInfos")) {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONArray taskInfos = jo.getJSONObject("data").getJSONArray("taskInfos");
             for (int i = 0; i < taskInfos.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject t = taskInfos.getJSONObject(i);
                 if (taskName.equals(t.optString("title"))) {
                     return TaskAttemptPolicy.ProbeResult.TODO;
@@ -771,7 +822,10 @@ public class AntSports extends ModelTask {
             return;
         }
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.signInCoinTask());
+            JSONObject jo = parse(AntSportsRpcCall.signInCoinTask());
+            if (jo == null) {
+                return;
+            }
             SportsResultPolicy.Outcome outcome = SportsResultPolicy.classify(jo);
             if (!SportsResultPolicy.isSuccessLike(outcome)) {
                 MessageUtil.checkSuccess(TAG, jo);
@@ -804,7 +858,10 @@ public class AntSports extends ModelTask {
 
     private void receiveCoinAsset() {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryCoinBubbleModule());
+            JSONObject jo = parse(AntSportsRpcCall.queryCoinBubbleModule());
+            if (jo == null) {
+                return;
+            }
             SportsResultPolicy.Outcome bubbleOutcome = SportsResultPolicy.classify(jo);
             if (!SportsResultPolicy.isSuccessLike(bubbleOutcome)) {
                 MessageUtil.checkSuccess(TAG, jo);
@@ -817,6 +874,9 @@ public class AntSports extends ModelTask {
             }
             JSONArray ja = data.getJSONArray("recBubbleList");
             for (int i = 0; i < ja.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 jo = ja.optJSONObject(i);
                 if (jo == null) {
                     continue;
@@ -830,7 +890,7 @@ public class AntSports extends ModelTask {
                 int coinAmount = jo.optInt("coinAmount", 0);
                 String simpleSourceName = jo.optString("simpleSourceName");
                 if (receiveCoinAsset(assetId, coinAmount, simpleSourceName, jo.optString("taskId"))) {
-                    TimeUtil.sleep(500);
+                    SportsRequestGate.pause(500);
                 }
             }
         } catch (Throwable t) {
@@ -840,7 +900,10 @@ public class AntSports extends ModelTask {
 
     private Boolean receiveCoinAsset(String assetId, int coinAmount, String title, String taskId) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.receiveCoinAsset(assetId));
+            JSONObject jo = parse(AntSportsRpcCall.receiveCoinAsset(assetId));
+            if (jo == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.other("运动中心🧊领取[" + title + "]奖励[" + coinAmount + "运动能量]");
                 return true;
@@ -866,7 +929,10 @@ public class AntSports extends ModelTask {
     private void handlePickAllEnergyBall() {
         try {
             String raw = AntSportsRpcCall.pickAllEnergyBall();
-            JSONObject jo = raw == null || raw.trim().isEmpty() ? null : new JSONObject(raw);
+            JSONObject jo = parse(raw);
+            if (jo == null) {
+                return;
+            }
             SportsResultPolicy.Outcome outcome = SportsResultPolicy.classify(jo);
             if (SportsResultPolicy.isSuccessLike(outcome)) {
                 sportsCache.invalidate(SportsHomeCache.KEY_COIN_TASK_PANEL);
@@ -906,15 +972,24 @@ public class AntSports extends ModelTask {
                 JSONArray themeList = data.optJSONArray("themeList");
                 if (themeList != null) {
                     for (int i = 0; i < themeList.length(); i++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject theme = themeList.optJSONObject(i);
                         String themeId = theme.optString("themeId");
                         String themeName = theme.optString("themeName");
-                        JSONObject queryWorldMapJo = new JSONObject(AntSportsRpcCall.queryWorldMap(themeId));
+                        JSONObject queryWorldMapJo = parse(AntSportsRpcCall.queryWorldMap(themeId));
+                        if (queryWorldMapJo == null) {
+                            return null;
+                        }
                         if (MessageUtil.checkSuccess(TAG, queryWorldMapJo)) {
                             JSONObject queryWorldMapData = queryWorldMapJo.getJSONObject("data");
                             //获取线路城市列表
                             JSONArray cityList = queryWorldMapData.getJSONArray("cityList");
                             for (int j = 0; j < cityList.length(); j++) {
+                                if (SportsRequestGate.isStopped()) {
+                                    break;
+                                }
                                 JSONObject city = cityList.getJSONObject(j);
                                 String cityId = city.getString("cityId");
                                 String name;
@@ -926,12 +1001,18 @@ public class AntSports extends ModelTask {
                                 if (isUnavailableCityId(cityId)) {
                                     continue;
                                 }
-                                JSONObject queryCityPathJo = new JSONObject(AntSportsRpcCall.queryCityPath(cityId));
+                                JSONObject queryCityPathJo = parse(AntSportsRpcCall.queryCityPath(cityId));
+                                if (queryCityPathJo == null) {
+                                    return null;
+                                }
                                 if (MessageUtil.checkSuccess(TAG, queryCityPathJo)) {
                                     JSONObject queryCityPathData = queryCityPathJo.getJSONObject("data");
                                     //获取城市包含的路线
                                     JSONArray cityPathList = queryCityPathData.getJSONArray("cityPathList");
                                     for (int k = 0; k < cityPathList.length(); k++) {
+                                        if (SportsRequestGate.isStopped()) {
+                                            break;
+                                        }
                                         JSONObject cityPath = cityPathList.getJSONObject(k);
                                         String pathId = cityPath.getString("pathId");
                                         String queryCityPathName = cityPath.getString("name");
@@ -976,7 +1057,7 @@ public class AntSports extends ModelTask {
         long wait = (long) walkPaceMs.getValue() * Math.max(useStepCount, 0);
         while (wait > 0) {
             long slice = Math.min(wait, 5000L);
-            TimeUtil.sleep(slice);
+            SportsRequestGate.waitSlice(slice);
             wait -= slice;
         }
     }
@@ -988,11 +1069,14 @@ public class AntSports extends ModelTask {
         }
         String goingPathId = queryGoingPathId();
         do {
+            if (SportsRequestGate.isStopped()) {
+                break;
+            }
             String tempPathId = (String) ExtensionsHandle.handleAlphaRequest("antSports", "walk", null);
             if (tempPathId != null) {
                 goingPathId = tempPathId;
             }
-            TimeUtil.sleep(1000);
+            SportsRequestGate.pause(1000);
             if (isNeedJoinNewPath(goingPathId)) {
                 if (walkMinimumCompleteCount.getValue()) {
                     goingPathId = getWalkPathMinCompleteCount();
@@ -1046,6 +1130,9 @@ public class AntSports extends ModelTask {
             JSONArray ja = jo.getJSONArray("userMailList");
             int count = 0;
             for (int i = 0; i < ja.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 jo = ja.getJSONObject(i);
                 if (!"SPORTSPROD_GOPATH_AWARD_BOX".equals(jo.getString("templateId"))) {
                     continue;
@@ -1106,7 +1193,10 @@ public class AntSports extends ModelTask {
         boolean result = false;
         try {
             String date = Log.getFormatDate();
-            JSONObject jo = new JSONObject(AntSportsRpcCall.walkGo(date, pathId, useStepCount));
+            JSONObject jo = parse(AntSportsRpcCall.walkGo(date, pathId, useStepCount));
+            if (jo == null) {
+                return false;
+            }
             SportsResultPolicy.Outcome outcome = SportsResultPolicy.classify(jo);
             if (SportsResultPolicy.isSuccessLike(outcome)) {
                 result = true;
@@ -1136,7 +1226,10 @@ public class AntSports extends ModelTask {
     private JSONObject queryWorldMap(String themeId) {
         JSONObject theme = null;
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryWorldMap(themeId));
+            JSONObject jo = parse(AntSportsRpcCall.queryWorldMap(themeId));
+            if (jo == null) {
+                return null;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 theme = jo.getJSONObject("data");
             }
@@ -1163,7 +1256,10 @@ public class AntSports extends ModelTask {
         }
         JSONObject city = null;
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryCityPath(cityId));
+            JSONObject jo = parse(AntSportsRpcCall.queryCityPath(cityId));
+            if (jo == null) {
+                return null;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 city = jo.getJSONObject("data");
             }
@@ -1177,7 +1273,10 @@ public class AntSports extends ModelTask {
         JSONObject path = null;
         try {
             String date = Log.getFormatDate();
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryPath(date, pathId));
+            JSONObject jo = parse(AntSportsRpcCall.queryPath(date, pathId));
+            if (jo == null) {
+                return null;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 path = jo.getJSONObject("data");
                 parseRewardsByJSONObjectData(path);
@@ -1191,9 +1290,12 @@ public class AntSports extends ModelTask {
     private static void openTreasureBox(JSONArray treasureBoxList) {
         try {
             for (int i = 0; i < treasureBoxList.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject treasureBox = treasureBoxList.getJSONObject(i);
                 receiveEvent(treasureBox.getString("boxNo"));
-                TimeUtil.sleep(1000);
+                SportsRequestGate.pause(1000);
             }
         } catch (Throwable t) {
             Log.err(TAG, "openTreasureBox err:", t);
@@ -1202,7 +1304,10 @@ public class AntSports extends ModelTask {
 
     private static void receiveEvent(String eventBillNo) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.receiveEvent(eventBillNo));
+            JSONObject jo = parse(AntSportsRpcCall.receiveEvent(eventBillNo));
+            if (jo == null) {
+                return;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 JSONObject data = jo.optJSONObject("data");
                 if (data == null) {
@@ -1237,6 +1342,9 @@ public class AntSports extends ModelTask {
         }
         try {
             for (int i = 0; i < rewards.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = rewards.getJSONObject(i);
                 if (jo.has("rewardStatus") && !"SUCCESS".equals(jo.getString("rewardStatus"))) {
                     // rewardStatus : SUCCESS NOT_HIT
@@ -1279,7 +1387,10 @@ public class AntSports extends ModelTask {
         String goingPathId = "";
         try {
             String date = Log.getFormatDate();
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryPath(date, ""));
+            JSONObject jo = parse(AntSportsRpcCall.queryPath(date, ""));
+            if (jo == null) {
+                return null;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 jo = jo.getJSONObject("data");
                 goingPathId = jo.optString("goingPathId");
@@ -1305,6 +1416,9 @@ public class AntSports extends ModelTask {
             }
             JSONArray cityList = theme.getJSONArray("cityList");
             for (int i = 0; i < cityList.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 String cityId = cityList.getJSONObject(i).getString("cityId");
                 if (isUnavailableCityId(cityId)) {
                     continue;
@@ -1315,6 +1429,9 @@ public class AntSports extends ModelTask {
                 }
                 JSONArray cityPathList = city.getJSONArray("cityPathList");
                 for (int j = 0; j < cityPathList.length(); j++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject cityPath = cityPathList.getJSONObject(j);
                     pathId = cityPath.getString("pathId");
                     String pathCompleteStatus = cityPath.optString("pathCompleteStatus");
@@ -1350,7 +1467,10 @@ public class AntSports extends ModelTask {
             pathId = "p000202408231708";
         }
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.joinPath(pathId));
+            JSONObject jo = parse(AntSportsRpcCall.joinPath(pathId));
+            if (jo == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 JSONObject pathData = queryPath(pathId);
                 String pathName = pathData.getJSONObject("path").getString("name");
@@ -1371,7 +1491,10 @@ public class AntSports extends ModelTask {
             return false;
         }
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryDonateRecord());
+            JSONObject jo = parse(AntSportsRpcCall.queryDonateRecord());
+            if (jo == null) {
+                return false;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return false;
             }
@@ -1397,7 +1520,10 @@ public class AntSports extends ModelTask {
             return;
         }
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryProjectList(0));
+            JSONObject jo = parse(AntSportsRpcCall.queryProjectList(0));
+            if (jo == null) {
+                return;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -1408,6 +1534,9 @@ public class AntSports extends ModelTask {
             }
             JSONArray ja = jo.getJSONObject("projectPage").getJSONArray("data");
             for (int i = 0; i < ja.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 jo = ja.getJSONObject(i).getJSONObject("basicModel");
                 if (jo.optInt("acwProjectStatus") == 0) {
                     // acwProjectStatus: 0 1
@@ -1434,7 +1563,10 @@ public class AntSports extends ModelTask {
 
     private Boolean donate(int donateCharityCoin, String projectId, String title) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.donate(donateCharityCoin, projectId));
+            JSONObject jo = parse(AntSportsRpcCall.donate(donateCharityCoin, projectId));
+            if (jo == null) {
+                return false;
+            }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Log.other("公益捐赠❤️[捐赠运动币:" + title + "]捐赠" + donateCharityCoin + "运动币");
 
@@ -1451,7 +1583,10 @@ public class AntSports extends ModelTask {
             return false;
         }
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.donateExchangeRecord());
+            JSONObject jo = parse(AntSportsRpcCall.donateExchangeRecord());
+            if (jo == null) {
+                return false;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return false;
             }
@@ -1498,7 +1633,10 @@ public class AntSports extends ModelTask {
             }
             // 捐步签到：原实现丢弃返回值，签到失败仍继续后续请求，白跑一遍
             String signRaw = AntSportsRpcCall.walkDonateSignInfo(stepCount);
-            JSONObject signJo = signRaw == null || signRaw.trim().isEmpty() ? null : new JSONObject(signRaw);
+            JSONObject signJo = parse(signRaw);
+            if (signJo == null) {
+                return;
+            }
             SportsResultPolicy.Outcome signOutcome = SportsResultPolicy.classify(signJo);
             if (!SportsResultPolicy.isSuccessLike(signOutcome)) {
                 markIfRisk(signJo);
@@ -1507,7 +1645,10 @@ public class AntSports extends ModelTask {
                 return;
             }
             String homeRaw = AntSportsRpcCall.donateWalkHome(stepCount);
-            jo = homeRaw == null || homeRaw.trim().isEmpty() ? null : new JSONObject(homeRaw);
+            jo = parse(homeRaw);
+            if (jo == null) {
+                return;
+            }
             SportsResultPolicy.Outcome homeOutcome = SportsResultPolicy.classify(jo);
             if (!SportsResultPolicy.isSuccessLike(homeOutcome)) {
                 MessageUtil.checkResultCode(TAG, jo);
@@ -1524,7 +1665,10 @@ public class AntSports extends ModelTask {
             JSONObject walkCharityActivityModel = walkDonateHomeModel.getJSONObject("walkCharityActivityModel");
             String activityId = walkCharityActivityModel.getString("activityId");
 
-            jo = new JSONObject(AntSportsRpcCall.donateWalkExchange(activityId, stepCount, donateToken));
+            jo = parse(AntSportsRpcCall.donateWalkExchange(activityId, stepCount, donateToken));
+            if (jo == null) {
+                return;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -1545,7 +1689,10 @@ public class AntSports extends ModelTask {
     private void userTaskGroupQuery(String groupId) {
         try {
             String s = AntSportsRpcCall.userTaskGroupQuery(groupId);
-            JSONObject jo = new JSONObject(s);
+            JSONObject jo = parse(s);
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 JSONObject group = jo.optJSONObject("group");
                 if (group == null) {
@@ -1556,6 +1703,9 @@ public class AntSports extends ModelTask {
                     return;
                 }
                 for (int i = 0; i < userTaskList.length(); i++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     jo = userTaskList.optJSONObject(i);
                     if (jo == null) {
                         continue;
@@ -1572,7 +1722,10 @@ public class AntSports extends ModelTask {
                     if (bizType.isEmpty() || taskId.isEmpty()) {
                         continue;
                     }
-                    jo = new JSONObject(AntSportsRpcCall.userTaskComplete(bizType, taskId));
+                    jo = parse(AntSportsRpcCall.userTaskComplete(bizType, taskId));
+                    if (jo == null) {
+                        return;
+                    }
                     if (jo.optBoolean("success")) {
                         String taskName = taskInfo.optString("taskName", taskId);
                         Log.other("文体中心🧾完成任务[" + taskName + "]");
@@ -1591,19 +1744,28 @@ public class AntSports extends ModelTask {
     private void participate() {
         try {
             String s = AntSportsRpcCall.queryAccount();
-            JSONObject jo = new JSONObject(s);
+            JSONObject jo = parse(s);
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 double balance = jo.getDouble("balance");
                 if (balance < 100) {
                     return;
                 }
-                jo = new JSONObject(AntSportsRpcCall.queryRoundList());
+                jo = parse(AntSportsRpcCall.queryRoundList());
+                if (jo == null) {
+                    return;
+                }
                 if (jo.optBoolean("success")) {
                     JSONArray dataList = jo.optJSONArray("dataList");
                     if (dataList == null) {
                         return;
                     }
                     for (int i = 0; i < dataList.length(); i++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         jo = dataList.optJSONObject(i);
                         if (jo == null) {
                             continue;
@@ -1620,6 +1782,9 @@ public class AntSports extends ModelTask {
                         String InstanceId = null;
                         String ResultId = null;
                         for (int j = instanceList.length() - 1; j >= 0; j--) {
+                            if (SportsRequestGate.isStopped()) {
+                                break;
+                            }
                             jo = instanceList.getJSONObject(j);
                             if (jo.getInt("pointOptions") < pointOptions) {
                                 continue;
@@ -1628,7 +1793,10 @@ public class AntSports extends ModelTask {
                             InstanceId = jo.getString("id");
                             ResultId = jo.getString("instanceResultId");
                         }
-                        jo = new JSONObject(AntSportsRpcCall.participate(pointOptions, InstanceId, ResultId, roundId));
+                        jo = parse(AntSportsRpcCall.participate(pointOptions, InstanceId, ResultId, roundId));
+                        if (jo == null) {
+                            return;
+                        }
                         if (jo.optBoolean("success")) {
                             jo = jo.getJSONObject("data");
                             String roundDescription = jo.getString("roundDescription");
@@ -1650,7 +1818,10 @@ public class AntSports extends ModelTask {
     private void userTaskRightsReceive() {
         try {
             String s = AntSportsRpcCall.userTaskGroupQuery("SPORTS_DAILY_GROUP");
-            JSONObject jo = new JSONObject(s);
+            JSONObject jo = parse(s);
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 JSONObject group = jo.optJSONObject("group");
                 if (group == null) {
@@ -1661,6 +1832,9 @@ public class AntSports extends ModelTask {
                     return;
                 }
                 for (int i = 0; i < userTaskList.length(); i++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     jo = userTaskList.optJSONObject(i);
                     if (jo == null) {
                         continue;
@@ -1680,13 +1854,19 @@ public class AntSports extends ModelTask {
                     if (taskId.isEmpty()) {
                         continue;
                     }
-                    jo = new JSONObject(AntSportsRpcCall.userTaskRightsReceive(taskId, userTaskId));
+                    jo = parse(AntSportsRpcCall.userTaskRightsReceive(taskId, userTaskId));
+                    if (jo == null) {
+                        return;
+                    }
                     if (jo.optBoolean("success")) {
                         String taskName = taskInfo.optString("taskName", taskId);
                         JSONArray rightsRuleList = taskInfo.optJSONArray("rightsRuleList");
                         StringBuilder award = new StringBuilder();
                         if (rightsRuleList != null) {
                             for (int j = 0; j < rightsRuleList.length(); j++) {
+                                if (SportsRequestGate.isStopped()) {
+                                    break;
+                                }
                                 JSONObject rule = rightsRuleList.optJSONObject(j);
                                 if (rule == null) {
                                     continue;
@@ -1724,7 +1904,10 @@ public class AntSports extends ModelTask {
         }
         try {
             String s = AntSportsRpcCall.pathFeatureQuery();
-            JSONObject jo = new JSONObject(s);
+            JSONObject jo = parse(s);
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 JSONObject path = jo.optJSONObject("path");
                 if (path == null) {
@@ -1742,7 +1925,10 @@ public class AntSports extends ModelTask {
                     } else if ("GOING".equals(userPathRecordStatus)) {
                         pathMapHomepage(pathId);
                         String countDate = Log.getFormatDate();
-                        jo = new JSONObject(AntSportsRpcCall.stepQuery(countDate, pathId));
+                        jo = parse(AntSportsRpcCall.stepQuery(countDate, pathId));
+                        if (jo == null) {
+                            return;
+                        }
                         if (jo.optBoolean("success")) {
                             int canGoStepCount = jo.getInt("canGoStepCount");
                             if (canGoStepCount >= minGoStepCount) {
@@ -1765,24 +1951,36 @@ public class AntSports extends ModelTask {
     private void pathMapHomepage(String pathId) {
         try {
             String s = AntSportsRpcCall.pathMapHomepage(pathId);
-            JSONObject jo = new JSONObject(s);
+            JSONObject jo = parse(s);
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 if (!jo.has("userPathGoRewardList")) {
                     return;
                 }
                 JSONArray userPathGoRewardList = jo.getJSONArray("userPathGoRewardList");
                 for (int i = 0; i < userPathGoRewardList.length(); i++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     jo = userPathGoRewardList.getJSONObject(i);
                     if (!"UNRECEIVED".equals(jo.getString("status"))) {
                         continue;
                     }
                     String userPathRewardId = jo.getString("userPathRewardId");
-                    jo = new JSONObject(AntSportsRpcCall.rewardReceive(pathId, userPathRewardId));
+                    jo = parse(AntSportsRpcCall.rewardReceive(pathId, userPathRewardId));
+                    if (jo == null) {
+                        return;
+                    }
                     if (jo.optBoolean("success")) {
                         jo = jo.getJSONObject("userPathRewardDetail");
                         JSONArray rightsRuleList = jo.getJSONArray("userPathRewardRightsList");
                         StringBuilder award = new StringBuilder();
                         for (int j = 0; j < rightsRuleList.length(); j++) {
+                            if (SportsRequestGate.isStopped()) {
+                                break;
+                            }
                             jo = rightsRuleList.getJSONObject(j).getJSONObject("rightsContent");
                             award.append(jo.getString("name")).append("*").append(jo.getInt("count"));
                         }
@@ -1803,7 +2001,10 @@ public class AntSports extends ModelTask {
 
     private void pathMapJoin(String title, String pathId, int attempt) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.pathMapJoin(pathId));
+            JSONObject jo = parse(AntSportsRpcCall.pathMapJoin(pathId));
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 Log.other("加入线路🚶🏻‍♂️[" + title + "]");
                 pathFeatureQuery(attempt + 1);
@@ -1819,7 +2020,10 @@ public class AntSports extends ModelTask {
                            String userPathRecordId, int attempt) {
         try {
             String s = AntSportsRpcCall.tiyubizGo(countDate, goStepCount, pathId, userPathRecordId);
-            JSONObject jo = new JSONObject(s);
+            JSONObject jo = parse(s);
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 jo = jo.getJSONObject("userPath");
                 Log.i("行走线路🚶🏻‍♂️[" + title + "]#前进了" + jo.getInt("userPathRecordForwardStepCount") + "步");
@@ -1890,7 +2094,10 @@ public class AntSports extends ModelTask {
         // 当前岛详情: queryMapInfoNew data.mapStatus/mapEnergyProcess/Final/stageInfo/buildingConfigInfos
         if (!branchId.isEmpty() && !mapId.isEmpty()) {
             try {
-                JSONObject jo = new JSONObject(AntSportsRpcCall.queryMapInfoNew(branchId, mapId));
+                JSONObject jo = parse(AntSportsRpcCall.queryMapInfoNew(branchId, mapId));
+                if (jo == null) {
+                    return;
+                }
                 if (MessageUtil.checkSuccess(TAG, jo)) {
                     JSONObject data = jo.optJSONObject("data");
                     if (data != null) {
@@ -1935,6 +2142,9 @@ public class AntSports extends ModelTask {
                     int finish = 0;
                     int reward = 0;
                     for (int i = 0; i < mapList.length(); i++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject map = mapList.optJSONObject(i);
                         if (map == null) {
                             continue;
@@ -1989,7 +2199,10 @@ public class AntSports extends ModelTask {
         Integer pathCompleteTimes = null;  // 完成所有线路次数(所有城市每条线路completeCount之和)
         Integer completedPathCount = null; // 服务端累计完成线路次数
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryUser());
+            JSONObject jo = parse(AntSportsRpcCall.queryUser());
+            if (jo == null) {
+                return;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 JSONObject data = jo.optJSONObject("data");
                 if (data != null) {
@@ -2046,6 +2259,9 @@ public class AntSports extends ModelTask {
                         Set<String> cityIdSet = new LinkedHashSet<>();
                         int knowledgeSum = 0;
                         for (int i = 0; i < themeList.length(); i++) {
+                            if (SportsRequestGate.isStopped()) {
+                                break;
+                            }
                             JSONObject themeItem = themeList.optJSONObject(i);
                             if (themeItem == null) {
                                 continue;
@@ -2067,6 +2283,9 @@ public class AntSports extends ModelTask {
                                 continue;
                             }
                             for (int j = 0; j < cityList.length(); j++) {
+                                if (SportsRequestGate.isStopped()) {
+                                    break;
+                                }
                                 JSONObject cityItem = cityList.optJSONObject(j);
                                 if (cityItem == null) {
                                     continue;
@@ -2090,6 +2309,9 @@ public class AntSports extends ModelTask {
                             int totalPathCount = 0;
                             int totalCompleteTimes = 0;
                             for (String cityId : cityIdSet) {
+                                if (SportsRequestGate.isStopped()) {
+                                    break;
+                                }
                                 if (StringUtil.isEmpty(cityId)) {
                                     continue;
                                 }
@@ -2103,6 +2325,9 @@ public class AntSports extends ModelTask {
                                 }
                                 totalPathCount += cityPathList.length();
                                 for (int k = 0; k < cityPathList.length(); k++) {
+                                    if (SportsRequestGate.isStopped()) {
+                                        break;
+                                    }
                                     JSONObject cityPath = cityPathList.optJSONObject(k);
                                     if (cityPath != null) {
                                         totalCompleteTimes += cityPath.optInt("completeCount", 0);
@@ -2187,6 +2412,9 @@ public class AntSports extends ModelTask {
             if (roomList != null) {
                 java.util.HashMap<Integer, JSONObject> roomMemberMap = new java.util.HashMap<>();
                 for (int i = 0; i < roomList.length(); i++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject room = roomList.optJSONObject(i);
                     if (room == null) {
                         continue;
@@ -2205,6 +2433,9 @@ public class AntSports extends ModelTask {
                     JSONArray memberList = room.optJSONArray("memberList");
                     if (memberList != null) {
                         for (int k = 0; k < memberList.length(); k++) {
+                            if (SportsRequestGate.isStopped()) {
+                                break;
+                            }
                             JSONObject m = memberList.optJSONObject(k);
                             if (m != null && !m.optString("originBossId", "").isEmpty()) {
                                 roomMemberMap.put(roomNum, m);
@@ -2215,6 +2446,9 @@ public class AntSports extends ModelTask {
                 }
                 int count = roomCount != null ? roomCount : roomList.length();
                 for (int roomNum = 1; roomNum <= count; roomNum++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject member = roomMemberMap.get(roomNum);
                     if (member == null) {
                         roomSlots.append(" ;");
@@ -2242,13 +2476,19 @@ public class AntSports extends ModelTask {
         // 身价前3: queryMemberPriceRanking rank.data[]按身价降序, originBossId为成员uid, price为身价
         StringBuilder priceTop3 = new StringBuilder();
         try {
-            JSONObject rankJo = new JSONObject(AntSportsRpcCall.queryMemberPriceRanking());
+            JSONObject rankJo = parse(AntSportsRpcCall.queryMemberPriceRanking());
+            if (rankJo == null) {
+                return;
+            }
             if (MessageUtil.checkResultCode(TAG, rankJo)) {
                 JSONObject rank = rankJo.optJSONObject("rank");
                 JSONArray data = rank == null ? null : rank.optJSONArray("data");
                 if (data != null) {
                     int n = Math.min(3, data.length());
                     for (int i = 0; i < n; i++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject item = data.optJSONObject(i);
                         if (item == null) {
                             continue;
@@ -2283,12 +2523,15 @@ public class AntSports extends ModelTask {
             JSONArray mainBubbles = mainRoom == null ? null : mainRoom.optJSONArray("bubbleList");
             if (mainBubbles != null) {
                 for (int k = 0; k < mainBubbles.length(); k++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject bubble = mainBubbles.optJSONObject(k);
                     if (bubble == null) {
                         continue;
                     }
                     collectBubble(bubble.optString("bubbleId", ""), "[买卖]");
-                    TimeUtil.sleep(200);
+                    SportsRequestGate.pause(200);
                 }
             }
 
@@ -2302,6 +2545,9 @@ public class AntSports extends ModelTask {
                 return;
             }
             for (int i = 0; i < roomList.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 // 检查可以购买好友的房号i
                 JSONObject room = roomList.optJSONObject(i);
                 if (room == null) {
@@ -2313,13 +2559,16 @@ public class AntSports extends ModelTask {
                 JSONArray roomBubbles = room.optJSONArray("bubbleList");
                 if (roomBubbles != null) {
                     for (int l = 0; l < roomBubbles.length(); l++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject bubble = roomBubbles.optJSONObject(l);
                         if (bubble == null) {
                             continue;
                         }
                         // 收取第i号房间需要收取训练好友的第l个能量球
                         collectBubble(bubble.optString("bubbleId", ""), "[训练]");
-                        TimeUtil.sleep(200);
+                        SportsRequestGate.pause(200);
                     }
                 }
 
@@ -2331,13 +2580,16 @@ public class AntSports extends ModelTask {
                 // 购买好友
                 if (clubTradeMemberType.getValue() != TradeMemberType.NONE) {
                     queryMemberPriceRanking(roomId);
-                    TimeUtil.sleep(200);
+                    SportsRequestGate.pause(200);
                 }
             }
-            TimeUtil.sleep(200);
+            SportsRequestGate.pause(200);
 
             // 训练好友
             for (int j = 0; j < roomList.length(); j++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject roomTrain = roomList.optJSONObject(j);
                 JSONArray members = roomTrain == null ? null : roomTrain.optJSONArray("memberList");
                 if (members == null || members.length() == 0) {
@@ -2348,11 +2600,14 @@ public class AntSports extends ModelTask {
                     continue;
                 }
                 trainMember(member);
-                TimeUtil.sleep(1000);
+                SportsRequestGate.pause(1000);
             }
 
             //蹲点训练好友
             for (int j = 0; j < roomList.length(); j++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject roomTrain = roomList.optJSONObject(j);
                 if (roomTrain == null) {
                     continue;
@@ -2371,7 +2626,7 @@ public class AntSports extends ModelTask {
                         autoTrainMember(roomId, gmtEnd);
                     }, updateTime));
                 }
-                TimeUtil.sleep(200);
+                SportsRequestGate.pause(200);
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryClubHome err:", t);
@@ -2381,7 +2636,10 @@ public class AntSports extends ModelTask {
     // 抢好友大战-收集运动能量
     private void collectBubble(String bubbleId, String bubbleType) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.collectBubble(bubbleId));
+            JSONObject jo = parse(AntSportsRpcCall.collectBubble(bubbleId));
+            if (jo == null) {
+                return;
+            }
             if (jo.optBoolean("success")) {
                 // 收取气泡改变能量余额与气泡列表：失效俱乐部与余额快照
                 sportsCache.invalidate(SportsHomeCache.KEY_CLUB_HOME);
@@ -2421,13 +2679,19 @@ public class AntSports extends ModelTask {
                     String taskAction = "SHOW_AD";
                     queryTrainItemjo = queryTrainItemjo.getJSONObject("taskDetail");
                     String taskId = queryTrainItemjo.getString("taskId");
-                    JSONObject jo = new JSONObject(AntSportsRpcCall.DoubletrainMember(itemType, bizId, memberId, originBossId));
+                    JSONObject jo = parse(AntSportsRpcCall.DoubletrainMember(itemType, bizId, memberId, originBossId));
+                    if (jo == null) {
+                        return;
+                    }
                     Log.other("好友大战💪训练[" + userName + "]" + name + "");
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
                         return;
                     }
-                    TimeUtil.sleep(7000);
-                    jo = new JSONObject(AntSportsRpcCall.duublecompleteTask(bizId, taskAction, taskId));
+                    SportsRequestGate.pause(7000);
+                    jo = parse(AntSportsRpcCall.duublecompleteTask(bizId, taskAction, taskId));
+                    if (jo == null) {
+                        return;
+                    }
                     if (!MessageUtil.checkSuccess(TAG, jo)) {
                         return;
                     }
@@ -2437,7 +2701,10 @@ public class AntSports extends ModelTask {
                     sportsCache.invalidate(SportsHomeCache.KEY_TRAIN_ITEM);
                     sportsCache.invalidate(SportsHomeCache.KEY_USER_ACCOUNT);
                 } else {
-                    JSONObject jo = new JSONObject(AntSportsRpcCall.trainMember(itemType, memberId, originBossId));
+                    JSONObject jo = parse(AntSportsRpcCall.trainMember(itemType, memberId, originBossId));
+                    if (jo == null) {
+                        return;
+                    }
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
                         return;
                     }
@@ -2483,12 +2750,18 @@ public class AntSports extends ModelTask {
             JSONArray clubRooms = jo1.optJSONArray("roomList");
             if (clubRooms != null) {
                 for (int r = 0; r < clubRooms.length(); r++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject roomItem = clubRooms.optJSONObject(r);
                     JSONArray roomMembers = roomItem == null ? null : roomItem.optJSONArray("memberList");
                     if (roomMembers == null) {
                         continue;
                     }
                     for (int m = 0; m < roomMembers.length(); m++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject occupied = roomMembers.optJSONObject(m);
                         if (occupied != null) {
                             occupiedBossIds.add(occupied.optString("originBossId", ""));
@@ -2496,8 +2769,11 @@ public class AntSports extends ModelTask {
                     }
                 }
             }
-            TimeUtil.sleep(200);
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryMemberPriceRankingEnergy(energyBalance));
+            SportsRequestGate.pause(200);
+            JSONObject jo = parse(AntSportsRpcCall.queryMemberPriceRankingEnergy(energyBalance));
+            if (jo == null) {
+                return;
+            }
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -2505,6 +2781,9 @@ public class AntSports extends ModelTask {
             jo = jo.getJSONObject("rank");
             JSONArray ja = jo.getJSONArray("data");
             for (int i = 0; i < ja.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 jo = ja.getJSONObject(i);
                 int price = jo.getInt("price");
                 if (price > energyBalance) {
@@ -2546,7 +2825,10 @@ public class AntSports extends ModelTask {
         try {
             String memberId = member.getString("memberId");
             String originBossId = member.getString("originBossId");
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryClubMember(memberId, originBossId));
+            JSONObject jo = parse(AntSportsRpcCall.queryClubMember(memberId, originBossId));
+            if (jo == null) {
+                return null;
+            }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject priceInfo = jo.getJSONObject("member").getJSONObject("priceInfo");
                 member.put("priceInfo", priceInfo);
@@ -2569,7 +2851,10 @@ public class AntSports extends ModelTask {
             String memberId = member.getString("memberId");
             String originBossId = member.getString("originBossId");
             JSONObject priceInfo = member.getJSONObject("priceInfo");
-            JSONObject jo = new JSONObject(AntSportsRpcCall.buyMember(currentBossId, memberId, originBossId, priceInfo, roomId));
+            JSONObject jo = parse(AntSportsRpcCall.buyMember(currentBossId, memberId, originBossId, priceInfo, roomId));
+            if (jo == null) {
+                return false;
+            }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 // 抢购改变能量余额与房间成员：失效俱乐部与余额快照
                 sportsCache.invalidate(SportsHomeCache.KEY_CLUB_HOME);
@@ -2590,7 +2875,10 @@ public class AntSports extends ModelTask {
 
     private void coinExchangeItem(String itemId) {
         try {
-            JSONObject jo = new JSONObject(AntSportsRpcCall.queryItemDetail(itemId));
+            JSONObject jo = parse(AntSportsRpcCall.queryItemDetail(itemId));
+            if (jo == null) {
+                return;
+            }
             if (!MessageUtil.checkSuccess(TAG, jo)) {
                 return;
             }
@@ -2601,7 +2889,10 @@ public class AntSports extends ModelTask {
             jo = jo.getJSONObject("itemBaseInfo");
             String itemTitle = jo.getString("itemTitle");
             int valueCoinCount = jo.getInt("valueCoinCount");
-            jo = new JSONObject(AntSportsRpcCall.exchangeItem(itemId, valueCoinCount));
+            jo = parse(AntSportsRpcCall.exchangeItem(itemId, valueCoinCount));
+            if (jo == null) {
+                return;
+            }
             if (!MessageUtil.checkSuccess(TAG, jo)) {
                 return;
             }
@@ -2622,7 +2913,10 @@ public class AntSports extends ModelTask {
      */
     public static void receiveSpecialPrize(String sceneType, String rewardName) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.receiveSpecialPrize(sceneType));
+            JSONObject jsonResult = parse(AntSportsRpcCall.receiveSpecialPrize(sceneType));
+            if (jsonResult == null) {
+                return;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 int energy = data.getInt("modifyCount");
@@ -2642,7 +2936,10 @@ public class AntSports extends ModelTask {
      */
     public static boolean signIn() {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.takeSign());
+            JSONObject jsonResult = parse(AntSportsRpcCall.takeSign());
+            if (jsonResult == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 int continuousDay = data.getJSONObject("continuousSignInfo").getInt("continuitySignedDayCount");
@@ -2666,7 +2963,10 @@ public class AntSports extends ModelTask {
         try {
             task.put("scene", "MED_TASK_HALL").put("source", "jkdprizesign");
             String arg = "[" + task.toString() + "]";
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.neverlandtaskReceive(arg));
+            JSONObject jsonResult = parse(AntSportsRpcCall.neverlandtaskReceive(arg));
+            if (jsonResult == null) {
+                return false;
+            }
 
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 String taskName = task.getString("title");
@@ -2700,11 +3000,14 @@ public class AntSports extends ModelTask {
         try {
             task.put("scene", "MED_TASK_HALL");
             String arg = "[" + task.toString() + "]";
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.neverlandtaskSend(arg));
+            JSONObject jsonResult = parse(AntSportsRpcCall.neverlandtaskSend(arg));
+            if (jsonResult == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 String taskName = task.getString("title");
                 Log.other("悦动健康🧾完成任务[" + taskName + "]");
-                TimeUtil.sleep(1000);
+                SportsRequestGate.pause(1000);
                 return true;
             }
             if (isTerminalTaskCenterError(jsonResult)) {
@@ -2735,7 +3038,10 @@ public class AntSports extends ModelTask {
      */
     public static boolean walkGrid(String branchId, String mapId, String mapName) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.neverlandwalkGrid(branchId, mapId));
+            JSONObject jsonResult = parse(AntSportsRpcCall.neverlandwalkGrid(branchId, mapId));
+            if (jsonResult == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 // 能量已消耗：失效余额快照，循环下一圈读到新值
                 sportsCache.invalidate(SportsHomeCache.KEY_USER_ACCOUNT);
@@ -2765,7 +3071,10 @@ public class AntSports extends ModelTask {
 
     public static int build(String branchId, String mapId, String mapName, int multiNum) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.build(branchId, mapId, multiNum));
+            JSONObject jsonResult = parse(AntSportsRpcCall.build(branchId, mapId, multiNum));
+            if (jsonResult == null) {
+                return 0;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 // 建造消耗能量：失效余额快照
                 sportsCache.invalidate(SportsHomeCache.KEY_USER_ACCOUNT);
@@ -2807,13 +3116,19 @@ public class AntSports extends ModelTask {
         try {
             task.put("type", "LIGHT_FEEDS_TASK");
             String arg = "[" + task.toString() + "]";
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.neverlandenergyReceive(arg));
+            JSONObject jsonResult = parse(AntSportsRpcCall.neverlandenergyReceive(arg));
+            if (jsonResult == null) {
+                return false;
+            }
 
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 JSONArray prizes = data.getJSONArray("prizes");
                 int totalEnergy = 0;
                 for (int i = 0; i < prizes.length(); i++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     totalEnergy += prizes.getJSONObject(i).getInt("prizeCount");
                 }
 
@@ -2832,7 +3147,10 @@ public class AntSports extends ModelTask {
      */
     public static void receiveOfflineReward() {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.offlineAward());
+            JSONObject jsonResult = parse(AntSportsRpcCall.offlineAward());
+            if (jsonResult == null) {
+                return;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 JSONArray rewards = data.optJSONArray("userItems");
@@ -2859,6 +3177,9 @@ public class AntSports extends ModelTask {
         ArrayList<String> rewardList = new ArrayList<>();
         try {
             for (int i = 0; i < rewards.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject reward = rewards.getJSONObject(i);
                 int count = reward.optInt("modifyCount");
                 if (count <= 0) {
@@ -2884,7 +3205,10 @@ public class AntSports extends ModelTask {
      */
     public static void receiveBubbleReward(String recordId, String rewardName) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.neverlandpickBubbleTaskEnergy(recordId));
+            JSONObject jsonResult = parse(AntSportsRpcCall.neverlandpickBubbleTaskEnergy(recordId));
+            if (jsonResult == null) {
+                return;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 String energy = data.getString("changeAmount");
@@ -2919,7 +3243,10 @@ public class AntSports extends ModelTask {
                 int energyLeft = queryUserEnergy();
                 if (canWalkGrid(branchId, mapId) && energyLeft >= 5 && energyLeft >= WALK_GRID_LIMIT.getValue()) {
                     while (walkGrid(branchId, mapId, mapName)) {
-                        TimeUtil.sleep(2000);
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
+                        SportsRequestGate.pause(2000);
                         if (WALK_GRID_MAX.getValue() == 0) {
                             continue;
                         }
@@ -2945,7 +3272,10 @@ public class AntSports extends ModelTask {
                         return;
                     }
                     while (remainBuildingEnergyProcess > 0 && canBuild(mapId)) {
-                        TimeUtil.sleep(2000);
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
+                        SportsRequestGate.pause(2000);
                         buildEnergy = queryUserEnergy();
                         if (remainBuildingEnergyProcess >= 50 && ((WALK_GRID_MAX.getValue() - buildcount) >= 10 || WALK_GRID_MAX.getValue() == 0) && buildEnergy >= 50) {
                             remainBuildingEnergyProcess = build(branchId, mapId, mapName, 10);
@@ -2973,17 +3303,26 @@ public class AntSports extends ModelTask {
                     String branchId = data.getString("branchId");
                     String mapId = data.getString("mapId");
                     String mapName = data.getString("mapName");
-                    jsonResult = new JSONObject(AntSportsRpcCall.queryMapDetail(mapId));
+                    jsonResult = parse(AntSportsRpcCall.queryMapDetail(mapId));
+                    if (jsonResult == null) {
+                        return;
+                    }
                     if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                         JSONObject dataMapDetail = jsonResult.getJSONObject("data");
                         JSONObject baseMapInfo = dataMapDetail.getJSONObject("baseMapInfo");
                         if (baseMapInfo.getInt("currentPercent") == 100 && baseMapInfo.optString("status").equals("FINISH_NOT_REWARD")) {
                             JSONArray rewards = baseMapInfo.getJSONArray("rewards");
                             for (int i = 0; i < rewards.length(); i++) {
+                                if (SportsRequestGate.isStopped()) {
+                                    break;
+                                }
                                 JSONObject reward = rewards.getJSONObject(i);
                                 if (reward.optString("prizeStatus").equals("待领取")) {
                                     String itemId = reward.optString("itemId");
-                                    JSONObject mapChooseRewardjo = new JSONObject(AntSportsRpcCall.mapChooseReward(branchId, mapId, itemId));
+                                    JSONObject mapChooseRewardjo = parse(AntSportsRpcCall.mapChooseReward(branchId, mapId, itemId));
+                                    if (mapChooseRewardjo == null) {
+                                        return;
+                                    }
                                     if (MessageUtil.checkSuccess(TAG, mapChooseRewardjo)) {
                                         data = mapChooseRewardjo.getJSONObject("data");
                                         JSONObject specialActivityReceiveResult = data.getJSONObject("specialActivityReceiveResult");
@@ -3016,7 +3355,10 @@ public class AntSports extends ModelTask {
      */
     private static void queryAndProcessBubbleTasks(int attempt) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryBubbleTask());
+            JSONObject jsonResult = parse(AntSportsRpcCall.queryBubbleTask());
+            if (jsonResult == null) {
+                return;
+            }
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
                 return;
             }
@@ -3025,6 +3367,9 @@ public class AntSports extends ModelTask {
             boolean needRetry = false;
 
             for (int i = 0; i < tasks.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject task = tasks.getJSONObject(i);
                 if (!task.has("bubbleTaskStatus")) {
                     continue;
@@ -3036,7 +3381,7 @@ public class AntSports extends ModelTask {
                     if ("AD_BALL".equals(task.getString("taskId"))) {
                         task.put("lightTaskId", "adBubble");
                         if (receiveBrowseReward(task)) {
-                            TimeUtil.sleep(1000);
+                            SportsRequestGate.pause(1000);
                             needRetry = true;
                         }
                     } else if ("STRATEGY_BALL".equals(task.getString("taskId"))) {
@@ -3074,7 +3419,10 @@ public class AntSports extends ModelTask {
      */
     public static boolean canWalkGrid(String branchId, String mapId) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryMapInfo(branchId, mapId));
+            JSONObject jsonResult = parse(AntSportsRpcCall.queryMapInfo(branchId, mapId));
+            if (jsonResult == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 JSONObject starData = data.getJSONObject("starData");
@@ -3088,7 +3436,10 @@ public class AntSports extends ModelTask {
 
     public static boolean canBuild(String mapId) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryMapDetail(mapId));
+            JSONObject jsonResult = parse(AntSportsRpcCall.queryMapDetail(mapId));
+            if (jsonResult == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 JSONObject baseMapInfo = data.getJSONObject("baseMapInfo");
@@ -3109,7 +3460,10 @@ public class AntSports extends ModelTask {
         }
 
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.querySign());
+            JSONObject jsonResult = parse(AntSportsRpcCall.querySign());
+            if (jsonResult == null) {
+                return;
+            }
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
                 return;
             }
@@ -3121,6 +3475,9 @@ public class AntSports extends ModelTask {
 
             JSONArray days = data.getJSONArray("days");
             for (int i = 0; i < days.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject day = days.getJSONObject(i);
                 if (day.optBoolean("current") && !day.optBoolean("signIn")) {
                     if (signIn()) {
@@ -3152,7 +3509,10 @@ public class AntSports extends ModelTask {
     /** @param attempt 已自递归的次数，见 {@link #MAX_SELF_RETRY} */
     private static void processTaskCenter(int attempt) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryTaskCenter());
+            JSONObject jsonResult = parse(AntSportsRpcCall.queryTaskCenter());
+            if (jsonResult == null) {
+                return;
+            }
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
                 return;
             }
@@ -3162,6 +3522,9 @@ public class AntSports extends ModelTask {
             boolean needRetry = false;
 
             for (int i = 0; i < tasks.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject task = tasks.getJSONObject(i);
                 String status = task.getString("taskStatus");
 
@@ -3178,13 +3541,13 @@ public class AntSports extends ModelTask {
                     } else if ("PROMOKERNEL_TASK".equals(taskType)) {
                         if (completeTask(task)) {
                             task.put("taskStatus", "TO_RECEIVE");
-                            TimeUtil.sleep(2000);
+                            SportsRequestGate.pause(2000);
                             needRetry = true;
                         }
                     }
                 } else if ("TO_RECEIVE".equals(status)) {
                     if (receiveTaskReward(task)) {
-                        TimeUtil.sleep(1000);
+                        SportsRequestGate.pause(1000);
                         needRetry = true;
                     }
                 }
@@ -3212,7 +3575,10 @@ public class AntSports extends ModelTask {
     /** @param attempt 已自递归的次数，见 {@link #MAX_SELF_RETRY} */
     private static void processBrowseTasks(int attempt) {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryTaskInfo());
+            JSONObject jsonResult = parse(AntSportsRpcCall.queryTaskInfo());
+            if (jsonResult == null) {
+                return;
+            }
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
                 return;
             }
@@ -3226,6 +3592,9 @@ public class AntSports extends ModelTask {
             boolean hasNewTask = false;
 
             for (int i = 0; i < tasks.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject task = tasks.getJSONObject(i);
                 String taskName = task.optString("title", "浏览商品15s得健康能量");
                 long viewMillis = TimeUnit.SECONDS.toMillis(task.getInt("viewSec"));
@@ -3233,7 +3602,7 @@ public class AntSports extends ModelTask {
                 // 交给 TaskAttemptPolicy 管：同一天同一任务只伪造一次，失败不再每轮白等 15 秒
                 Outcome outcome = TaskAttemptPolicy.handle("sports::browse::" + taskName, taskName, null,
                         () -> {
-                            TimeUtil.sleep(viewMillis);
+                            SportsRequestGate.pause(viewMillis);
                             return receiveBrowseReward(task) ? Outcome.DONE : Outcome.UNABLE;
                         },
                         Log::other, new TaskAttemptPolicy.Site("AntSportsTaskList", "运动任务", taskName, "",
@@ -3276,27 +3645,33 @@ public class AntSports extends ModelTask {
     public void neverlandrun() {
         try {
             // 处理签到
-            if (QUERY_SIGN.getValue()) {
+            if (QUERY_SIGN.getValue() && !checkStopped("健康岛签到")) {
                 processSignIn();
             }
             // 处理任务中心
-            if (QUERY_TASK_CENTER.getValue()) {
+            if (QUERY_TASK_CENTER.getValue() && !checkStopped("健康岛任务中心")) {
                 processTaskCenter();
             }
             // 处理浏览任务
-            processBrowseTasks();
+            if (!checkStopped("健康岛浏览任务")) {
+                processBrowseTasks();
+            }
             // 处理气泡任务
-            if (QUERY_BUBBLE_TASK.getValue()) {
+            if (QUERY_BUBBLE_TASK.getValue() && !checkStopped("健康岛气泡任务")) {
                 queryAndProcessBubbleTasks();
             }
             // 处理基础信息相关任务
-            queryBaseInfoAndProcess();
+            if (!checkStopped("健康岛基础任务")) {
+                queryBaseInfoAndProcess();
+            }
             // 自动切岛
-            if (MapListSwitch.getValue()) {
+            if (MapListSwitch.getValue() && !checkStopped("健康岛切岛")) {
                 queryMapListSwitch();
             }
             // 健康岛红包碎片兑换（合并自原「其他-健康岛红包碎片兑换」）
-            processIslandExchange();
+            if (!checkStopped("健康岛碎片兑换")) {
+                processIslandExchange();
+            }
         } catch (Exception e) {
             Log.err(TAG, "run err:", e);
         }
@@ -3319,7 +3694,10 @@ public class AntSports extends ModelTask {
             if (queryResp == null || queryResp.isEmpty()) {
                 return;
             }
-            JSONObject queryJson = new JSONObject(queryResp);
+            JSONObject queryJson = parse(queryResp);
+            if (queryJson == null) {
+                return;
+            }
             if (!MessageUtil.checkSuccess(TAG, queryJson)) {
                 return;
             }
@@ -3364,6 +3742,9 @@ public class AntSports extends ModelTask {
             String bestName = "";
             long bestAmount = -1;
             for (int i = 0; i < prizes.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject prize = prizes.optJSONObject(i);
                 if (prize == null) {
                     continue;
@@ -3415,7 +3796,10 @@ public class AntSports extends ModelTask {
                 Log.other("悦动健康🧧兑换礼品无响应");
                 return;
             }
-            JSONObject exchangeJson = new JSONObject(exchangeResp);
+            JSONObject exchangeJson = parse(exchangeResp);
+            if (exchangeJson == null) {
+                return;
+            }
             if (MessageUtil.checkSuccess(TAG, exchangeJson)) {
                 flagDay("sport::islandExchangeDone");
                 Log.other("悦动健康🧧兑换成功[" + bestName + "]#id=" + bestId + "#消耗" + bestAmount
@@ -3437,6 +3821,9 @@ public class AntSports extends ModelTask {
             boolean changed = false;
             StringBuilder catalog = new StringBuilder();
             for (int i = 0; i < prizes.length(); i++) {
+                if (SportsRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject prize = prizes.optJSONObject(i);
                 if (prize == null) {
                     continue;
@@ -3530,6 +3917,9 @@ public class AntSports extends ModelTask {
                 boolean needSwitch = false;
 
                 for (int i = 0; i < mapList.length(); i++) {
+                    if (SportsRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject map = mapList.getJSONObject(i);
                     String mapName = map.getString("mapName");
                     String status = map.getString("status");
@@ -3540,6 +3930,9 @@ public class AntSports extends ModelTask {
                 }
                 if (needSwitch) {
                     for (int i = 0; i < mapList.length(); i++) {
+                        if (SportsRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject map = mapList.getJSONObject(i);
                         String mapName = map.getString("mapName");
                         String mapId = map.getString("mapId");
@@ -3550,7 +3943,10 @@ public class AntSports extends ModelTask {
                         if (!mapName.equals(thismapName)) {
                             //if (!status.contains("FINISH") && !newIsLandFlg) {
                             if (!status.contains("FINISH")) {
-                                JSONObject jo = new JSONObject(AntSportsRpcCall.mapChooseFree(branchId, mapId));
+                                JSONObject jo = parse(AntSportsRpcCall.mapChooseFree(branchId, mapId));
+                                if (jo == null) {
+                                    return;
+                                }
                                 if (MessageUtil.checkSuccess(TAG, jo)) {
                                     // 切岛改变当前岛与全岛状态：失效基础信息/地图/余额快照
                                     sportsCache.invalidate(SportsHomeCache.KEY_BASE_INFO);
@@ -3578,7 +3974,10 @@ public class AntSports extends ModelTask {
      */
     private boolean checkAuth() {
         try {
-            JSONObject jsonResult = new JSONObject(AntSportsRpcCall.checkAuth());
+            JSONObject jsonResult = parse(AntSportsRpcCall.checkAuth());
+            if (jsonResult == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 return jsonResult.getJSONObject("resultObj").optBoolean("authStatus");
             }

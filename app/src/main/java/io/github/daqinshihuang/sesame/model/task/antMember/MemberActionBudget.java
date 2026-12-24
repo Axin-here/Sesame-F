@@ -208,6 +208,24 @@ public final class MemberActionBudget {
     public static final String CAT_DODO_CARD = "dodo.card";
     /** 神奇物种其它（未归类）。 */
     public static final String CAT_DODO_OTHER = "dodo.other";
+    /** 运动中心主页与状态（首页 / 任务面板 / 能量气泡模块 / 基础信息 / 用户资产查询）。 */
+    public static final String CAT_SPORTS_HOME = "sports.home";
+    /** 运动中心运动币任务（任务面板 / 报名 / 完成 / 签到）。 */
+    public static final String CAT_SPORTS_TASK = "sports.task";
+    /** 运动中心行走路线（主题 / 世界地图 / 城市路线 / 路线详情 / 加入 / 行走 / 宝箱 / 奖励）。 */
+    public static final String CAT_SPORTS_WALK = "sports.walk";
+    /** 运动中心公益捐步（捐步记录 / 公益项目 / 捐步 / 兑换）。 */
+    public static final String CAT_SPORTS_DONATE = "sports.donate";
+    /** 运动中心文体中心（任务组 / 任务完成 / 权益领取 / 竞猜 / 路线地图）。 */
+    public static final String CAT_SPORTS_MAP = "sports.map";
+    /** 运动中心抢好友俱乐部（俱乐部主页 / 成员训练 / 抢购 / 气泡 / 排行榜）。 */
+    public static final String CAT_SPORTS_CLUB = "sports.club";
+    /** 运动中心运动币兑好礼（商品详情 / 兑换 / 兑换记录）。 */
+    public static final String CAT_SPORTS_ITEM = "sports.item";
+    /** 运动中心悦动健康岛（签到 / 任务中心 / 能量泵 / 建岛 / 切岛 / 碎片兑换）。 */
+    public static final String CAT_SPORTS_ISLAND = "sports.island";
+    /** 运动中心其它（未归类 / 授权校验）。 */
+    public static final String CAT_SPORTS_OTHER = "sports.other";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -300,6 +318,15 @@ public final class MemberActionBudget {
         m.put(CAT_DODO_FRIEND, 40);
         m.put(CAT_DODO_CARD, 200);
         m.put(CAT_DODO_OTHER, 40);
+        m.put(CAT_SPORTS_HOME, 160);
+        m.put(CAT_SPORTS_TASK, 200);
+        m.put(CAT_SPORTS_WALK, 120);
+        m.put(CAT_SPORTS_DONATE, 60);
+        m.put(CAT_SPORTS_MAP, 80);
+        m.put(CAT_SPORTS_CLUB, 200);
+        m.put(CAT_SPORTS_ITEM, 20);
+        m.put(CAT_SPORTS_ISLAND, 180);
+        m.put(CAT_SPORTS_OTHER, 40);
         return m;
     }
 
@@ -569,6 +596,33 @@ public final class MemberActionBudget {
         }
         if (CAT_DODO_OTHER.equals(cat)) {
             return "物种其它";
+        }
+        if (CAT_SPORTS_HOME.equals(cat)) {
+            return "运动主页与状态";
+        }
+        if (CAT_SPORTS_TASK.equals(cat)) {
+            return "运动币任务";
+        }
+        if (CAT_SPORTS_WALK.equals(cat)) {
+            return "行走路线";
+        }
+        if (CAT_SPORTS_DONATE.equals(cat)) {
+            return "公益捐步";
+        }
+        if (CAT_SPORTS_MAP.equals(cat)) {
+            return "文体中心";
+        }
+        if (CAT_SPORTS_CLUB.equals(cat)) {
+            return "抢好友俱乐部";
+        }
+        if (CAT_SPORTS_ITEM.equals(cat)) {
+            return "运动币兑好礼";
+        }
+        if (CAT_SPORTS_ISLAND.equals(cat)) {
+            return "悦动健康岛";
+        }
+        if (CAT_SPORTS_OTHER.equals(cat)) {
+            return "运动其它";
         }
         return cat;
     }
