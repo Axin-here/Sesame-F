@@ -1,5 +1,11 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
+import androidx.lifecycle.lifecycleScope
+import androidx.compose.runtime.LaunchedEffect
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -55,15 +61,20 @@ class MiuixExtensionsActivity : MiuixBaseActivity() {
      * 扩展页的受限通道：这里只做「翻译」，白名单在宿主侧（forestQuery 7 个、walkPath 3 个 method），
      * 传什么都退不成任意 method + data 的旧 rpctest
      */
-    fun sendItemsBroadcast(type: String, method: String, data: String?) {
-        when (type) {
+    fun sendItemsBroadcast(type: String, method: String, data: String?): Boolean {
+        val sent = when (type) {
             "antForest" -> HostBridge.send(this, "forestQuery", null, method, data, false)
             "setCustomWalkPathIdList" ->
                 HostBridge.send(this, "walkPath", null, "addCustomWalkPathId", data, false)
             "setCustomWalkPathIdQueue" ->
                 HostBridge.send(this, "walkPath", null, method, data, false)
-            else -> ToastUtil.show(this, GuideExtensionPolicy.unknownRequestText(type))
+            else -> {
+                ToastUtil.show(this, GuideExtensionPolicy.unknownRequestText(type))
+                return false
+            }
         }
+        if (!sent) ToastUtil.show(this, SettingsFunctionPolicy.extensionSendFailedText())
+        return sent
     }
 }
 
@@ -74,6 +85,19 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
     var showClearQueueDialog by remember { mutableStateOf(false) }
     var inputMode by remember { mutableStateOf<String?>(null) }
     var inputText by remember { mutableStateOf("") }
+    var dishCount by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(showDishDialog) {
+        if (showDishDialog) {
+            dishCount = null
+            dishCount = withContext(Dispatchers.IO) {
+                try {
+                    TokenConfig.getDishImageCount()
+                } catch (t: Throwable) {
+                    -1
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -106,8 +130,9 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                     ArrowPreference(
                         title = label,
                         onClick = {
-                            activity.sendItemsBroadcast(pair.first, pair.second, null)
-                            ToastUtil.show(context, "已发送查询请求，请在森林日志查看结果！")
+                            if (activity.sendItemsBroadcast(pair.first, pair.second, null)) {
+                                ToastUtil.show(context, SettingsFunctionPolicy.extensionQuerySentText())
+                            }
                         }
                     )
                 }
@@ -148,13 +173,24 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
             if (showDishDialog) {
                 ConfirmDialog(
                     title = "清空光盘行动图片",
-                    text = "确认清空 ${TokenConfig.getDishImageCount()} 组光盘行动图片？",
-                    onConfirm = {
+                    text = SettingsFunctionPolicy.dishCountText(dishCount),
+                    onConfirm = onConfirm@{
+                        if (dishCount == null || dishCount == -1) return@onConfirm
                         showDishDialog = false
-                        if (TokenConfig.clearDishImage()) {
-                            ToastUtil.show(context, "光盘行动图片清空成功")
-                        } else {
-                            ToastUtil.show(context, "光盘行动图片清空失败")
+                        val appContext = activity.applicationContext
+                        activity.lifecycleScope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                try {
+                                    TokenConfig.clearDishImage()
+                                } catch (t: Throwable) {
+                                    false
+                                }
+                            }
+                            ToastUtil.show(
+                                appContext,
+                                if (ok) SettingsFunctionPolicy.dishClearSuccessText()
+                                else SettingsFunctionPolicy.dishClearFailedText()
+                            )
                         }
                     },
                     onDismiss = { showDishDialog = false }
@@ -167,8 +203,8 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                     text = GuideExtensionPolicy.clearQueueText(),
                     onConfirm = {
                         showClearQueueDialog = false
-                        activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "clearCustomWalkPathIdQueue", null)
-                        ToastUtil.show(context, GuideExtensionPolicy.clearQueueSentText())
+                        val sent = activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "clearCustomWalkPathIdQueue", null)
+                        if (sent) ToastUtil.show(context, GuideExtensionPolicy.clearQueueSentText())
                     },
                     onDismiss = { showClearQueueDialog = false }
                 )
@@ -208,13 +244,15 @@ fun ExtensionsScreen(activity: MiuixExtensionsActivity) {
                                     ToastUtil.show(context, error)
                                 } else {
                                     val text = GuideExtensionPolicy.normalize(inputText)
-                                    if (inputMode == "list") {
+                                    val sent = if (inputMode == "list") {
                                         activity.sendItemsBroadcast("setCustomWalkPathIdList", "addCustomWalkPathId", text)
                                     } else {
                                         activity.sendItemsBroadcast("setCustomWalkPathIdQueue", "addCustomWalkPathIdQueue", text)
                                     }
-                                    ToastUtil.show(context, GuideExtensionPolicy.pathSentText(text))
-                                    inputMode = null
+                                    if (sent) {
+                                        ToastUtil.show(context, GuideExtensionPolicy.pathSentText(text))
+                                        inputMode = null
+                                    }
                                 }
                             })
                         }

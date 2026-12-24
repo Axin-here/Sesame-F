@@ -1,5 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
+import androidx.compose.runtime.DisposableEffect
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -157,8 +159,9 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
     val scope = rememberCoroutineScope()
 
     val filtered = remember(friends, query) {
+        val key = SettingsFunctionPolicy.normalizeQuery(query)
         friends?.let { all ->
-            if (query.isBlank()) all else all.filter { it.name.contains(query, ignoreCase = true) }
+            if (key.isEmpty()) all else all.filter { it.name.contains(key, ignoreCase = true) }
         }
     }
 
@@ -275,7 +278,7 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                     Text(
                         text = when {
                             shown == null -> "加载中…"
-                            query.isNotEmpty() -> "(无匹配好友)"
+                            SettingsFunctionPolicy.normalizeQuery(query).isNotEmpty() -> "(无匹配好友)"
                             // 统计是收能量流程写出来的，与「好友清理」开关无关：
                             // 空白只代表该账号还没跑过森林，写清楚免得以为功能没生效
                             else -> "还没有该账号的好友统计\n运行一轮蚂蚁森林后自动生成（与好友清理开关无关）"
@@ -318,8 +321,12 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                                 2 -> {
                                     val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE)
                                             as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("friendId", target.id))
-                                    Toast.makeText(activity, "已复制好友ID", Toast.LENGTH_SHORT).show()
+                                    if (cm != null) {
+                                        cm.setPrimaryClip(ClipData.newPlainText("friendId", target.id))
+                                        Toast.makeText(activity, SettingsFunctionPolicy.clipboardCopiedText(), Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(activity, SettingsFunctionPolicy.clipboardCopyFailedText(), Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                                 3 -> deleteTarget = target
                             }
@@ -327,6 +334,9 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                         }
                         .setNegativeButton("取消") { _, _ -> menuTarget = null }
                         .create()
+                }
+                DisposableEffect(dialog) {
+                    onDispose { if (dialog.isShowing) dialog.dismiss() }
                 }
                 LaunchedEffect(dialog) {
                     dialog.setOnDismissListener { menuTarget = null }
@@ -343,24 +353,42 @@ fun FriendStatsScreen(activity: MiuixFriendStatsActivity) {
                     .setTitle("删除好友")
                     .setMessage("确认删除「${target.name}」？删除后该好友会从支付宝通讯录移除，且不可恢复。")
                     .setPositiveButton("删除") { _, _ ->
-                        HostBridge.send(activity, "deleteFriend", target.id, null, false)
-                        Toast.makeText(activity, "已提交删除，稍后刷新列表", Toast.LENGTH_SHORT).show()
+                        val sent = HostBridge.send(activity, "deleteFriend", target.id, null, false)
+                        Toast.makeText(
+                            activity,
+                            if (sent) SettingsFunctionPolicy.friendDeleteSentText(target.name)
+                            else SettingsFunctionPolicy.friendDeleteFailedText(),
+                            Toast.LENGTH_SHORT
+                        ).show()
                         deleteTarget = null
-                        // 宿主删完会清理本地统计，这里延时重读一次让列表跟上
-                        scope.launch {
-                            kotlinx.coroutines.delay(2500)
-                            friends = withContext(Dispatchers.IO) {
-                                try {
-                                    FriendWatch.getList()
-                                } catch (e: Throwable) {
-                                    Log.printStackTrace(e)
-                                    friends
+                        // 宿主删完会清理本地统计，送达后延时重读一次；页面已退出则不改写状态
+                        if (sent) {
+                            scope.launch {
+                                kotlinx.coroutines.delay(SettingsFunctionPolicy.FRIEND_DELETE_REFRESH_DELAY_MS)
+                                if (!SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
+                                    return@launch
+                                }
+                                val reloaded = withContext(Dispatchers.IO) {
+                                    try {
+                                        FriendWatch.getList()
+                                    } catch (e: Throwable) {
+                                        Log.printStackTrace(e)
+                                        null
+                                    }
+                                }
+                                if (reloaded != null) {
+                                    friends = reloaded
+                                } else {
+                                    Toast.makeText(activity, SettingsFunctionPolicy.friendListReloadFailedText(), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
                     }
                     .setNegativeButton("取消") { _, _ -> deleteTarget = null }
                     .create()
+                }
+                DisposableEffect(dialog) {
+                    onDispose { if (dialog.isShowing) dialog.dismiss() }
                 }
                 LaunchedEffect(dialog) {
                     dialog.setOnDismissListener { deleteTarget = null }

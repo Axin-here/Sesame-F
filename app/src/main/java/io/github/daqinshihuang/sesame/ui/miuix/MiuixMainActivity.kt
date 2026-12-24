@@ -1,5 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import kotlinx.coroutines.Dispatchers
+import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -1167,24 +1169,25 @@ fun LogRecordSettings(
     onOpenLog: (LogType) -> Unit
 ) {
     val context = LocalContext.current
+    val clearLogAsync = rememberLogClearer()
     CardColumn {
-        ModuleLogSwitch(LogType.TOTAL, "所有模块的结果汇总", onReloadConfig, onOpenLog)
+        ModuleLogSwitch(LogType.TOTAL, "所有模块的结果汇总", onReloadConfig, onOpenLog, clearLogAsync)
         var forest by remember { mutableStateOf(AppConfig.INSTANCE.enableForestLog ?: true) }
         LogSwitchRow("森林记录", forest, onClick = { onOpenLog(LogType.FOREST) }) {
             forest = it
             AppConfig.INSTANCE.enableForestLog = it
             saveAppConfigOrToast(context)
             onReloadConfig()
-            if (!it) FileUtil.clearLog("forest")
+            if (!it) clearLogAsync("forest")
         }
-        ModuleLogSwitch(LogType.MODULE_FRIEND, null, onReloadConfig, onOpenLog)
+        ModuleLogSwitch(LogType.MODULE_FRIEND, null, onReloadConfig, onOpenLog, clearLogAsync)
         var farm by remember { mutableStateOf(AppConfig.INSTANCE.enableFarmLog ?: true) }
         LogSwitchRow("庄园记录", farm, onClick = { onOpenLog(LogType.FARM) }) {
             farm = it
             AppConfig.INSTANCE.enableFarmLog = it
             saveAppConfigOrToast(context)
             onReloadConfig()
-            if (!it) FileUtil.clearLog("farm")
+            if (!it) clearLogAsync("farm")
         }
         var goldenBeans by remember { mutableStateOf(AppConfig.INSTANCE.enableGoldenBeansLog ?: true) }
         LogSwitchRow("金豆记录", goldenBeans, onClick = { onOpenLog(LogType.GOLDENBEANS) }) {
@@ -1192,7 +1195,7 @@ fun LogRecordSettings(
             AppConfig.INSTANCE.enableGoldenBeansLog = it
             saveAppConfigOrToast(context)
             onReloadConfig()
-            if (!it) FileUtil.clearLog("goldenbeans")
+            if (!it) clearLogAsync("goldenbeans")
         }
         var other by remember { mutableStateOf(AppConfig.INSTANCE.enableOtherLog ?: true) }
         LogSwitchRow("其他记录", other, onClick = { onOpenLog(LogType.OTHER) }) {
@@ -1200,7 +1203,7 @@ fun LogRecordSettings(
             AppConfig.INSTANCE.enableOtherLog = it
             saveAppConfigOrToast(context)
             onReloadConfig()
-            if (!it) FileUtil.clearLog("other")
+            if (!it) clearLogAsync("other")
         }
         var info by remember { mutableStateOf(AppConfig.INSTANCE.enableInfoLog ?: true) }
         LogSwitchRow("信息记录", info, onClick = { onOpenLog(LogType.INFO) }) {
@@ -1208,7 +1211,7 @@ fun LogRecordSettings(
             AppConfig.INSTANCE.enableInfoLog = it
             saveAppConfigOrToast(context)
             onReloadConfig()
-            if (!it) FileUtil.clearLog("info")
+            if (!it) clearLogAsync("info")
         }
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
         LogSwitchRow(
@@ -1238,7 +1241,7 @@ fun LogRecordSettings(
             AppConfig.INSTANCE.enableViewErrorLog = it
             saveAppConfigOrToast(context)
             onReloadConfig()
-            if (!it) FileUtil.clearLog("error")
+            if (!it) clearLogAsync("error")
         }
         var runtime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewRuntimeLog ?: true) }
         LogSwitchRow("运行日志", runtime, onClick = { onOpenLog(LogType.RUNTIME) }) {
@@ -1246,7 +1249,7 @@ fun LogRecordSettings(
             AppConfig.INSTANCE.enableViewRuntimeLog = it
             saveAppConfigOrToast(context)
             onReloadConfig()
-            if (!it) FileUtil.clearLog("runtime")
+            if (!it) clearLogAsync("runtime")
         }
     }
 }
@@ -1256,7 +1259,8 @@ private fun ModuleLogSwitch(
     logType: LogType,
     summary: String?,
     onReloadConfig: () -> Unit,
-    onOpenLog: (LogType) -> Unit
+    onOpenLog: (LogType) -> Unit,
+    clearLogAsync: (String) -> Unit
 ) {
     val context = LocalContext.current
     val code = if (logType == LogType.TOTAL) "TOTAL" else logType.name.removePrefix("MODULE_")
@@ -1266,7 +1270,7 @@ private fun ModuleLogSwitch(
         AppConfig.INSTANCE.setModuleLogEnabled(code, it)
         saveAppConfigOrToast(context)
         onReloadConfig()
-        if (!it) FileUtil.clearLog(logType.prefix)
+        if (!it) clearLogAsync(logType.prefix)
     }
 }
 
@@ -1330,7 +1334,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
         )
         if (blacklistReset) {
             var resetDays by remember {
-                mutableFloatStateOf((AppConfig.INSTANCE.blacklistResetDays ?: 1).toFloat())
+                mutableFloatStateOf(SettingsFunctionPolicy.clampDays(AppConfig.INSTANCE.blacklistResetDays ?: 1).toFloat())
             }
             SliderModePreference(
                 title = "黑名单周期",
@@ -1339,7 +1343,7 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 valueRange = 1f..30f,
                 onValueChange = { resetDays = it },
                 onValueChangeFinished = {
-                    AppConfig.INSTANCE.blacklistResetDays = resetDays.roundToInt().coerceIn(1, 30)
+                    AppConfig.INSTANCE.blacklistResetDays = SettingsFunctionPolicy.clampDays(resetDays.roundToInt())
                     AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
                     saveAppConfigOrToast(context)
                     onReloadConfig()
@@ -1386,8 +1390,24 @@ class MiuixLogSettingsActivity : MiuixBaseActivity() {
     }
 }
 
-/**
- * 日志条目行：点按整行进详情，右侧开关控制是否记录；用库的 SwitchPreference 保证字体与设置页一致。
+/** 关闭日志开关时的清理由 IO 线程完成，异常留痕并提示，避免在主线程删日志文件。 */
+@Composable
+private fun rememberLogClearer(): (String) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    return { name ->
+        scope.launch(Dispatchers.IO) {
+            try {
+                FileUtil.clearLog(name)
+            } catch (t: Throwable) {
+                Log.printStackTrace(t)
+                ToastUtil.show(context.applicationContext, SettingsFunctionPolicy.logClearFailedText(name))
+            }
+        }
+    }
+}
+
+/** 日志条目行：点按整行进详情，右侧开关控制是否记录；用库的 SwitchPreference 保证字体与设置页一致。
  * <p>insideMargin 覆写为 8dp（库默认 16dp）贴合原行距；它没有 onClick，外层再套一层可点区域。
  */
 @Composable
@@ -1970,23 +1990,48 @@ fun SettingsTab(activity: MiuixMainActivity) {
     CardColumn {
         ArrowPreference(
             title = "好友统计",
-            onClick = { context.startActivity(Intent(context, MiuixFriendStatsActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixFriendStatsActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
         ArrowPreference(
             title = "今日概览",
-            onClick = { context.startActivity(Intent(context, MiuixTodayActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixTodayActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
         ArrowPreference(
             title = "扩展功能",
-            onClick = { context.startActivity(Intent(context, MiuixExtensionsActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixExtensionsActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
         ArrowPreference(
             title = "日志开关",
-            onClick = { context.startActivity(Intent(context, MiuixLogSettingsActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixLogSettingsActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
         ArrowPreference(
             title = "云端备份",
-            onClick = { context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixCloudBackupActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
     }
     Spacer(Modifier.height(16.dp))

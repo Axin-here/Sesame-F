@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
 import android.os.Bundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,6 +76,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     fun load() {
         if (loading || clearing) {
@@ -124,13 +126,26 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
 
     LaunchedEffect(Unit) { load() }
 
+    if (showClearConfirm) {
+        ConfirmDialog(
+            title = SettingsFunctionPolicy.clearCooldownsConfirmTitle(),
+            text = SettingsFunctionPolicy.clearCooldownsConfirmText(),
+            confirmText = SettingsFunctionPolicy.clearCooldownsConfirmAction(),
+            onConfirm = {
+                showClearConfirm = false
+                refreshAndClearCooldowns()
+            },
+            onDismiss = { showClearConfirm = false }
+        )
+    }
+
     Scaffold(
         topBar = {
             LogTopBar(
                 title = "今日概览",
                 onBack = { activity.finish() },
                 actions = {
-                    IconButton(onClick = { refreshAndClearCooldowns() }) {
+                    IconButton(onClick = { showClearConfirm = true }, enabled = !loading && !clearing) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = TodayStatusPolicy.refreshDescription(loading || clearing),
@@ -263,7 +278,7 @@ fun TodayReportScreen(activity: MiuixTodayActivity) {
                                         )
                                     }
                                     Text(
-                                        text = "还剩 ${minutesOf(cooldown.remainMs)} 分钟",
+                                        text = SettingsFunctionPolicy.cooldownRemainText(cooldown.remainMs),
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         fontSize = 12.sp
                                     )
@@ -531,7 +546,7 @@ private fun cooldownLabel(raw: String): String {
     val name = raw.substringBefore(" / ").substringAfterLast('.')
     val lower = raw.lowercase(Locale.ROOT)
     return when {
-        lower.contains("receivefarmaward") || lower.contains("receive") && lower.contains("award") -> "庄园领奖"
+        lower.contains("receivefarmaward") || (lower.contains("receive") && lower.contains("award")) -> "庄园领奖"
         lower.contains("tasktrigger") -> "任务领奖"
         lower.contains("taskquery") -> "任务列表"
         lower.contains("sign") -> "签到"
@@ -557,21 +572,6 @@ private fun cooldownSource(raw: String): String {
     return if (scope.isBlank()) method else "$method · $scope"
 }
 
-private fun moduleSummary(module: TodayReportClient.Module): String {
-    val state = when (module.state) {
-        "running" -> "运行中"
-        "done" -> "已完成"
-        "failed" -> "异常结束"
-        "cancelled" -> "已中断"
-        "skipped" -> "未执行"
-        else -> module.state.ifBlank { "未知" }
-    }
-    val time = if (module.at > 0) timeOf(module.at) else "--"
-    val cost = if (module.costMs > 0) "・${costOf(module.costMs)}" else ""
-    val reason = module.reason.takeIf { it.isNotBlank() }?.let { "・$it" } ?: ""
-    return "$state・$time$cost$reason"
-}
-
 private fun timeOf(ms: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ms))
 
@@ -583,5 +583,3 @@ private fun costOf(ms: Long): String {
         "${(seconds / 60).toInt()}分${(seconds % 60).toInt()}秒"
     }
 }
-
-private fun minutesOf(remainMs: Long): Long = (remainMs / 60_000L).coerceAtLeast(1L)

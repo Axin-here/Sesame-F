@@ -1,5 +1,7 @@
 package io.github.daqinshihuang.sesame.ui.miuix
 
+import io.github.daqinshihuang.sesame.util.Log
+import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -120,7 +122,12 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     // 账号列表要逐个读各账号 self.json，放到 IO 线程加载，避免首帧在主线程扫目录
     var accounts by remember { mutableStateOf<List<CloudBackupManager.AccountInfo>>(emptyList()) }
     LaunchedEffect(Unit) {
-        accounts = withContext(Dispatchers.IO) { CloudBackupManager.listLocalAccounts() }
+        try {
+            accounts = withContext(Dispatchers.IO) { CloudBackupManager.listLocalAccounts() }
+        } catch (t: Throwable) {
+            Log.printStackTrace(t)
+            ToastUtil.show(context.applicationContext, SettingsFunctionPolicy.accountsLoadFailedText())
+        }
     }
 
     /** 把界面上的值写回 appConfig.json 并重排定时，不做输入校验 */
@@ -148,6 +155,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
         val saved = AppConfig.save()
         if (!saved) {
             ToastUtil.show(context, CloudBackupPolicy.saveFailedToast())
+            return false
         }
         CloudBackupScheduler.reschedule(context)
         // 宿主也要拿到新开关，任务结束时才会触发备份
@@ -188,6 +196,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     }
 
     fun runBackup() {
+        if (busy || fullBusy) return
         if (!persist()) {
             return
         }
@@ -205,6 +214,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     }
 
     fun openRestore() {
+        if (busy || fullBusy) return
         if (!persist()) {
             return
         }
@@ -216,6 +226,7 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
     }
 
     fun testConnection() {
+        if (busy || fullBusy) return
         if (!persist()) {
             return
         }
@@ -434,27 +445,27 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                 ArrowPreference(
                     title = if (busy) "正在处理…" else "立即备份",
                     summary = "手动上传一次当前勾选内容的备份，文件名带时分秒",
-                    enabled = !busy,
-                    onClick = { if (!busy) runBackup() }
+                    enabled = !busy && !fullBusy,
+                    onClick = { if (!busy && !fullBusy) runBackup() }
                 )
                 ArrowPreference(
                     title = "从云端还原",
                     summary = "列出远端备份，按分类与账号勾选还原；还原前自动备份本机配置",
-                    enabled = !busy,
-                    onClick = { if (!busy) openRestore() }
+                    enabled = !busy && !fullBusy,
+                    onClick = { if (!busy && !fullBusy) openRestore() }
                 )
                 ArrowPreference(
                     title = "测试连接",
                     summary = "校验地址、账号密码与远端目录是否可用",
-                    enabled = !busy,
-                    onClick = { if (!busy) testConnection() }
+                    enabled = !busy && !fullBusy,
+                    onClick = { if (!busy && !fullBusy) testConnection() }
                 )
                 ArrowPreference(
                     title = "保存配置",
                     summary = "保存地址、账号、时间与备份内容，并重排定时",
-                    enabled = !busy,
+                    enabled = !busy && !fullBusy,
                     onClick = {
-                        if (!busy && persist()) {
+                        if (!busy && !fullBusy && persist()) {
                             ToastUtil.show(context, CloudBackupPolicy.savedText())
                         }
                     }
@@ -467,8 +478,9 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                 ArrowPreference(
                     title = "全量备份",
                     summary = "全部账号配置与设置打包到 Download 目录，卸载重装后可整包找回",
-                    onClick = {
+                    onClick = onClick@{
                         if (!fullBusy) {
+                            if (busy) return@onClick
                             fullBusy = true
                             scope.launch {
                                 // 打包整份配置目录并压缩写盘，放 IO 线程避免阻塞界面
@@ -494,9 +506,10 @@ fun CloudBackupScreen(activity: MiuixCloudBackupActivity, onOpenRestore: () -> U
                 ConfirmDialog(
                     title = "全量恢复",
                     text = "将用最近一次全量备份覆盖当前全部账号配置与设置，恢复后需要重载模块。确认继续？",
-                    onConfirm = {
+                    onConfirm = onConfirm@{
                         showFullRestore = false
                         if (!fullBusy) {
+                            if (busy) return@onConfirm
                             fullBusy = true
                             scope.launch {
                                 // 找最新备份、解压覆盖写盘与宿主推送全部下沉 IO，并校验推送结果
@@ -563,7 +576,12 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
     var deleteTarget by remember { mutableStateOf<CloudBackupManager.RemoteBackup?>(null) }
     var localAccounts by remember { mutableStateOf<List<CloudBackupManager.AccountInfo>>(emptyList()) }
     LaunchedEffect(Unit) {
-        localAccounts = withContext(Dispatchers.IO) { CloudBackupManager.listLocalAccounts() }
+        try {
+            localAccounts = withContext(Dispatchers.IO) { CloudBackupManager.listLocalAccounts() }
+        } catch (t: Throwable) {
+            Log.printStackTrace(t)
+            ToastUtil.show(context.applicationContext, SettingsFunctionPolicy.accountsLoadFailedText())
+        }
     }
 
     LaunchedEffect(reloadKey) {
@@ -724,8 +742,8 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
                             backup = backup,
                             selected = selectedName == backup.name,
                             enabled = !busy,
-                            onClick = { if (!busy) selectedName = backup.name },
-                            onLongClick = { if (!busy) deleteTarget = backup }
+                            onClick = { if (!busy && !showConfirm) selectedName = backup.name },
+                            onLongClick = { if (!busy && !showConfirm) deleteTarget = backup }
                         )
                     }
                     ArrowPreference(
@@ -984,8 +1002,9 @@ private fun CloudBackupRestoreScreen(activity: MiuixCloudBackupActivity, onBack:
             title = "删除云端备份",
             text = "确认删除云端备份？\n${toDelete.name}\n删除后无法恢复。",
             confirmText = "确认删除",
-            onConfirm = {
+            onConfirm = onConfirm@{
                 deleteTarget = null
+                if (busy || showConfirm) return@onConfirm
                 busy = true
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
