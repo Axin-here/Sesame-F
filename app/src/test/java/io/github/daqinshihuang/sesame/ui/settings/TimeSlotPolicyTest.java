@@ -73,5 +73,7 @@ public class TimeSlotPolicyTest {
         assertEquals("", TimeSlotPolicy.windowValue("", "1800"));
         assertEquals("0800 - 1800", TimeSlotPolicy.windowSummary("0800", "1800", "未设置"));
         assertEquals("未设置", TimeSlotPolicy.windowSummary("", "", "未设置"));
+        assertTrue(TimeFieldPolicy.looksLikeTimeRange("0700-0731"));
+        assertEquals("0700-0731", TimeFieldPolicy.formatTime("7:00-7:31"));
     }
 }
