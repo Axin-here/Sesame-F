@@ -172,6 +172,24 @@ public final class MemberActionBudget {
     public static final String CAT_STALL_TICKET = "stall.ticket";
     /** 蚂蚁新村其它动作（排行捐赠 / 解锁新村 / 路线图 / 拉起 schema）。 */
     public static final String CAT_STALL_OTHER = "stall.other";
+    /** 神奇海洋主页链路（状态 / 主页 / 海域详情 / 章节 / 道具列表 / 收能量 / 开神秘海域 / 修复海域）。 */
+    public static final String CAT_OCEAN_HOME = "ocean.home";
+    /** 神奇海洋好友链路（排行榜 / 补标记 / 好友页 / 清理海域 / 帮好友清理）。 */
+    public static final String CAT_OCEAN_FRIEND = "ocean.friend";
+    /** 神奇海洋普通任务（任务列表 / 完成 / 领奖）。 */
+    public static final String CAT_OCEAN_TASK = "ocean.task";
+    /** 神奇海洋潘多拉复刻（复刻主页 / 收集 / 解锁阶段 / 复刻任务 / 领奖）。 */
+    public static final String CAT_OCEAN_REPLICA = "ocean.replica";
+    /** 神奇海洋拼图 / 道具（万能拼图查询与使用 / 鱼列表 / 道具兑换）。 */
+    public static final String CAT_OCEAN_PROP = "ocean.prop";
+    /** 神奇海洋每日答题（取题 / 提交 / 上报）。 */
+    public static final String CAT_OCEAN_ANSWER = "ocean.answer";
+    /** 神奇海洋摸鱼（状态 / 主页 / 画鱼 / 解救 / 点赞 / 收点赞 / 摸鱼循环）。 */
+    public static final String CAT_OCEAN_ANTFISH = "ocean.antfish";
+    /** 神奇海洋摸鱼任务（任务列表 / 完成 / 领奖）。 */
+    public static final String CAT_OCEAN_ANTFISH_TASK = "ocean.antfish.task";
+    /** 神奇海洋其它（未归类 / 老入口）。 */
+    public static final String CAT_OCEAN_OTHER = "ocean.other";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -246,6 +264,15 @@ public final class MemberActionBudget {
         m.put(CAT_STALL_PROJECT, 20);
         m.put(CAT_STALL_TICKET, 80);
         m.put(CAT_STALL_OTHER, 40);
+        m.put(CAT_OCEAN_HOME, 160);
+        m.put(CAT_OCEAN_FRIEND, 240);
+        m.put(CAT_OCEAN_TASK, 160);
+        m.put(CAT_OCEAN_REPLICA, 80);
+        m.put(CAT_OCEAN_PROP, 200);
+        m.put(CAT_OCEAN_ANSWER, 8);
+        m.put(CAT_OCEAN_ANTFISH, 300);
+        m.put(CAT_OCEAN_ANTFISH_TASK, 80);
+        m.put(CAT_OCEAN_OTHER, 60);
         return m;
     }
 
@@ -461,6 +488,33 @@ public final class MemberActionBudget {
         }
         if (CAT_STALL_OTHER.equals(cat)) {
             return "新村其它";
+        }
+        if (CAT_OCEAN_HOME.equals(cat)) {
+            return "海洋主页";
+        }
+        if (CAT_OCEAN_FRIEND.equals(cat)) {
+            return "海洋好友清理";
+        }
+        if (CAT_OCEAN_TASK.equals(cat)) {
+            return "海洋任务";
+        }
+        if (CAT_OCEAN_REPLICA.equals(cat)) {
+            return "海洋复刻任务";
+        }
+        if (CAT_OCEAN_PROP.equals(cat)) {
+            return "海洋拼图道具";
+        }
+        if (CAT_OCEAN_ANSWER.equals(cat)) {
+            return "海洋答题";
+        }
+        if (CAT_OCEAN_ANTFISH.equals(cat)) {
+            return "海洋摸鱼";
+        }
+        if (CAT_OCEAN_ANTFISH_TASK.equals(cat)) {
+            return "海洋摸鱼任务";
+        }
+        if (CAT_OCEAN_OTHER.equals(cat)) {
+            return "海洋其它";
         }
         return cat;
     }

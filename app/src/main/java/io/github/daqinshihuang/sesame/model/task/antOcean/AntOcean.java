@@ -16,11 +16,9 @@ import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy.Outcome;
 import io.github.daqinshihuang.sesame.entity.AlipayAntOceanAntiepTaskList;
 import io.github.daqinshihuang.sesame.entity.AlipayAntOceanFishBlackList;
 import io.github.daqinshihuang.sesame.entity.AlipayUser;
-import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
-import io.github.daqinshihuang.sesame.model.base.TaskRateLimiter;
 import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import io.github.daqinshihuang.sesame.model.task.TaskRewardPolicy;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
@@ -52,6 +50,19 @@ public class AntOcean extends ModelTask {
 
     /** 轮内快照：主页/海域详情/摸鱼主页各只拉一次（TTL 30s，写操作后按 key 失效） */
     private static final OceanHomeCache HOME_CACHE = new OceanHomeCache();
+
+    /** 解析 RPC 响应：闸门拒绝返回 null 时直接得到 null（调用方须判空后跳过该项动作）。 */
+    private static JSONObject parse(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return new JSONObject(raw);
+        } catch (Throwable t) {
+            Log.i(TAG, "海洋响应解析失败: " + t.getMessage());
+            return null;
+        }
+    }
 
     /** 每日标记按北京时间业务日隔离：改手机时区不会提前/延后重置 */
     private static boolean oceanFlagToday(String tag) {
@@ -155,13 +166,15 @@ public class AntOcean extends ModelTask {
     @Override
     public void run() {
         try {
+            // 统一请求闸门：每轮重置节拍与循环守卫，并按北京业务日滚动每日预算
+            OceanRequestGate.beginRound();
             // 快照只在轮内复用，跨轮一律重新拉取
             HOME_CACHE.invalidateAll();
             // 服务器提示“暂时无法使用神奇海洋”或本模块连续命中风控时，本轮整体跳过
             if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipModuleIfUnavailable(TAG, "本轮神奇海洋任务")) {
                 return;
             }
-            if (!queryOceanStatus()) {
+            if (!queryOceanStatus() || OceanRequestGate.isStopped()) {
                 return;
             }
 
@@ -170,31 +183,58 @@ public class AntOcean extends ModelTask {
                 initAntOceanAntiepTaskListMap(AutoAntOceanAntiepTaskList.getValue(), queryTaskList.getValue(),AutoAntOceanFishBlackList.getValue(),antfishAutoTask.getValue());
                 Status.flagToday("BlackList::initAntOceanAntiep");
             }
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
 
             queryHomePage();
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
 
             if (queryTaskList.getValue()) {
                 queryTaskList();
             }
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
             if (cleanOceanType.getValue() != CleanOceanType.NONE) {
                 queryUserRanking();
+            }
+            if (OceanRequestGate.isStopped()) {
+                return;
             }
             if (exchangeUniversalPiece.getValue()) {
                 exchangeUniversalPiece();
             }
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
             if (useUniversalPiece.getValue()) {
                 useUniversalPiece();
+            }
+            if (OceanRequestGate.isStopped()) {
+                return;
             }
 
             //开启新海域修复
             openWAIT_FOR_UNLOCK();
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
 
             if (replica.getValue()) {
                 queryReplicaHome();
             }
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
 
             //添加蹲点清理自己海洋
             autocleanOcean(UserIdMap.getCurrentUid());
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
 
             // 神秘海洋（摸鱼）功能
             if (antfishEnable.getValue()) {
@@ -208,7 +248,7 @@ public class AntOcean extends ModelTask {
 
     private Boolean queryOceanStatus() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanStatus());
+            JSONObject jo = parse(AntOceanRpcCall.queryOceanStatus());
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 if (!jo.getBoolean("opened")) {
                     getEnableField().setValue(false);
@@ -242,7 +282,7 @@ public class AntOcean extends ModelTask {
             }
 
             if (queryTaskList) {
-                JSONObject jo = new JSONObject(AntOceanRpcCall.queryTaskList());
+                JSONObject jo = parse(AntOceanRpcCall.queryTaskList());
                 if (MessageUtil.checkResultCode(TAG, jo)) {
 
                     JSONArray ja = jo.optJSONArray("antOceanTaskVOList");
@@ -298,7 +338,7 @@ public class AntOcean extends ModelTask {
 
             //初始化AntOceanFishBlackListMap
             if (antfishAutoTask) {
-                JSONObject jo = new JSONObject(AntOceanRpcCall.antfishListTask());
+                JSONObject jo = parse(AntOceanRpcCall.antfishListTask());
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
                         return;
                     }
@@ -380,6 +420,9 @@ public class AntOcean extends ModelTask {
     private static void collectEnergy(JSONArray bubbleVOList) {
         try {
             for (int i = 0; i < bubbleVOList.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 JSONObject bubble = bubbleVOList.getJSONObject(i);
                 if (!"ocean".equals(bubble.getString("channel"))) {
                     continue;
@@ -412,7 +455,13 @@ public class AntOcean extends ModelTask {
     private static void cleanOcean(String userId, int rubbishNumber) {
         try {
             for (int i = 0; i < rubbishNumber; i++) {
-                JSONObject jo = new JSONObject(AntOceanRpcCall.cleanOcean(userId));
+                if (OceanRequestGate.isStopped()) {
+                    break;
+                }
+                JSONObject jo = parse(AntOceanRpcCall.cleanOcean(userId));
+                if (jo == null) {
+                    break;
+                }
                 OceanResultPolicy.Outcome outcome = OceanResultPolicy.classify(jo);
                 if (OceanResultPolicy.isSuccessLike(outcome)) {
                     JSONArray cleanRewardVOS = jo.optJSONArray("cleanRewardVOS");
@@ -462,7 +511,7 @@ public class AntOcean extends ModelTask {
 
     private static void ipOpenSurprise() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.ipOpenSurprise());
+            JSONObject jo = parse(AntOceanRpcCall.ipOpenSurprise());
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONArray rewardVOS = jo.optJSONArray("surpriseRewardVOS");
                 if (rewardVOS != null) {
@@ -476,7 +525,7 @@ public class AntOcean extends ModelTask {
 
     private static void combineFish(String fishId) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.combineFish(fishId));
+            JSONObject jo = parse(AntOceanRpcCall.combineFish(fishId));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 JSONObject fishDetailVO = jo.getJSONObject("fishDetailVO");
                 String name = fishDetailVO.getString("name");
@@ -493,6 +542,9 @@ public class AntOcean extends ModelTask {
     private static void checkReward(JSONArray rewards) {
         try {
             for (int i = 0; i < rewards.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 JSONObject reward = rewards.getJSONObject(i);
                 String name = reward.getString("name");
                 JSONArray attachReward = reward.getJSONArray("attachRewardBOList");
@@ -519,7 +571,7 @@ public class AntOcean extends ModelTask {
 
     private static void queryReplicaHome() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryReplicaHome());
+            JSONObject jo = parse(AntOceanRpcCall.queryReplicaHome());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -548,7 +600,13 @@ public class AntOcean extends ModelTask {
     private static void collectReplicaAsset(int canCollectAssetNum) {
         try {
             for (int i = 0; i < canCollectAssetNum; i++) {
-                JSONObject jo = new JSONObject(AntOceanRpcCall.collectReplicaAsset());
+                if (OceanRequestGate.isStopped()) {
+                    break;
+                }
+                JSONObject jo = parse(AntOceanRpcCall.collectReplicaAsset());
+                if (jo == null) {
+                    break;
+                }
                 OceanResultPolicy.Outcome outcome = OceanResultPolicy.classify(jo);
                 if (OceanResultPolicy.isSuccessLike(outcome)) {
                     Log.forest("神奇海洋🐳[学习海洋科普知识]#获得[潘多拉能量*1]");
@@ -566,7 +624,7 @@ public class AntOcean extends ModelTask {
 
     private static void unLockReplicaPhase(String replicaCode, String replicaPhaseCode) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.unLockReplicaPhase(replicaCode, replicaPhaseCode));
+            JSONObject jo = parse(AntOceanRpcCall.unLockReplicaPhase(replicaCode, replicaPhaseCode));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 String name = jo.getJSONObject("currentPhaseInfo").getJSONObject("extInfo").getString("name");
                 Log.forest("神奇海洋🐳迎回[" + name + "]");
@@ -578,7 +636,7 @@ public class AntOcean extends ModelTask {
 
     private static void queryReplicaTaskList() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryReplicaTaskList());
+            JSONObject jo = parse(AntOceanRpcCall.queryReplicaTaskList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -588,6 +646,9 @@ public class AntOcean extends ModelTask {
             }
             int claimed = 0;
             for (int i = 0; i < ja.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 try {
                     JSONObject task = ja.optJSONObject(i);
                     if (task == null || !TaskRewardPolicy.isClaimable(task.optString("taskStatus", ""))) {
@@ -624,7 +685,10 @@ public class AntOcean extends ModelTask {
     /** 复刻任务领奖：成功返回 true；失败先按列表复核已领，未确认才记失败日志。 */
     private static boolean receiveReplicaTaskAward(String taskType, String taskTitle) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.receiveReplicaTaskAward(taskType));
+            JSONObject jo = parse(AntOceanRpcCall.receiveReplicaTaskAward(taskType));
+            if (jo == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 int incAwardCount = jo.optInt("incAwardCount", 0);
                 Log.forest("神奇海洋🐳领取[" + taskTitle + "]奖励#获得[潘多拉能量*" + incAwardCount + "]");
@@ -652,7 +716,7 @@ public class AntOcean extends ModelTask {
 
     private static void queryMiscInfo() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryMiscInfo());
+            JSONObject jo = parse(AntOceanRpcCall.queryMiscInfo());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -676,7 +740,7 @@ public class AntOcean extends ModelTask {
             //判断神秘海域
             boolean awardSeaAreaCanCreateExtraCollect = jo.optBoolean("awardSeaAreaCanCreateExtraCollect", false);
             if (awardSeaAreaCanCreateExtraCollect) {
-                JSONObject Extrajo = new JSONObject(AntOceanRpcCall.createSeaAreaExtraCollect());
+                JSONObject Extrajo = parse(AntOceanRpcCall.createSeaAreaExtraCollect());
                 if (MessageUtil.checkResultCode(TAG, Extrajo)) {
                     HOME_CACHE.invalidate(OceanHomeCache.KEY_SEA_AREA);
                     if (Extrajo.has("seaAreaExtraCollectVO")) {
@@ -698,7 +762,7 @@ public class AntOcean extends ModelTask {
             //判断神秘海域
             boolean awardSeaAreaCanCreateExtraCollect = jo.optBoolean("awardSeaAreaCanCreateExtraCollect", false);
             if (awardSeaAreaCanCreateExtraCollect) {
-                JSONObject Extrajo = new JSONObject(AntOceanRpcCall.createSeaAreaExtraCollect());
+                JSONObject Extrajo = parse(AntOceanRpcCall.createSeaAreaExtraCollect());
                 if (MessageUtil.checkResultCode(TAG, Extrajo)) {
                     HOME_CACHE.invalidate(OceanHomeCache.KEY_SEA_AREA);
                     if (Extrajo.has("seaAreaExtraCollectVO")) {
@@ -714,9 +778,15 @@ public class AntOcean extends ModelTask {
             }
             JSONArray seaAreaVOs = jo.getJSONArray("seaAreaVOs");
             for (int i = 0; i < seaAreaVOs.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 JSONObject seaAreaVO = seaAreaVOs.getJSONObject(i);
                 JSONArray fishVOs = seaAreaVO.getJSONArray("fishVO");
                 for (int j = 0; j < fishVOs.length(); j++) {
+                    if (OceanRequestGate.isStopped()) {
+                        return;
+                    }
                     JSONObject fishVO = fishVOs.getJSONObject(j);
                     if (!fishVO.getBoolean("unlock") && "COMPLETED".equals(fishVO.getString("status"))) {
                         String fishId = fishVO.getString("id");
@@ -732,6 +802,9 @@ public class AntOcean extends ModelTask {
                         continue;
                     }
                         for (int j = 0; j < ExtrafishVOs.length(); j++) {
+                        if (OceanRequestGate.isStopped()) {
+                            return;
+                        }
                             JSONObject ExtrafishVO = ExtrafishVOs.getJSONObject(j);
                             if (!ExtrafishVO.getBoolean("unlock") && "COMPLETED".equals(ExtrafishVO.getString("status"))) {
                                 String ExtrafishId = ExtrafishVO.getString("id");
@@ -764,9 +837,7 @@ public class AntOcean extends ModelTask {
             boolean awardSeaAreaCanCreateExtraCollect = jo.optBoolean("awardSeaAreaCanCreateExtraCollect", false);
             if (awardSeaAreaCanCreateExtraCollect) {
 
-                String args = "[{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"uniqueId\":\"" + AntOceanRpcCall.getUniqueId() + "\"}]";
-                String Extrastr = ApplicationHook.requestString("alipay.antocean.ocean.h5.createSeaAreaExtraCollect", args);
-                JSONObject Extrajo = new JSONObject(Extrastr == null ? "{}" : Extrastr);
+                JSONObject Extrajo = parse(AntOceanRpcCall.createSeaAreaExtraCollect());
                 if (MessageUtil.checkResultCode(TAG, Extrajo)) {
                     HOME_CACHE.invalidate(OceanHomeCache.KEY_SEA_AREA);
                     if (Extrajo.has("seaAreaExtraCollectVO")) {
@@ -791,7 +862,7 @@ public class AntOcean extends ModelTask {
 
     private static void queryOceanPropList() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanPropList());
+            JSONObject jo = parse(AntOceanRpcCall.queryOceanPropList());
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 AntOceanRpcCall.repairSeaArea();
             }
@@ -802,7 +873,7 @@ public class AntOcean extends ModelTask {
 
     private static void switchOceanChapter() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanChapterList());
+            JSONObject jo = parse(AntOceanRpcCall.queryOceanChapterList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -826,7 +897,7 @@ public class AntOcean extends ModelTask {
                 }
             }
             if (isFinish && !StringUtil.isEmpty(dstChapterCode)) {
-                jo = new JSONObject(AntOceanRpcCall.switchOceanChapter(dstChapterCode));
+                jo = parse(AntOceanRpcCall.switchOceanChapter(dstChapterCode));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     Log.i("神奇海洋🐳切换到[" + dstChapterName + "]系列");
                 }
@@ -838,7 +909,7 @@ public class AntOcean extends ModelTask {
 
     private void queryUserRanking() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryUserRanking());
+            JSONObject jo = parse(AntOceanRpcCall.queryUserRanking());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -847,6 +918,9 @@ public class AntOcean extends ModelTask {
             }
             JSONArray fillFlagVOList = jo.getJSONArray("fillFlagVOList");
             for (int i = 0; i < fillFlagVOList.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                 if (cleanOceanType.getValue() != CleanOceanType.NONE) {
                     cleanFriendOcean(fillFlag);
@@ -856,6 +930,9 @@ public class AntOcean extends ModelTask {
             List<String> idList = new ArrayList<>();
             JSONArray allRankingList = jo.getJSONArray("allRankingList");
             while (pos < allRankingList.length()) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 JSONObject friend = allRankingList.getJSONObject(pos);
                 String userId = friend.optString("userId", "");
                 if (userId.equals(UserIdMap.getCurrentUid()) || userId.isEmpty()) {
@@ -865,12 +942,15 @@ public class AntOcean extends ModelTask {
                 idList.add(userId);
                 pos++;
                 if (pos % 20 == 0) {
-                    jo = new JSONObject(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
+                    jo = parse(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
                         return;
                     }
                     fillFlagVOList = jo.getJSONArray("fillFlagVOList");
                     for (int i = 0; i < fillFlagVOList.length(); i++) {
+                    if (OceanRequestGate.isStopped()) {
+                        return;
+                    }
                         JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                         if (cleanOceanType.getValue() != CleanOceanType.NONE) {
                             cleanFriendOcean(fillFlag);
@@ -883,12 +963,15 @@ public class AntOcean extends ModelTask {
                 }
             }
             if (!idList.isEmpty()) {
-                jo = new JSONObject(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
+                jo = parse(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     return;
                 }
                 fillFlagVOList = jo.getJSONArray("fillFlagVOList");
                 for (int i = 0; i < fillFlagVOList.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                     JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                     if (cleanOceanType.getValue() != CleanOceanType.NONE) {
                         cleanFriendOcean(fillFlag);
@@ -917,7 +1000,7 @@ public class AntOcean extends ModelTask {
                 return;
             }
             if (cleanFriendOcean(userId)) {
-                TaskRateLimiter.await("AntOcean.cleanFriendOcean", 1000);
+                OceanRequestGate.pause(1000);
             }
         } catch (Throwable t) {
             Log.err(TAG, "cleanFriendOcean err:", t);
@@ -926,14 +1009,14 @@ public class AntOcean extends ModelTask {
 
     private Boolean cleanFriendOcean(String userId) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryFriendPage(userId));
+            JSONObject jo = parse(AntOceanRpcCall.queryFriendPage(userId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return false;
             }
             if (oceanFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
                 return false;
             }
-            jo = new JSONObject(AntOceanRpcCall.cleanFriendOcean(userId));
+            jo = parse(AntOceanRpcCall.cleanFriendOcean(userId));
             OceanResultPolicy.Outcome outcome = OceanResultPolicy.classify(jo);
             if (outcome == OceanResultPolicy.Outcome.ALREADY_DONE) {
                 // 幂等：已清理过，不记上限、不再重试
@@ -973,7 +1056,7 @@ public class AntOcean extends ModelTask {
      */
     private boolean helpCleanOneFriend() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryUserRanking());
+            JSONObject jo = parse(AntOceanRpcCall.queryUserRanking());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return false;
             }
@@ -987,6 +1070,9 @@ public class AntOcean extends ModelTask {
             }
             List<String> idList = new ArrayList<>();
             for (int i = 0; i < allRankingList.length() && idList.size() < 20; i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return false;
+                }
                 String userId = allRankingList.getJSONObject(i).optString("userId", "");
                 if (userId.isEmpty() || userId.equals(UserIdMap.getCurrentUid())) {
                     continue;
@@ -996,7 +1082,7 @@ public class AntOcean extends ModelTask {
             if (idList.isEmpty()) {
                 return false;
             }
-            jo = new JSONObject(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
+            jo = parse(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return false;
             }
@@ -1018,6 +1104,9 @@ public class AntOcean extends ModelTask {
         try {
             int tried = 0;
             for (int i = 0; i < fillFlagVOList.length() && tried < 3; i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return false;
+                }
                 JSONObject fillFlag = fillFlagVOList.optJSONObject(i);
                 if (fillFlag == null || !fillFlag.optBoolean("canClean")) {
                     continue;
@@ -1039,7 +1128,7 @@ public class AntOcean extends ModelTask {
 
     private void queryTaskList() {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryTaskList());
+            JSONObject jo = parse(AntOceanRpcCall.queryTaskList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -1048,6 +1137,9 @@ public class AntOcean extends ModelTask {
                 return;
             }
             for (int i = 0; i < ja.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 try {
                     JSONObject task = ja.optJSONObject(i);
                     if (task == null) {
@@ -1088,7 +1180,7 @@ public class AntOcean extends ModelTask {
                     if (Status.hasFlagToday(flagKey)) {
                         continue;
                     }
-                    TaskRateLimiter.await("AntOcean.queryTaskList", 500);
+                    OceanRequestGate.pause(500);
                     if (receiveTaskAward(sceneCode, taskType, taskTitle)) {
                         Status.flagToday(flagKey);
                     }
@@ -1105,14 +1197,17 @@ public class AntOcean extends ModelTask {
     //日常任务
     private static boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.receiveTaskAward(sceneCode, taskType));
+            JSONObject jo = parse(AntOceanRpcCall.receiveTaskAward(sceneCode, taskType));
+            if (jo == null) {
+                return false;
+            }
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 String awardCount = jo.optString("incAwardCount", "0");
                 Log.forest("海洋任务🎖️领取[" + taskTitle + "]奖励#获得[" + awardCount + "块拼图]");
                 return true;
             }
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
-            TimeUtil.sleep(800);
+            OceanRequestGate.pause(800);
             return TaskAward.confirmReceivedOrBlackList("海洋任务🎖️领取",
                     k -> probeOceanStatus(sceneCode, taskType), taskTitle, taskTitle,
                     () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanAntiepTaskList", taskTitle, jo),
@@ -1193,6 +1288,9 @@ public class AntOcean extends ModelTask {
             int remain = rightsTimesLimit > rightsTimes ? rightsTimesLimit - rightsTimes : 1;
             boolean progressed = false;
             for (int cnt = 0; cnt < remain; cnt++) {
+                if (OceanRequestGate.isStopped()) {
+                    break;
+                }
                 Outcome outcome = TaskAttemptPolicy.handle(
                         "ocean::" + sceneCode + "/" + taskType + "#" + (rightsTimes + cnt), taskTitle, null,
                         () -> attemptFinishOceanTask(sceneCode, taskType, taskTitle), Log::other,
@@ -1207,7 +1305,7 @@ public class AntOcean extends ModelTask {
                 if (outcome != Outcome.DONE && outcome != Outcome.TRIGGERED) {
                     break; // 做不了就收手，不再空转剩余次数
                 }
-                TaskRateLimiter.await("AntOcean.finishOceanTask", 1000);
+                OceanRequestGate.pause(1000);
             }
             return progressed;
         } catch (Throwable t) {
@@ -1219,7 +1317,10 @@ public class AntOcean extends ModelTask {
     /** 海洋任务完成上报：做不了的只记一行、不拉黑；"不支持rpc"交给通用类伪申报 */
     private static Outcome attemptFinishOceanTask(String sceneCode, String taskType, String taskTitle) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.finishTask(sceneCode, taskType));
+            JSONObject jo = parse(AntOceanRpcCall.finishTask(sceneCode, taskType));
+            if (jo == null) {
+                return Outcome.RETRY;
+            }
             //检查并标记黑名单任务
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanAntiepTaskList", taskTitle, jo);
             if (MessageUtil.checkSuccess(TAG, jo)) {
@@ -1257,7 +1358,7 @@ public class AntOcean extends ModelTask {
             return false;
         }
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.getQuestion());
+            JSONObject jo = parse(AntOceanRpcCall.getQuestion());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return false;
             }
@@ -1273,8 +1374,8 @@ public class AntOcean extends ModelTask {
             }
             // 与蚂蚁新村每日答题用的是同一个 dada 接口，这里同样交给 AI 作答
             String answer = AnswerAI.getAnswer(jo.optString("title"), JsonUtil.jsonArrayToList(options));
-            TimeUtil.sleep(500);
-            jo = new JSONObject(AntOceanRpcCall.submitAnswer(answer, questionId));
+            OceanRequestGate.pause(500);
+            jo = parse(AntOceanRpcCall.submitAnswer(answer, questionId));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Log.forest("海洋答题📝成功");
                 flagOceanToday("Ocean::ANSWER_QUESTION");
@@ -1290,19 +1391,22 @@ public class AntOcean extends ModelTask {
     private static void exchangeUniversalPiece() {
         try {
             // 获取道具兑换列表的JSON数据
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanPropList());
+            JSONObject jo = parse(AntOceanRpcCall.queryOceanPropList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
             // 获取重复拼图数量
             int duplicatePieceNum = jo.getInt("duplicatePieceNum");
             while (duplicatePieceNum >= 10) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 // 如果重复拼图数量大于等于10，则执行道具兑换操作
                 int exchangeNum = Math.min(duplicatePieceNum / 10, 50);
                 if (!exchangeUniversalPiece(exchangeNum)) {
                     break;
                 }
-                TaskRateLimiter.await("AntOcean.exchangeUniversalPiece", 1000);
+                OceanRequestGate.pause(1000);
                 duplicatePieceNum -= exchangeNum * 10;
             }
         } catch (Throwable t) {
@@ -1312,7 +1416,7 @@ public class AntOcean extends ModelTask {
 
     private static Boolean exchangeUniversalPiece(int number) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.exchangeUniversalPiece(number));
+            JSONObject jo = parse(AntOceanRpcCall.exchangeUniversalPiece(number));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 String duplicatePieceNum = jo.getString("duplicatePieceNum");
                 String exchangeNum = jo.getString("exchangeNum");
@@ -1330,7 +1434,7 @@ public class AntOcean extends ModelTask {
         try {
             PROP_NOT_ENOUGH.set(false);
             // 获取道具使用类型列表的JSON数据
-            JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanPropList("UNIVERSAL_PIECE"));
+            JSONObject jo = parse(AntOceanRpcCall.queryOceanPropList("UNIVERSAL_PIECE"));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
@@ -1338,15 +1442,21 @@ public class AntOcean extends ModelTask {
             JSONArray oceanPropVOByTypeList = jo.getJSONArray("oceanPropVOByTypeList");
             // 遍历每个道具类型信息
             for (int i = 0; i < oceanPropVOByTypeList.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 JSONObject oceanPropVO = oceanPropVOByTypeList.getJSONObject(i);
                 int holdsNum = oceanPropVO.getInt("holdsNum");
                 int pageNum = 0;
                 boolean hasMore = true;
                 // 兜底：最多翻 50 页。原先只看 hasMore，服务端若恒返回 true 且每页都没消耗，会无限翻页发 RPC
                 while (holdsNum > 0 && hasMore && pageNum < 50 && !PROP_NOT_ENOUGH.get()) {
+                    if (OceanRequestGate.isStopped()) {
+                        return;
+                    }
                     // 查询鱼列表的JSON数据
                     pageNum++;
-                    jo = new JSONObject(AntOceanRpcCall.queryFishList(pageNum));
+                    jo = parse(AntOceanRpcCall.queryFishList(pageNum));
                     // 检查是否成功获取到鱼列表并且 hasMore 为 true
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
                         // 如果没有成功获取到鱼列表或者 hasMore 为 false，则停止后续操作
@@ -1375,6 +1485,9 @@ public class AntOcean extends ModelTask {
         int count = 0;
         try {
             for (int i = 0; i < fishVOS.length() && count < holdsNum && !PROP_NOT_ENOUGH.get(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject fishVO = fishVOS.getJSONObject(i);
                 if (!fishVO.has("pieces")) {
                     continue;
@@ -1409,7 +1522,7 @@ public class AntOcean extends ModelTask {
                 }
             }
             if (useUniversalPiece(assetsDetails, name, holdsNum - assetsDetails.length())) {
-                TaskRateLimiter.await("AntOcean.useUniversalPiece", 1000);
+                OceanRequestGate.pause(1000);
                 return assetsDetails.length();
             }
         } catch (Throwable t) {
@@ -1423,12 +1536,12 @@ public class AntOcean extends ModelTask {
             if (assetsDetails.length() == 0) {
                 return false;
             }
-            JSONObject jo = new JSONObject(AntOceanRpcCall.useUniversalPiece(assetsDetails));
+            JSONObject jo = parse(AntOceanRpcCall.useUniversalPiece(assetsDetails));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 int userCount = assetsDetails.length();
                 Log.forest("神奇海洋🐳使用[万能拼图*" + userCount + "]迎回[" + name + "]#剩余[万能拼图*" + holdsNum + "]");
                 return true;
-            } else if ("PROP_NOT_ENOUGH".equals(jo.optString("resultCode", "").trim())) {
+            } else if (jo != null && "PROP_NOT_ENOUGH".equals(jo.optString("resultCode", "").trim())) {
                 PROP_NOT_ENOUGH.set(true);
             }
         } catch (Throwable t) {
@@ -1455,21 +1568,30 @@ public class AntOcean extends ModelTask {
     private void antfishRun() {
         try {
             // 1. 查询海洋状态
-            if (!antfishQueryStatus()) {
+            if (!antfishQueryStatus() || OceanRequestGate.isStopped()) {
                 return;
             }
 
             // 2. 查询主页信息
             antfishQueryHomePage();
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
 
             // 3. 点赞得能量
             if (antfishAppraise.getValue()) {
                 antfishAppraiseFish();
             }
+            if (OceanRequestGate.isStopped()) {
+                return;
+            }
 
             // 4. 查询并处理任务
             if (antfishAutoTask.getValue()) {
                 antfishHandleTasks();
+            }
+            if (OceanRequestGate.isStopped()) {
+                return;
             }
 
             // 5. 执行摸鱼
@@ -1486,8 +1608,7 @@ public class AntOcean extends ModelTask {
      */
     private boolean antfishQueryStatus() {
         try {
-            String result = AntOceanRpcCall.antfishStatus();
-            JSONObject jo = new JSONObject(result);
+            JSONObject jo = parse(AntOceanRpcCall.antfishStatus());
 
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 String fishStatus = jo.optString("fishStatus", "DEFAULT_AI_FISH");
@@ -1607,8 +1728,7 @@ public class AntOcean extends ModelTask {
             // 从URL中提取imgId（img/和/original之间的部分）
             String imgId = imgUrl.substring(imgUrl.indexOf("img/") + 4, imgUrl.indexOf("/original"));
             
-            String result = AntOceanRpcCall.drawFish(imgId, imgUrl);
-            JSONObject jo = new JSONObject(result);
+            JSONObject jo = parse(AntOceanRpcCall.drawFish(imgId, imgUrl));
 
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Log.forest("开通摸鱼🐟提交画鱼成功");
@@ -1624,8 +1744,7 @@ public class AntOcean extends ModelTask {
     //解救鱼
     private boolean rescueFish() {
         try {
-            String result = AntOceanRpcCall.rescueFish();
-            JSONObject jo = new JSONObject(result);
+            JSONObject jo = parse(AntOceanRpcCall.rescueFish());
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 // 解析解救后的状态
                 JSONObject myFish = jo.optJSONObject("myFish");
@@ -1669,7 +1788,10 @@ public class AntOcean extends ModelTask {
             final int MAX_APPRAISE = 40;
             outer:
             while (count < MAX_APPRAISE) {
-                JSONObject jo = new JSONObject(AntOceanRpcCall.antfishQueryNeedAppraiseFishList());
+                if (OceanRequestGate.isStopped()) {
+                    break;
+                }
+                JSONObject jo = parse(AntOceanRpcCall.antfishQueryNeedAppraiseFishList());
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
                 }
@@ -1685,6 +1807,9 @@ public class AntOcean extends ModelTask {
 
                 boolean appraisedAny = false;
                 for (int i = 0; i < fishList.length() && count < MAX_APPRAISE; i++) {
+                    if (OceanRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject fish = fishList.optJSONObject(i);
                     if (fish == null) {
                         continue;
@@ -1705,7 +1830,7 @@ public class AntOcean extends ModelTask {
                         continue;
                     }
 
-                    JSONObject appraiseJo = new JSONObject(AntOceanRpcCall.antfishFishAppraise(imageId, seasonId, targetUserId));
+                    JSONObject appraiseJo = parse(AntOceanRpcCall.antfishFishAppraise(imageId, seasonId, targetUserId));
                     if (!MessageUtil.checkResultCode(TAG, appraiseJo)) {
                         Log.forest("海洋摸鱼🐟点赞失败");
                         break outer;
@@ -1740,7 +1865,7 @@ public class AntOcean extends ModelTask {
                         flagOceanToday("Ocean::FISH_APPRAISE_LIMIT");
                         break outer;
                     }
-                    TaskRateLimiter.await("AntOcean.antfishAppraise", 1000);
+                    OceanRequestGate.pause(1000);
                 }
                 // 整页没有一条可评：再拉也是同一批，结束
                 if (!appraisedAny) {
@@ -1788,7 +1913,7 @@ public class AntOcean extends ModelTask {
             if (StringUtil.isEmpty(userId)) {
                 userId = UserIdMap.getCurrentUid();
             }
-            JSONObject jo = new JSONObject(
+            JSONObject jo = parse(
                     AntOceanRpcCall.collectFishAppraiseEnergy(bubbleIds.toString(), userId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
@@ -1827,7 +1952,7 @@ public class AntOcean extends ModelTask {
             if (newAppraiseCount <= 0) {
                 return;
             }
-            JSONObject jo = new JSONObject(AntOceanRpcCall.antfishClearAppraiseNotice());
+            JSONObject jo = parse(AntOceanRpcCall.antfishClearAppraiseNotice());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 Log.i(TAG + "清理被点赞红点失败");
             }
@@ -1841,8 +1966,7 @@ public class AntOcean extends ModelTask {
      */
     private void antfishHandleTasks() {
         try {
-            String result = AntOceanRpcCall.antfishListTask();
-            JSONObject jo = new JSONObject(result);
+            JSONObject jo = parse(AntOceanRpcCall.antfishListTask());
 
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
@@ -1856,6 +1980,9 @@ public class AntOcean extends ModelTask {
 
 
             for (int i = 0; i < taskInfoList.length(); i++) {
+                if (OceanRequestGate.isStopped()) {
+                    return;
+                }
                 JSONObject taskInfo = taskInfoList.optJSONObject(i);
                 if (taskInfo == null) continue;
 
@@ -1932,7 +2059,10 @@ public class AntOcean extends ModelTask {
 
     private Outcome attemptAntfishFinishTask(String taskTitle, String taskType) {
         try {
-            JSONObject jo = new JSONObject(AntOceanRpcCall.antfishFinishTask(taskType));
+            JSONObject jo = parse(AntOceanRpcCall.antfishFinishTask(taskType));
+            if (jo == null) {
+                return Outcome.RETRY;
+            }
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanFishBlackList", taskTitle, jo);
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 return Outcome.DONE;
@@ -1973,8 +2103,10 @@ public class AntOcean extends ModelTask {
             if (oceanFlagToday("Ocean::ANTAIFISH_TaskAward")) {
                 return false;
             }
-            String result = AntOceanRpcCall.antfishReceiveTaskAward(taskType);
-            JSONObject jo = new JSONObject(result);
+            JSONObject jo = parse(AntOceanRpcCall.antfishReceiveTaskAward(taskType));
+            if (jo == null) {
+                return false;
+            }
             OceanResultPolicy.Outcome outcome = OceanResultPolicy.classify(jo);
             if (OceanResultPolicy.isSuccessLike(outcome)) {
                 return true;
@@ -2034,9 +2166,11 @@ public class AntOcean extends ModelTask {
             int touchGuard = 0;
             final int MAX_TOUCH = 200;
             while (remainTouchChance > 0 && touchGuard < MAX_TOUCH) {
+                if (OceanRequestGate.isStopped()) {
+                    break;
+                }
                 touchGuard++;
-                String touchResult = AntOceanRpcCall.antfishTouchfish();
-                JSONObject touchJo = new JSONObject(touchResult);
+                JSONObject touchJo = parse(AntOceanRpcCall.antfishTouchfish());
 
                 if (!MessageUtil.checkResultCode(TAG, touchJo)) {
                     Log.forest("海洋摸鱼🐟摸鱼失败");
