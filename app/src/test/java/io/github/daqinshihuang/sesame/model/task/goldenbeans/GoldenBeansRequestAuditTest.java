@@ -259,7 +259,7 @@ public class GoldenBeansRequestAuditTest {
         write(T + "MemberActionBudgetTest.java",
                 "class MemberActionBudgetTest {\n"
                         + "    void t() {\n"
-                        + "        assertEquals(79, m.size());\n"
+                        + "        assertEquals(88, m.size());\n"
                         + "        MemberActionBudget.CAT_GB_HOME.getClass();\n"
                         + "        MemberActionBudget.CAT_GB_SIGN.getClass();\n"
                         + "        MemberActionBudget.CAT_GB_POPUP.getClass();\n"

@@ -73,6 +73,15 @@ public final class DodoClock {
         return todayKey(nowMillis, BUSINESS_TZ);
     }
 
+    /**
+     * 业务日作用域标记：把每日标记放到「tag@yyyy-MM-dd」命名空间，
+     * 使其天然按北京日期过期，不受手机时区与 {@code Status} 重置时机影响。
+     */
+    public static String dayScoped(String tag, long nowMillis) {
+        String t = tag == null ? "" : tag.trim();
+        return t + "@" + todayKey(nowMillis);
+    }
+
     /** 业务时区下当天 0 点的时间戳。 */
     public static long startOfDay(long nowMillis, TimeZone tz) {
         Calendar c = Calendar.getInstance(tz);

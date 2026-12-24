@@ -190,6 +190,24 @@ public final class MemberActionBudget {
     public static final String CAT_OCEAN_ANTFISH_TASK = "ocean.antfish.task";
     /** 神奇海洋其它（未归类 / 老入口）。 */
     public static final String CAT_OCEAN_OTHER = "ocean.other";
+    /** 神奇物种主页链路（状态 / 主页 / 成就 / 勋章配置）。 */
+    public static final String CAT_DODO_HOME = "dodo.home";
+    /** 神奇物种任务链路（入口 / 任务列表 / 完成 / 领奖）。 */
+    public static final String CAT_DODO_TASK = "dodo.task";
+    /** 神奇物种抽卡（每日抽卡 / 帮好友抽卡）。 */
+    public static final String CAT_DODO_COLLECT = "dodo.collect";
+    /** 神奇物种道具（道具列表 / 使用道具）。 */
+    public static final String CAT_DODO_PROP = "dodo.prop";
+    /** 神奇物种图鉴（图鉴列表 / 图鉴详情 / 动物列表 / 合成勋章）。 */
+    public static final String CAT_DODO_BOOK = "dodo.book";
+    /** 神奇物种赠卡（social）。 */
+    public static final String CAT_DODO_GIFT = "dodo.gift";
+    /** 神奇物种好友列表（帮抽查好友）。 */
+    public static final String CAT_DODO_FRIEND = "dodo.friend";
+    /** 神奇物种刮卡（scratchCard）。 */
+    public static final String CAT_DODO_CARD = "dodo.card";
+    /** 神奇物种其它（未归类）。 */
+    public static final String CAT_DODO_OTHER = "dodo.other";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -273,6 +291,15 @@ public final class MemberActionBudget {
         m.put(CAT_OCEAN_ANTFISH, 300);
         m.put(CAT_OCEAN_ANTFISH_TASK, 80);
         m.put(CAT_OCEAN_OTHER, 60);
+        m.put(CAT_DODO_HOME, 160);
+        m.put(CAT_DODO_TASK, 240);
+        m.put(CAT_DODO_COLLECT, 60);
+        m.put(CAT_DODO_PROP, 120);
+        m.put(CAT_DODO_BOOK, 480);
+        m.put(CAT_DODO_GIFT, 120);
+        m.put(CAT_DODO_FRIEND, 40);
+        m.put(CAT_DODO_CARD, 200);
+        m.put(CAT_DODO_OTHER, 40);
         return m;
     }
 
@@ -515,6 +542,33 @@ public final class MemberActionBudget {
         }
         if (CAT_OCEAN_OTHER.equals(cat)) {
             return "海洋其它";
+        }
+        if (CAT_DODO_HOME.equals(cat)) {
+            return "物种主页与状态";
+        }
+        if (CAT_DODO_TASK.equals(cat)) {
+            return "物种任务";
+        }
+        if (CAT_DODO_COLLECT.equals(cat)) {
+            return "物种抽卡与帮抽";
+        }
+        if (CAT_DODO_PROP.equals(cat)) {
+            return "物种道具";
+        }
+        if (CAT_DODO_BOOK.equals(cat)) {
+            return "物种图鉴";
+        }
+        if (CAT_DODO_GIFT.equals(cat)) {
+            return "物种赠卡";
+        }
+        if (CAT_DODO_FRIEND.equals(cat)) {
+            return "物种好友";
+        }
+        if (CAT_DODO_CARD.equals(cat)) {
+            return "物种刮卡";
+        }
+        if (CAT_DODO_OTHER.equals(cat)) {
+            return "物种其它";
         }
         return cat;
     }
