@@ -371,6 +371,27 @@ public final class MemberActionBudget {
     /** 保护生态其它（未归类）。 */
     public static final String CAT_PROTECT_OTHER = "protect.other";
 
+    /** 小镇首页与房屋/地块/商店查询（房屋产品、我的房屋、我的地块、商品列表）。 */
+    public static final String CAT_TOWN_HOME = "town.home";
+    /** 小镇任务列表与领奖（任务查询、触发任务奖励）。 */
+    public static final String CAT_TOWN_TASK = "town.task";
+    /** 小镇签到（签到状态、签到）。 */
+    public static final String CAT_TOWN_SIGN = "town.sign";
+    /** 小镇收金与气球收集（房屋收金、可收气球、目标气球）。 */
+    public static final String CAT_TOWN_COLLECT = "town.collect";
+    /** 小镇建造与地块购买（建房、买地）。 */
+    public static final String CAT_TOWN_BUILD = "town.build";
+    /** 小镇场景任务（场景任务查询、完成任务）。 */
+    public static final String CAT_TOWN_QUEST = "town.quest";
+    /** 小镇用户信息与分享（分数、分享 ID、凤蝶数据）。 */
+    public static final String CAT_TOWN_USER = "town.user";
+    /** 小镇人群匹配（matchCrowd）。 */
+    public static final String CAT_TOWN_CROWD = "town.crowd";
+    /** 小镇应用配置查询（queryAppInfo）。 */
+    public static final String CAT_TOWN_CONFIG = "town.config";
+    /** 小镇其它（未归类）。 */
+    public static final String CAT_TOWN_OTHER = "town.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -540,6 +561,16 @@ public final class MemberActionBudget {
         m.put(CAT_PROTECT_OCEAN, 280);
         m.put(CAT_PROTECT_OCEANEX, 180);
         m.put(CAT_PROTECT_OTHER, 60);
+        m.put(CAT_TOWN_HOME, 180);
+        m.put(CAT_TOWN_TASK, 240);
+        m.put(CAT_TOWN_SIGN, 60);
+        m.put(CAT_TOWN_COLLECT, 240);
+        m.put(CAT_TOWN_BUILD, 120);
+        m.put(CAT_TOWN_QUEST, 120);
+        m.put(CAT_TOWN_USER, 120);
+        m.put(CAT_TOWN_CROWD, 30);
+        m.put(CAT_TOWN_CONFIG, 30);
+        m.put(CAT_TOWN_OTHER, 60);
         return m;
     }
 
@@ -1043,6 +1074,36 @@ public final class MemberActionBudget {
         }
         if (CAT_PROTECT_OTHER.equals(cat)) {
             return "保护生态其它";
+        }
+        if (CAT_TOWN_HOME.equals(cat)) {
+            return "小镇首页与房屋地块查询";
+        }
+        if (CAT_TOWN_TASK.equals(cat)) {
+            return "小镇任务查询与领奖";
+        }
+        if (CAT_TOWN_SIGN.equals(cat)) {
+            return "小镇签到";
+        }
+        if (CAT_TOWN_COLLECT.equals(cat)) {
+            return "小镇收金与气球收集";
+        }
+        if (CAT_TOWN_BUILD.equals(cat)) {
+            return "小镇建造与地块购买";
+        }
+        if (CAT_TOWN_QUEST.equals(cat)) {
+            return "小镇场景任务";
+        }
+        if (CAT_TOWN_USER.equals(cat)) {
+            return "小镇用户信息与分享";
+        }
+        if (CAT_TOWN_CROWD.equals(cat)) {
+            return "小镇人群匹配";
+        }
+        if (CAT_TOWN_CONFIG.equals(cat)) {
+            return "小镇应用配置查询";
+        }
+        if (CAT_TOWN_OTHER.equals(cat)) {
+            return "小镇其它";
         }
         return cat;
     }
