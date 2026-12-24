@@ -74,7 +74,7 @@ public class GreenPlantBrowse {
             }
             browseFeeds();
             // 页面倒计时（30 秒）走完才可领奖，照官方停留节奏
-            TimeUtil.sleep(STAY_BEFORE_AWARD_MS);
+            ForestRequestGate.pause(STAY_BEFORE_AWARD_MS);
             if (receiveAward()) {
                 Status.flagToday(FLAG_DONE);
             } else {
@@ -92,6 +92,9 @@ public class GreenPlantBrowse {
                 "[{\"bizType\":\"forestMemberCorp\",\"chInfo\":\"forestWater\"}]"));
         JSONArray list = jo == null ? null : jo.optJSONArray("taskList");
         for (int i = 0; list != null && i < list.length(); i++) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject task = list.optJSONObject(i);
             if (task != null && TASK_CODE.equals(task.optString("taskCode"))) {
                 return task;
@@ -107,6 +110,9 @@ public class GreenPlantBrowse {
      */
     private static void browseFeeds() {
         for (int page = FIRST_PAGE; page <= LAST_PAGE; page++) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject jo = parse(rpc("com.alipay.ugshopping.biz.service.rpc.plant.PlantFacade.queryPlantFeedsItemList",
                     "[{\"bizType\":\"forestMemberCorp\",\"blackItemIds\":[],\"chInfo\":\"forestWater\","
                             + "\"pageNum\":" + page + ",\"pageSize\":" + PAGE_SIZE + ","
@@ -115,7 +121,7 @@ public class GreenPlantBrowse {
             if (items == null || items.length() == 0) {
                 break;
             }
-            TimeUtil.sleep(PAGE_INTERVAL_MS);
+            ForestRequestGate.pause(PAGE_INTERVAL_MS);
         }
     }
 
@@ -155,7 +161,7 @@ public class GreenPlantBrowse {
     }
 
     private static String rpc(String operationType, String requestData) {
-        return ApplicationHook.requestString(operationType, requestData);
+        return AntForestRpcCall.call(operationType, requestData);
     }
 
     /** 这族接口回 {@code resultCode:SUCCESS} 且不带 desc，故按 resultCode 判定；解析失败返回 null */

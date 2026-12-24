@@ -133,6 +133,9 @@ public final class AntForestPvp {
         }
         JSONArray receivedRewards = jo.getJSONArray("receivedRewards");
         for (int i = 0; i < receivedRewards.length(); i++) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject reward = receivedRewards.getJSONObject(i);
             String rewardName = reward.getString("rewardName");
             String rewardType = reward.getString("rewardType");
@@ -189,6 +192,9 @@ public final class AntForestPvp {
             }
             int win = 0;
             for (int i = 0; i < records.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject record = records.optJSONObject(i);
                 if (record != null && record.optBoolean("attackerWin", false)) {
                     win++;
@@ -262,6 +268,9 @@ public final class AntForestPvp {
             List<JSONObject> options = new ArrayList<>();
             List<String> texts = new ArrayList<>();
             for (int i = 0; i < answerArr.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject option = answerArr.optJSONObject(i);
                 if (option == null || option.optString("answerId", "").isEmpty() || option.optString("text", "").isEmpty()) {
                     continue;
@@ -282,6 +291,9 @@ public final class AntForestPvp {
             JSONObject supplied = content.optJSONObject("correctAnswer");
             String suppliedId = supplied == null ? "" : supplied.optString("answerId", "");
             for (JSONObject option : options) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 if (!suppliedId.isEmpty() && suppliedId.equals(option.optString("answerId"))) {
                     selected = option;
                     break;
@@ -290,6 +302,9 @@ public final class AntForestPvp {
             if (selected == null) {
                 String answer = AnswerAI.getAnswer(question, texts);
                 for (JSONObject option : options) {
+                    if (ForestRequestGate.isStopped()) {
+                        break;
+                    }
                     if (!answer.isEmpty() && answer.equals(option.optString("text"))) {
                         selected = option;
                         break;
@@ -299,7 +314,7 @@ public final class AntForestPvp {
             if (selected == null) {
                 selected = options.get(0);
             }
-            TimeUtil.sleep(RandomUtil.nextInt(1500, 4000));
+            ForestRequestGate.pause(RandomUtil.nextInt(1500, 4000));
             JSONObject submitResp = MessageUtil.newJSONObject(
                     AntForestRpcCall.submitPvpQuizAnswer(adId, questionId, selected.optString("answerId")));
             if (submitResp == null || (!submitResp.has("triggered") && !submitResp.has("correct")
@@ -318,7 +333,7 @@ public final class AntForestPvp {
                 Log.record("森林比赛🆚竞猜已触发奖品但无业务号");
                 return;
             }
-            TimeUtil.sleep(RandomUtil.nextInt(2000, 5000));
+            ForestRequestGate.pause(RandomUtil.nextInt(2000, 5000));
             JSONObject rewardRaw = MessageUtil.newJSONObject(AntForestRpcCall.queryPvpQuizReward(outBizNo));
             if (rewardRaw == null) {
                 return;
@@ -353,6 +368,9 @@ public final class AntForestPvp {
             return "";
         }
         for (int i = 0; i < draws.length(); i++) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject draw = draws.optJSONObject(i);
             if (draw == null || !outBizNo.equals(draw.optString("bizId", ""))) {
                 continue;

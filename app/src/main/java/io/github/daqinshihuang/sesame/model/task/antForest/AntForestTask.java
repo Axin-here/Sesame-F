@@ -124,6 +124,9 @@ final class AntForestTask {
             Set<String> whiteList = new HashSet<>();
             // 可继续添加更多白名单任务
             for (String task : blackList) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 AntForestVitalityTaskListMap.add(task, task);
             }
 
@@ -133,10 +136,16 @@ final class AntForestTask {
                     JSONArray forestTasksNew = jo.optJSONArray("forestTasksNew");
                     if (forestTasksNew != null && forestTasksNew.length() != 0) {
                         for (int i = 0; i < forestTasksNew.length(); i++) {
+                            if (ForestRequestGate.isStopped()) {
+                                break;
+                            }
                             JSONObject forestTask = forestTasksNew.getJSONObject(i);
                             JSONArray taskInfoList = forestTask.optJSONArray("taskInfoList");
                             if (taskInfoList != null && taskInfoList.length() != 0) {
                                 for (int j = 0; j < taskInfoList.length(); j++) {
+                                    if (ForestRequestGate.isStopped()) {
+                                        break;
+                                    }
                                     JSONObject taskInfo = taskInfoList.getJSONObject(j);
                                     JSONObject taskBaseInfo = taskInfo.getJSONObject("taskBaseInfo");
                                     JSONObject bizInfo = new JSONObject(taskBaseInfo.getString("bizInfo"));
@@ -156,6 +165,9 @@ final class AntForestTask {
                         JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
                         if (taskInfoList != null && taskInfoList.length() != 0) {
                             for (int j = 0; j < taskInfoList.length(); j++) {
+                                if (ForestRequestGate.isStopped()) {
+                                    break;
+                                }
                                 JSONObject taskInfo = taskInfoList.getJSONObject(j);
                                 JSONObject taskBaseInfo = taskInfo.getJSONObject("taskBaseInfo");
                                 JSONObject bizInfo = new JSONObject(taskBaseInfo.getString("bizInfo"));
@@ -197,6 +209,9 @@ final class AntForestTask {
             whiteList = new HashSet<>();
             // 可继续添加更多白名单任务
             for (String task : blackList) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 AntForestHuntTaskListMap.add(task, task);
             }
 
@@ -206,6 +221,9 @@ final class AntForestTask {
                     JSONArray drawSceneGroups = resData.optJSONArray("drawSceneGroups");
                     if (drawSceneGroups != null) {
                         for (int i = 0; i < drawSceneGroups.length(); i++) {
+                            if (ForestRequestGate.isStopped()) {
+                                break;
+                            }
                             JSONObject drawScene = drawSceneGroups.optJSONObject(i);
                             if (drawScene == null) {
                                 continue;
@@ -223,6 +241,9 @@ final class AntForestTask {
                                 JSONArray taskList = listTaskopengreen.optJSONArray("taskInfoList");
                                 if (taskList != null) {
                                     for (int j = 0; j < taskList.length(); j++) {
+                                        if (ForestRequestGate.isStopped()) {
+                                            break;
+                                        }
                                         JSONObject taskInfo = taskList.optJSONObject(j);
                                         if (taskInfo == null) {
                                             continue;
@@ -290,7 +311,10 @@ final class AntForestTask {
                 Log.i(TAG, "森林签到数据不完整，跳过");
                 return;
             }
-            for (int i = 0; i < signRecords.length(); i++) { // 遍历签到记录
+            for (int i = 0; i < signRecords.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                } // 遍历签到记录
                 JSONObject signRecord = signRecords.optJSONObject(i);
                 if (signRecord == null || !currentSignKey.equals(signRecord.optString("signKey"))) {
                     continue;
@@ -302,7 +326,7 @@ final class AntForestTask {
                     break;
                 }
                 JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
-                TimeUtil.sleep(300); // 等待300毫秒
+                ForestRequestGate.pause(300); // 等待300毫秒
                 if (MessageUtil.checkSuccess(TAG + "森林签到失败:", joSign)) {
                     int continuousCount = joSign.optInt("continuousCount", 0);
                     Log.forest("森林签到📆拯救第" + continuousCount + "天#复活[" + awardCount + "g能量]");
@@ -333,6 +357,9 @@ final class AntForestTask {
                 return false;
             }
             for (int j = 0; j < records.length(); j++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject record = records.optJSONObject(j);
                 if (record != null && currentSignKey.equals(record.optString("signKey"))
                         && TaskRewardPolicy.isSigned(record.opt("signed"))) {
@@ -380,7 +407,10 @@ final class AntForestTask {
                 Log.i(TAG, "森林7日签到数据不完整，跳过");
                 return;
             }
-            for (int i = 0; i < signRecords.length(); i++) { // 遍历签到记录
+            for (int i = 0; i < signRecords.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                } // 遍历签到记录
                 JSONObject signRecord = signRecords.optJSONObject(i);
                 if (signRecord == null || !currentSignKey.equals(signRecord.optString("signKey"))) {
                     continue;
@@ -395,7 +425,7 @@ final class AntForestTask {
                 JSONObject extInfo = signRecord.optJSONObject("extInfo");
                 String awardName = extInfo == null ? "" : extInfo.optString("awardName", "");
                 JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
-                TimeUtil.sleep(300); // 等待300毫秒
+                ForestRequestGate.pause(300); // 等待300毫秒
                 if (MessageUtil.checkSuccess(TAG + "森林7日签到:", joSign)) {
                     int continuousCount = joSign.optInt("continuousCount", 0);
                     Log.forest("森林签到📆第" + continuousCount + "天#7日签到[" + awardName + "*" + awardCount + "]");
@@ -428,6 +458,9 @@ final class AntForestTask {
                 return false;
             }
             for (int i = 0; i < records.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject record = records.optJSONObject(i);
                 if (record != null && currentSignKey.equals(record.optString("signKey"))
                         && TaskRewardPolicy.isSigned(record.opt("signed"))) {
@@ -448,7 +481,7 @@ final class AntForestTask {
         }
         try {
             JSONObject jo = TaskRewardPolicy.parseObject(AntForestRpcCall.vitalitySign());
-            TimeUtil.sleep(300);
+            ForestRequestGate.pause(300);
             if (jo != null && MessageUtil.checkResultCode(TAG, jo)) {
                 int continuousCount = jo.optInt("continuousCount", 0);
                 int signAwardCount = jo.optInt("signAwardCount", 0);
@@ -488,6 +521,9 @@ final class AntForestTask {
 
     static void queryVitalityYouthTaskList() {
         for (YouthForestRoute route : YOUTH_FOREST_ROUTES) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             queryYouthForestTask(route);
         }
     }
@@ -506,6 +542,9 @@ final class AntForestTask {
             // 但服务端若对已处理任务仍回需要继续，这里就会无上限空转刷请求，故与下方循环同样设上限兜底。
             int listPass = 0;
             while (doubleCheck && listPass++ < 5) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryTaskList());
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     doubleCheck = false;
@@ -522,6 +561,9 @@ final class AntForestTask {
                     continue;
                 }
                 for (int i = 0; i < forestTasksNew.length(); i++) {
+                    if (ForestRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject forestTask = forestTasksNew.optJSONObject(i);
                     if (forestTask == null) {
                         continue;
@@ -538,6 +580,9 @@ final class AntForestTask {
             // 仍回 success，这里就会空转刷请求，故设上限兜底。
             int pass = 0;
             while (doubleCheck && pass++ < 5) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = new JSONObject(AntForestRpcCall.listTaskopengreen());
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     return;
@@ -565,6 +610,9 @@ final class AntForestTask {
                 return doubleCheck;
             }
             for (int j = 0; j < taskInfoList.length(); j++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject taskInfo = taskInfoList.optJSONObject(j);
                 JSONObject taskBaseInfo = taskInfo == null ? null : taskInfo.optJSONObject("taskBaseInfo");
                 if (taskBaseInfo == null) {
@@ -746,7 +794,10 @@ final class AntForestTask {
      */
     private static boolean probeVitalityDone(String sceneCode, String taskType) {
         for (int round = 0; round < VITALITY_PROBE_ROUNDS; round++) {
-            TimeUtil.sleep(VITALITY_PROBE_INTERVAL_MS);
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
+            ForestRequestGate.pause(VITALITY_PROBE_INTERVAL_MS);
             if (TaskAttemptPolicy.isDone(probeForestVitalityStatus(sceneCode, taskType))) {
                 return true;
             }
@@ -808,7 +859,7 @@ final class AntForestTask {
             if (!isReceived && TaskStatus.FINISHED.name().equals(status)) {
                 // 领奖 RPC 照常执行,但不再把响应 JSON dump 进 forest 日志(成败以随后查到的 已领取/未领取 状态为准)
                 AntForestRpcCall.receiveYouthPrivilegeTaskAward(route.source, route.awardTaskType);
-                TimeUtil.sleep(1000);
+                ForestRequestGate.pause(1000);
                 status = queryYouthForestTaskStatus(route);
                 isReceived = TaskStatus.RECEIVED.name().equals(status);
             }
@@ -833,6 +884,9 @@ final class AntForestTask {
             payload = jo;
         }
         for (JSONObject taskInfo : collectOpenGreenTaskInfos(payload)) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject taskBaseInfo = taskInfo.optJSONObject("taskBaseInfo");
             if (taskBaseInfo == null || !Objects.equals(route.awardTaskType, taskBaseInfo.optString("taskType"))) {
                 continue;
@@ -863,6 +917,9 @@ final class AntForestTask {
             return;
         }
         for (int i = 0; i < taskInfoList.length(); i++) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject taskInfo = taskInfoList.optJSONObject(i);
             if (taskInfo != null) {
                 taskInfos.add(taskInfo);
@@ -875,6 +932,9 @@ final class AntForestTask {
             return;
         }
         for (int i = 0; i < groups.length(); i++) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject group = groups.optJSONObject(i);
             if (group != null) {
                 appendTaskInfoList(taskInfos, group.optJSONArray("taskInfoList"));
@@ -885,7 +945,7 @@ final class AntForestTask {
     private static Boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.receiveTaskAward(sceneCode, taskType));
-            TimeUtil.sleep(500);
+            ForestRequestGate.pause(500);
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 int incAwardCount = jo.optInt("incAwardCount");
                 String returnData = jo.optString("returnData").trim();
@@ -904,7 +964,7 @@ final class AntForestTask {
                 return true;
             }
             // 领奖收口：先按任务列表复核"已领到"（该调用点不拉黑）
-            TimeUtil.sleep(800);
+            ForestRequestGate.pause(800);
             if (TaskAward.confirmReceivedOrBlackList("森林任务🎖️领取",
                     k -> probeForestVitalityStatus(sceneCode, taskType), taskTitle, taskTitle, null,
                     msg -> Log.forest(msg))) {
@@ -922,7 +982,7 @@ final class AntForestTask {
             JSONObject jo = new JSONObject(AntForestRpcCall.finishTask(sceneCode, taskType));
             //检查并标记黑名单任务
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntForestVitalityTaskList", AntForestV2.blackTaskKey(taskTitle), jo);
-            TimeUtil.sleep(500);
+            ForestRequestGate.pause(500);
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.forest("森林任务🧾️完成[" + taskTitle + "]");
                 return Outcome.DONE;
@@ -972,6 +1032,9 @@ final class AntForestTask {
         boolean awarded = false;
         try {
             for (int i = 0; i < childTaskTypeList.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 try {
                     JSONObject taskInfo = childTaskTypeList.optJSONObject(i);
                     JSONObject taskBaseInfo = taskInfo == null ? null : taskInfo.optJSONObject("taskBaseInfo");
@@ -1008,6 +1071,9 @@ final class AntForestTask {
         boolean changed = false;
         try {
             for (int i = 0; i < childTaskTypeList.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 try {
                 JSONObject taskInfo = childTaskTypeList.optJSONObject(i);
                 JSONObject taskBaseInfo = taskInfo == null ? null : taskInfo.optJSONObject("taskBaseInfo");

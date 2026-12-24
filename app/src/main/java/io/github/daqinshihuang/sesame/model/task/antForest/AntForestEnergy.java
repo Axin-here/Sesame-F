@@ -156,6 +156,9 @@ final class AntForestEnergy {
             }
             JSONArray friendRankings = jo.getJSONArray("friendRanking");
             for (int i = 0; i < (Math.max(friendRankings.length(), 3)); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject friendRanking = friendRankings.getJSONObject(i);
                 energySummation = friendRanking.optInt("energySummation", 0);
                 if (energySummation == 0) {
@@ -176,6 +179,9 @@ final class AntForestEnergy {
             }
             friendRankings = jo.getJSONArray("friendRanking");
             for (int i = 0; i < (Math.max(friendRankings.length(), 3)); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject friendRanking = friendRankings.getJSONObject(i);
                 energySummation = friendRanking.optInt("energySummation", 0);
                 if (energySummation == 0) {
@@ -215,6 +221,9 @@ final class AntForestEnergy {
                 }
                 List<String> pkIdList = new ArrayList<>();
                 for (int pos = 20; pos < totalData.length(); pos++) {
+                    if (ForestRequestGate.isStopped()) {
+                        break;
+                    }
                     if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
                         break;
                     }
@@ -271,6 +280,9 @@ final class AntForestEnergy {
                 if (mainMember != null) {
                     Iterator<String> keyIterator = mainMember.keys();
                     while (keyIterator.hasNext()) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         String key = keyIterator.next();
                         Object value = mainMember.get(key);
                         //将道具卡详情存为一般森林主页格式，以便统一解析
@@ -445,6 +457,9 @@ final class AntForestEnergy {
                         jaProps = new JSONArray();
                     }
                     for (int i = 0; i < jaProps.length(); i++) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject joProp = jaProps.optJSONObject(i);
                         if (joProp == null) {
                             continue;
@@ -461,6 +476,9 @@ final class AntForestEnergy {
                                 isCollectEnergy = false;
                                 JSONArray jaBubbles = userHomeObject.optJSONArray("bubbles");
                                 for (int ii = 0; jaBubbles != null && ii < jaBubbles.length(); ii++) {
+                                    if (ForestRequestGate.isStopped()) {
+                                        break;
+                                    }
                                     JSONObject canbubble = jaBubbles.optJSONObject(ii);
                                     if (canbubble == null) {
                                         continue;
@@ -501,6 +519,9 @@ final class AntForestEnergy {
                                 if (userHomeObject.has("bubbles")) {
                                     JSONArray jaBubbles = userHomeObject.optJSONArray("bubbles");
                                     for (int ii = 0; jaBubbles != null && ii < jaBubbles.length(); ii++) {
+                                        if (ForestRequestGate.isStopped()) {
+                                            break;
+                                        }
                                         JSONObject Bombubble = jaBubbles.optJSONObject(ii);
                                         if (Bombubble == null) {
                                             continue;
@@ -532,6 +553,9 @@ final class AntForestEnergy {
                 }
                 List<Long> bubbleIdList = new ArrayList<>();
                 for (int i = 0; i < jaBubbles.length(); i++) {
+                    if (ForestRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject bubble = jaBubbles.optJSONObject(i);
                     if (bubble == null) {
                         continue;
@@ -578,6 +602,9 @@ final class AntForestEnergy {
                 if (!bubbleIdList.isEmpty()) {
                     int estimatedEnergy = 0;
                     for (int i = 0; i < jaBubbles.length(); i++) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject bubble = jaBubbles.optJSONObject(i);
                         if (bubble != null && bubbleIdList.contains(bubble.optLong("id"))
                                 && "AVAILABLE".equals(bubble.optString("collectStatus"))) {
@@ -594,6 +621,9 @@ final class AntForestEnergy {
                     List<Long> batchBubbleIdList = new ArrayList<>();
                     int batchLimit = ForestCollectPolicy.clampBatchSize(ForestCollectThrottle.batchLimit(host.selfId));
                     while (iterator.hasNext()) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         batchBubbleIdList.add(iterator.next());
                         if (batchBubbleIdList.size() >= batchLimit) {
                             collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, batchBubbleIdList)), userName);
@@ -610,6 +640,9 @@ final class AntForestEnergy {
                     }
                 } else {
                     for (Long bubbleId : bubbleIdList) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), userName);
                     }
                 }
@@ -646,6 +679,9 @@ final class AntForestEnergy {
                 return;
             }
             for (int i = 0, len = jaFriendRanking.length(); i < len; i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 if (io.github.daqinshihuang.sesame.model.base.TaskCommon.isForestRestricted()) {
                     break;
                 }
@@ -733,6 +769,9 @@ final class AntForestEnergy {
                 JSONArray giftBoxList = giftBoxInfo.optJSONArray("giftBoxList");
                 if (giftBoxList != null && giftBoxList.length() > 0) {
                     for (int ii = 0; ii < giftBoxList.length(); ii++) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         try {
                             JSONObject giftBox = giftBoxList.optJSONObject(ii);
                             String giftBoxId = giftBox == null ? "" : giftBox.optString("giftBoxId", "");
@@ -751,7 +790,7 @@ final class AntForestEnergy {
                             // 单个礼盒解析/回包异常不影响后续礼盒
                             Log.printStackTrace(t);
                         } finally {
-                            TimeUtil.sleep(500);
+                            ForestRequestGate.pause(500);
                         }
                     }
                 }
@@ -768,6 +807,9 @@ final class AntForestEnergy {
             String userId = userEnergy == null ? UserIdMap.getCurrentUid() : userEnergy.optString("userId");
             if (wateringBubbles != null && wateringBubbles.length() > 0) {
                 for (int j = 0; j < wateringBubbles.length(); j++) {
+                    if (ForestRequestGate.isStopped()) {
+                        break;
+                    }
                     try {
                         JSONObject wateringBubble = wateringBubbles.optJSONObject(j);
                         if (wateringBubble == null
@@ -801,7 +843,7 @@ final class AntForestEnergy {
                         // 单条保护能量数据异常不中断其余记录
                         Log.printStackTrace(t);
                     } finally {
-                        TimeUtil.sleep(500);
+                        ForestRequestGate.pause(500);
                     }
                 }
             }
@@ -849,6 +891,12 @@ final class AntForestEnergy {
                 if (blockForestCollectIfBanned(null)) {
                     return;
                 }
+                String reqMethod = rpcEntity.getRequestMethod();
+                String reqData = rpcEntity.getRequestData();
+                if (!ForestRequestGate.allow(AntForestRpcCall.requestKey(reqMethod, reqData),
+                        AntForestRpcCall.categoryOf(reqMethod, reqData))) {
+                    return;
+                }
                 // 命中风控后按账号整体降档：放慢间隔并叠加抖动，避免固定节拍继续撞同一个频率模型
                 double throttleFactor = ForestCollectThrottle.intervalFactor(host.selfId);
                 synchronized (host.collectEnergyLockLimit) {
@@ -869,7 +917,7 @@ final class AntForestEnergy {
                                     + RandomUtil.nextInt((int) -jitter, (int) jitter);
                             sleep = Math.max(1L, sleep);
                         }
-                        TimeUtil.sleep(sleep);
+                        ForestRequestGate.pause(sleep);
                     }
                     startTime = System.currentTimeMillis();
                     host.collectEnergyLockLimit.setForce(startTime);
@@ -877,6 +925,12 @@ final class AntForestEnergy {
                 // 间隔门控后并发发出收取请求（不再全局串行）：首个封禁回包会置 hasErrorWait，
                 // 后续线程在方法入口 / 这里的二次检查直接退出，仅极少量在途请求可能漏出（与竞品一致）。
                 ApplicationHook.requestObject(rpcEntity, 0, 0);
+                if (rpcEntity.getHasError()) {
+                    ForestRequestGate.recordFailure();
+                } else {
+                    ForestRequestGate.record(rpcEntity.getResponseString());
+                }
+                ForestRequestGate.sleep();
                 if (blockForestCollectIfBanned(rpcEntity.getResponseString())) {
                     return;
                 }
@@ -909,7 +963,7 @@ final class AntForestEnergy {
                         }
                         // L1：只放慢节奏，**不停整模块**。以前这里按「异常等待时间」(默认 60 分钟)
                         // 把森林锁死，一次 1004 就让整段收能量窗口没人收，好友能量全被偷。
-                        TimeUtil.sleep(600 + RandomUtil.delay());
+                        ForestRequestGate.pause(600 + RandomUtil.delay());
                     }
                     if (tryCount < ForestCollectThrottle.retryLimit(host.selfId, host.tryCountInt)) {
                         collectEnergyEntity.setNeedRetry();
@@ -947,7 +1001,7 @@ final class AntForestEnergy {
                                 ? 4500L + RandomUtil.nextInt(0, 3000)
                                 : 2500L + RandomUtil.nextInt(0, 2000);
                         Log.forest("[" + username + "]限流提示[" + resultDesc + "]#冷却" + (coolDown / 1000) + "秒后重试");
-                        TimeUtil.sleep(coolDown);
+                        ForestRequestGate.pause(coolDown);
                     }
                     Log.forest("[" + username + "]" + resultDesc);
                     if (tryCount < ForestCollectThrottle.retryLimit(host.selfId, host.tryCountInt)) {
@@ -968,6 +1022,9 @@ final class AntForestEnergy {
                     List<Long> newBubbleIdList = new ArrayList<>();
                     int collectedBubbles = 0;
                     for (int i = 0; i < jaBubbleLength; i++) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject bubble = jaBubbles.optJSONObject(i);
                         if (bubble == null) {
                             continue;
@@ -1107,7 +1164,7 @@ final class AntForestEnergy {
 
     void updateUsingPropsEndTime() throws JSONException {
         JSONObject joHomePage = new JSONObject(AntForestRpcCall.queryHomePage());
-        TimeUtil.sleep(100);
+        ForestRequestGate.pause(100);
         updateUsingPropsEndTime(joHomePage);
     }
 
@@ -1118,6 +1175,9 @@ final class AntForestEnergy {
                 ja = joHomePage.getJSONArray("usingUserPropsNew");
             }
             for (int i = 0; i < ja.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = ja.getJSONObject(i);
                 AntForestV2.usingProps.put(jo.getString("propGroup"), jo.getLong("endTime"));
             }
@@ -1163,6 +1223,9 @@ final class AntForestEnergy {
                 return;
             }
             for (int i = 0; i < ja.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 // 单个道具结构异常不能中断整轮扫描：逐项兜住，取不到字段按跳过处理
                 try {
                     JSONObject jo = ja.optJSONObject(i);
@@ -1241,11 +1304,14 @@ final class AntForestEnergy {
             }
             int remainBubble = Math.max(0, response.optInt("remainBubble", 0));
             for (int i = 0; i < remainBubble; i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 ja = produceForestEnergy(scene);
                 if (ja.length() == 0 || !harvestForestEnergy(scene, ja)) {
                     return;
                 }
-                TimeUtil.sleep(1000);
+                ForestRequestGate.pause(1000);
             }
         } catch (Throwable th) {
             Log.err(TAG, "queryForestEnergy err:", th);
@@ -1333,9 +1399,8 @@ final class AntForestEnergy {
                 int averageInteger = AntForestV2.offsetTimeMath.getAverageInteger();
                 long readyTime = produceTime - host.advanceTimeInt + averageInteger - host.delayTimeMath.getAverageInteger() - System.currentTimeMillis() + 70;
                 if (readyTime > 0) {
-                    try {
-                        Thread.sleep(readyTime);
-                    } catch (InterruptedException e) {
+                    ForestRequestGate.pause(readyTime);
+                    if (ForestRequestGate.isStopped()) {
                         Log.i("终止[" + userName + "]蹲点收取任务, 任务ID[" + getId() + "]");
                         return;
                     }

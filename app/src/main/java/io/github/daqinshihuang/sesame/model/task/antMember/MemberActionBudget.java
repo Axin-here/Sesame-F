@@ -287,6 +287,27 @@ public final class MemberActionBudget {
     /** 芭芭农场其它（未归类）。 */
     public static final String CAT_ORCHARD_OTHER = "orchard.other";
 
+    /** 蚂蚁森林主页与状态（主页/榜单/动态/配置/主页道具查询）。 */
+    public static final String CAT_FOREST_HOME = "forest.home";
+    /** 蚂蚁森林收能量与偷能量（自己/好友/批量/返能/赠能/保护罩）。 */
+    public static final String CAT_FOREST_COLLECT = "forest.collect";
+    /** 蚂蚁森林任务与领奖（活力值/绿色行动/签到/任务容器）。 */
+    public static final String CAT_FOREST_TASK = "forest.task";
+    /** 蚂蚁森林游戏与能量雨（乐园/能量雨/打地鼠/对战/广告答题）。 */
+    public static final String CAT_FOREST_GAME = "forest.game";
+    /** 蚂蚁森林道具与装扮（道具查询/消费/赠送/装扮）。 */
+    public static final String CAT_FOREST_PROP = "forest.prop";
+    /** 蚂蚁森林合种与好友（合种浇水/真爱合种/换树）。 */
+    public static final String CAT_FOREST_TEAM = "forest.team";
+    /** 蚂蚁森林巡逻与保护地（巡护/保护地前进/换巡逻/动物伙伴）。 */
+    public static final String CAT_FOREST_PATROL = "forest.patrol";
+    /** 蚂蚁森林大富翁（地图/骰子/事件/生物）。 */
+    public static final String CAT_FOREST_MONOPOLY = "forest.monopoly";
+    /** 蚂蚁森林商城与绿色生活（活力值商店/森林集市/绿色行动/绿植浏览）。 */
+    public static final String CAT_FOREST_MALL = "forest.mall";
+    /** 蚂蚁森林其它（未归类）。 */
+    public static final String CAT_FOREST_OTHER = "forest.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -416,6 +437,16 @@ public final class MemberActionBudget {
         m.put(CAT_ORCHARD_AD, 160);
         m.put(CAT_ORCHARD_GAME, 520);
         m.put(CAT_ORCHARD_OTHER, 60);
+        m.put(CAT_FOREST_HOME, 320);
+        m.put(CAT_FOREST_COLLECT, 420);
+        m.put(CAT_FOREST_TASK, 620);
+        m.put(CAT_FOREST_GAME, 460);
+        m.put(CAT_FOREST_PROP, 340);
+        m.put(CAT_FOREST_TEAM, 280);
+        m.put(CAT_FOREST_PATROL, 300);
+        m.put(CAT_FOREST_MONOPOLY, 460);
+        m.put(CAT_FOREST_MALL, 280);
+        m.put(CAT_FOREST_OTHER, 60);
         return m;
     }
 
@@ -799,6 +830,36 @@ public final class MemberActionBudget {
         }
         if (CAT_ORCHARD_OTHER.equals(cat)) {
             return "芭芭农场其它";
+        }
+        if (CAT_FOREST_HOME.equals(cat)) {
+            return "蚂蚁森林主页与状态";
+        }
+        if (CAT_FOREST_COLLECT.equals(cat)) {
+            return "蚂蚁森林收能量与偷能量";
+        }
+        if (CAT_FOREST_TASK.equals(cat)) {
+            return "蚂蚁森林任务与领奖";
+        }
+        if (CAT_FOREST_GAME.equals(cat)) {
+            return "蚂蚁森林游戏与能量雨";
+        }
+        if (CAT_FOREST_PROP.equals(cat)) {
+            return "蚂蚁森林道具与装扮";
+        }
+        if (CAT_FOREST_TEAM.equals(cat)) {
+            return "蚂蚁森林合种与好友";
+        }
+        if (CAT_FOREST_PATROL.equals(cat)) {
+            return "蚂蚁森林巡逻与保护地";
+        }
+        if (CAT_FOREST_MONOPOLY.equals(cat)) {
+            return "蚂蚁森林大富翁";
+        }
+        if (CAT_FOREST_MALL.equals(cat)) {
+            return "蚂蚁森林商城与绿色生活";
+        }
+        if (CAT_FOREST_OTHER.equals(cat)) {
+            return "蚂蚁森林其它";
         }
         return cat;
     }

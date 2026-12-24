@@ -51,6 +51,9 @@ final class AntForestWater {
         }
         Map<String, Integer> friendMap = host.waterFriendList.getValue();
         for (Map.Entry<String, Integer> friendEntry : friendMap.entrySet()) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             String uid = friendEntry.getKey();
             if (host.selfId.equals(uid)) {
                 continue;
@@ -75,7 +78,7 @@ final class AntForestWater {
                         break;
                     }
                     JSONObject jo = responseJo;
-                    TimeUtil.sleep(100);
+                    ForestRequestGate.pause(100);
                     if (MessageUtil.checkResultCode(TAG, jo)) {
                         String bizNo = jo.getString("bizNo");
                         KVNode<Integer, Boolean> waterCountKVNode = returnFriendWater(uid, bizNo, remainCount, waterEnergy);
@@ -113,6 +116,9 @@ final class AntForestWater {
             int energyId = getEnergyId(waterEnergy);
             label:
             for (int waterCount = 1; waterCount <= count; waterCount++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 s = AntForestRpcCall.transferEnergy(userId, bizNo, energyId, host.waterFriendEnergySendChat.getValue() ? "Y" : "N");
                 jo = new JSONObject(s);
                 String restrictDesc = jo.optString("resultDesc");
@@ -121,7 +127,7 @@ final class AntForestWater {
                     io.github.daqinshihuang.sesame.model.base.TaskCommon.checkForestRestrict(restrictDesc);
                     break;
                 }
-                TimeUtil.sleep(1500);
+                ForestRequestGate.pause(1500);
 
                 String resultCode = jo.optString("resultCode", "");
                 if (resultCode.isEmpty()) {
@@ -197,6 +203,9 @@ final class AntForestWater {
         boolean reSet = true;
         Map<String, Integer> friendMap = host.waterFriendList.getValue();
         for (Map.Entry<String, Integer> friendEntry : friendMap.entrySet()) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             String uid = friendEntry.getKey();
             if (host.selfId.equals(uid)) {
                 continue;
@@ -211,6 +220,9 @@ final class AntForestWater {
         }
         if (reSet) {
             for (Map.Entry<String, Integer> friendEntry : friendMap.entrySet()) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 String uid = friendEntry.getKey();
                 if (host.selfId.equals(uid)) {
                     continue;

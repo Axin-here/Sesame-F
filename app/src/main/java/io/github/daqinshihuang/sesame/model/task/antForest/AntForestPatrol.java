@@ -164,6 +164,9 @@ public final class AntForestPatrol {
                     JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
                     if (taskInfoList != null) {
                         for (int i = 0; i < taskInfoList.length(); i++) {
+                            if (ForestRequestGate.isStopped()) {
+                                break;
+                            }
                             JSONObject task = taskInfoList.optJSONObject(i);
                             JSONObject base = task == null ? null : task.optJSONObject("taskBaseInfo");
                             if (base == null) {
@@ -194,12 +197,15 @@ public final class AntForestPatrol {
             String lastState = null;
             th:
             do {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 if (++loopCount > MAX_PATROL_ROUNDS) {
                     Log.i(TAG, "巡护⚖️循环超过上限，本轮停止");
                     break;
                 }
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryUserPatrol());
-                TimeUtil.sleep(500);
+                ForestRequestGate.pause(500);
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     return;
                 }
@@ -217,13 +223,16 @@ public final class AntForestPatrol {
                     lastState = state;
                 }
                 JSONObject resData = new JSONObject(AntForestRpcCall.queryMyPatrolRecord());
-                TimeUtil.sleep(500);
+                ForestRequestGate.pause(500);
                 if (resData.optBoolean("canSwitch")) {
                     JSONArray records = resData.optJSONArray("records");
                     if (records == null) {
                         break;
                     }
                     for (int i = 0; i < records.length(); i++) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject record = records.optJSONObject(i);
                         if (record == null) {
                             continue;
@@ -237,7 +246,7 @@ public final class AntForestPatrol {
                                 JSONObject patrolConfig = record.getJSONObject("patrolConfig");
                                 String patrolId = patrolConfig.getString("patrolId");
                                 resData = new JSONObject(AntForestRpcCall.switchUserPatrol(patrolId));
-                                TimeUtil.sleep(500);
+                                ForestRequestGate.pause(500);
                                 if (MessageUtil.checkResultCode(TAG, resData)) {
                                     Log.i("巡护⚖️-切换地图至" + patrolId);
                                     continue th;
@@ -262,7 +271,7 @@ public final class AntForestPatrol {
                 if ("STANDING".equals(currentStatus)) {
                     if (leftChance > 0) {
                         jo = new JSONObject(AntForestRpcCall.patrolGo(currentNode, patrolId));
-                        TimeUtil.sleep(500);
+                        ForestRequestGate.pause(500);
                         // 节点已被推进（含服务端回放）：同一节点再发只会得到同样的应答，
                         // 重试既推进不了，还会被误判成限流，直接结束本轮、下次重新拉状态
                         if (PATROL_NODE_CHANGED.equals(jo.optString("resultCode"))) {
@@ -273,7 +282,7 @@ public final class AntForestPatrol {
                         continue;
                     } else if (leftStep >= 2000 && usedStep < 10000) {
                         jo = new JSONObject(AntForestRpcCall.exchangePatrolChance(leftStep));
-                        TimeUtil.sleep(300);
+                        ForestRequestGate.pause(300);
                         if (MessageUtil.checkResultCode(TAG, jo)) {
                             int addedChance = jo.optInt("addedChance", 0);
                             Log.forest("步数兑换⚖️[巡护次数*" + addedChance + "]");
@@ -299,6 +308,9 @@ public final class AntForestPatrol {
             int unchanged = 0;
             String current = s;
             do {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 if (++loopCount > MAX_PATROL_STEPS) {
                     Log.i(TAG, "巡护⚖️前行次数超过上限，本轮停止");
                     return;
@@ -348,7 +360,7 @@ public final class AntForestPatrol {
                 JSONObject materialInfo = events.getJSONObject("materialInfo");
                 String materialType = materialInfo.optString("materialType", "image");
                 current = AntForestRpcCall.patrolKeepGoing(currentNode, patrolId, materialType);
-                TimeUtil.sleep(100);
+                ForestRequestGate.pause(100);
             } while (true);
         } catch (Throwable t) {
             Log.err(TAG, "patrolKeepGoing err:", t);
@@ -369,6 +381,9 @@ public final class AntForestPatrol {
             // 故自行跟踪当前已切到的区域，只要与目标不一致就重新切换，避免原地重复巡护
             String activeRegion = "";
             for (int i = 0; i < regionList.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject r = regionList.optJSONObject(i);
                 if (r != null && r.optBoolean("currentRegion", false)) {
                     activeRegion = r.optString("regionCode");
@@ -376,6 +391,9 @@ public final class AntForestPatrol {
                 }
             }
             for (int i = 0; i < regionList.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject region = regionList.optJSONObject(i);
                 if (region == null) {
                     continue;
@@ -457,6 +475,9 @@ public final class AntForestPatrol {
 
             Set<String> confirmedEvents = new HashSet<>();
             while (!Thread.currentThread().isInterrupted()) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject event = pendingEvent;
                 if (event != null && event.optBoolean("needConfirm")) {
                     String eventId = event.optString("eventId");
@@ -531,7 +552,7 @@ public final class AntForestPatrol {
                 }
                 tasksMayHaveChanged = true;
                 Log.forest("新版保护地🌲掷骰[" + roll.optInt("diceNumber") + "]剩余" + roll.optInt("totalDiceCount") + "次");
-                TimeUtil.sleep(500);
+                ForestRequestGate.pause(500);
                 state = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
                 if (!MessageUtil.checkResultCode(TAG, state)) {
                     return;
@@ -556,6 +577,9 @@ public final class AntForestPatrol {
             String projectId = "";
             String mapCode = regionCode;
             for (int i = 0; i < mapList.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject map = mapList.optJSONObject(i);
                 if (map == null) {
                     continue;
@@ -694,6 +718,9 @@ public final class AntForestPatrol {
             String lastSnapshot = null;
             int sameSnapshot = 0;
             for (int round = 0; round < MAX_MONOPOLY_TASK_ROUNDS; round++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = monopolyResponse(AntForestRpcCall.listMonopolyTasks(regionCode, sceneCode));
                 if (!MessageUtil.checkSuccess(TAG, jo)) {
                     return changed;
@@ -705,6 +732,9 @@ public final class AntForestPatrol {
                 }
                 boolean acted = false;
                 for (int i = 0; i < taskInfoList.length() && !acted; i++) {
+                    if (ForestRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject task = taskInfoList.optJSONObject(i);
                     JSONObject base = task == null ? null : task.optJSONObject("taskBaseInfo");
                     // 用任务自带的真实 sceneCode 做完成/领奖(服务端按 regionCode 返回,sceneCode 以任务为准)
@@ -835,7 +865,7 @@ public final class AntForestPatrol {
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Log.record("新保护地🌲访问保护地页面[" + title + "]#projectId=" + projectId);
             }
-            TimeUtil.sleep(500);
+            ForestRequestGate.pause(500);
         } catch (Throwable t) {
             Log.err(TAG, "monopolyVisitProtectExchange err:", t);
         }
@@ -866,7 +896,7 @@ public final class AntForestPatrol {
                 Log.record("新版保护地🌲任务[" + title + "]下发时长异常(" + seconds + "s)，跳过");
                 return false;
             }
-            TimeUtil.sleep(TimeUnit.SECONDS.toMillis(seconds));
+            ForestRequestGate.pause(TimeUnit.SECONDS.toMillis(seconds));
             // 交易/履约类：不申报（伪申报会被服务端判风险），直接交自动黑名单
             if (TaskAlternative.isTransactionTask(taskType)) {
                 // 底线：交易/支付类一次即永久拉黑，绝不伪造
@@ -979,6 +1009,9 @@ public final class AntForestPatrol {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             for (int i = 0; i < taskInfoList.length(); i++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject task = taskInfoList.optJSONObject(i);
                 JSONObject base = task == null ? null : task.optJSONObject("taskBaseInfo");
                 if (base == null || !taskType.equals(base.optString("taskType"))) {
@@ -1117,6 +1150,9 @@ public final class AntForestPatrol {
         List<JSONObject> candidates = new ArrayList<>();
         boolean allHasEnergy = true;
         for (int i = 0; i < creatureList.length(); i++) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             JSONObject creature = creatureList.optJSONObject(i);
             if (creature == null || !isMonopolyCreatureIdle(creature)) {
                 continue;
@@ -1135,6 +1171,9 @@ public final class AntForestPatrol {
         }
         JSONObject selected = candidates.get(0);
         for (JSONObject candidate : candidates) {
+            if (ForestRequestGate.isStopped()) {
+                break;
+            }
             if (candidate.optInt("initialRobEnergy") > selected.optInt("initialRobEnergy")) {
                 selected = candidate;
             }
@@ -1183,6 +1222,9 @@ public final class AntForestPatrol {
             JSONObject animalProp = null;
             String nextCursor = null;
             for (int page = 0; page < 20; page++) {
+                if (ForestRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryAnimalPropList(nextCursor));
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
                     break;
@@ -1190,6 +1232,9 @@ public final class AntForestPatrol {
                 JSONArray animalProps = jo.optJSONArray("animalProps");
                 if (animalProps != null) {
                     for (int i = 0; i < animalProps.length(); i++) {
+                        if (ForestRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject prop = animalProps.optJSONObject(i);
                         if (prop == null) {
                             continue;
