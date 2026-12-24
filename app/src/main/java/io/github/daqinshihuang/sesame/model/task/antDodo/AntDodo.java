@@ -82,7 +82,9 @@ public class AntDodo extends ModelTask {
 
             @Override
             public void write(String content) {
-                FileUtil.write2File(content, file);
+                if (!FileUtil.write2File(content, file)) {
+                    Log.record("神奇物种⚠️礼包预算缓存写入失败，本轮按剩余额度继续");
+                }
             }
         };
         giftBudgetUid = safeUid;
@@ -494,7 +496,9 @@ public class AntDodo extends ModelTask {
                 if (parsed > 0) {
                     lastKnownEndDateTime = parsed;
                     lastKnownEndDateUid = safeUid;
-                    FileUtil.write2File(String.valueOf(parsed), endDateFile(safeUid));
+                    if (!FileUtil.write2File(String.valueOf(parsed), endDateFile(safeUid))) {
+                        Log.record("神奇物种⚠️结束日期缓存写入失败，下次启动重新查询");
+                    }
                     return parsed;
                 }
             }

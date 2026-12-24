@@ -551,7 +551,9 @@ public class ProtectEcology extends ModelTask {
 
             @Override
             public void write(String json) {
-                FileUtil.write2File(json, file);
+                if (!FileUtil.write2File(json, file)) {
+                    Log.record("生态保护⚠️每日额度缓存写入失败，下次启动按已用满处理");
+                }
             }
         };
         quotaUid = safeUid;
