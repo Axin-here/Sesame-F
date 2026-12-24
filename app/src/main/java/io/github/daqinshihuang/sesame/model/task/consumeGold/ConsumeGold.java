@@ -62,25 +62,33 @@ public class ConsumeGold extends ModelTask {
         riskBlocked = false;
         riskLogged = false;
         try {
+            // 本轮闸门：每日预算 + 单轮请求预算 + 同 key 尝试上限 + 连续失败熔断
+            ConsumeGoldRequestGate.beginRound();
             signinCalendar();
-            if (!riskBlocked) {
-                taskV2Index("CG_TASK_LIST", 1);
+            if (riskBlocked || checkStopped("签到")) {
+                return;
             }
-            if (!riskBlocked) {
-                taskV2Index("HOME_NAVIGATION", 1);
+            taskV2Index("CG_TASK_LIST", 1);
+            if (riskBlocked || checkStopped("任务列表")) {
+                return;
             }
-            if (!riskBlocked) {
-                taskV2Index("CG_SIGNIN_AD_FEEDS", 1);
+            taskV2Index("HOME_NAVIGATION", 1);
+            if (riskBlocked || checkStopped("首页导航任务")) {
+                return;
             }
-            if (!riskBlocked) {
-                taskV2Index("SURPRISE_TASK", 1);
+            taskV2Index("CG_SIGNIN_AD_FEEDS", 1);
+            if (riskBlocked || checkStopped("签到广告任务")) {
+                return;
             }
-            if (!riskBlocked) {
-                taskV2Index("CG_BROWSER_AD_FEEDS", 1);
+            taskV2Index("SURPRISE_TASK", 1);
+            if (riskBlocked || checkStopped("惊喜任务")) {
+                return;
             }
-            if (!riskBlocked) {
-                consumeGoldIndex();
+            taskV2Index("CG_BROWSER_AD_FEEDS", 1);
+            if (riskBlocked || checkStopped("浏览广告任务")) {
+                return;
             }
+            consumeGoldIndex();
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
         } finally {
@@ -88,6 +96,15 @@ public class ConsumeGold extends ModelTask {
             long delay = riskBlocked ? RISK_RETRY_DELAY_MS : RUN_INTERVAL_MS;
             RuntimeInfo.getInstance().put("consumeGold", System.currentTimeMillis() + delay - RUN_INTERVAL_MS);
         }
+    }
+
+    /** 熔断后记录并停止后续步骤，避免风控/繁忙/上限下仍按轮次继续打。 */
+    private static boolean checkStopped(String stage) {
+        if (!ConsumeGoldRequestGate.isStopped()) {
+            return false;
+        }
+        Log.record("消费金⏹️" + stage + "提前结束：" + ConsumeGoldRequestGate.stopDetail());
+        return true;
     }
 
     /**
@@ -133,6 +150,9 @@ public class ConsumeGold extends ModelTask {
                     return;
                 }
                 for (int i = 0; i < taskList.length(); i++) {
+                    if (ConsumeGoldRequestGate.isStopped()) {
+                        break;
+                    }
                     jo = taskList.getJSONObject(i);
                     JSONObject extInfo = jo.getJSONObject("extInfo");
                     String taskStatus = extInfo.getString("taskStatus");
@@ -142,14 +162,14 @@ public class ConsumeGold extends ModelTask {
                         taskV2TriggerReceive(taskId, title);
                     } else if ("NONE_SIGNUP".equals(taskStatus)) {
                         taskV2TriggerSignUp(taskId);
-                        Thread.sleep(1000L);
+                        ConsumeGoldRequestGate.pause(1000L);
                         taskV2TriggerSend(taskId);
                         doubleCheck = true;
                     } else if ("SIGNUP_COMPLETE".equals(taskStatus)) {
                         taskV2TriggerSend(taskId);
                         doubleCheck = true;
                     }
-                    if (riskBlocked) {
+                    if (riskBlocked || ConsumeGoldRequestGate.isStopped()) {
                         return;
                     }
                 }
@@ -232,6 +252,9 @@ public class ConsumeGold extends ModelTask {
             }
             int loop = Math.min(tokenLeftAmount, MAX_PROMO_LOOP);
             for (int j = 0; j < loop; j++) {
+                if (ConsumeGoldRequestGate.isStopped()) {
+                    break;
+                }
                 jo = new JSONObject(ConsumeGoldRpcCall.promoTrigger());
                 if (jo.optBoolean("success")) {
                     JSONObject homePromoPrizeInfoDTO = jo.getJSONObject("homePromoPrizeInfoDTO");

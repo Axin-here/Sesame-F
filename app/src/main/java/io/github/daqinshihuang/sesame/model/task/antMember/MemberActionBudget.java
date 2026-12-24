@@ -392,6 +392,27 @@ public final class MemberActionBudget {
     /** 小镇其它（未归类）。 */
     public static final String CAT_TOWN_OTHER = "town.other";
 
+    /** 消费金首页信息（消费金 index）。 */
+    public static final String CAT_CG_INDEX = "cg.index";
+    /** 消费金任务列表（taskV2.index）。 */
+    public static final String CAT_CG_TASK = "cg.task";
+    /** 消费金任务报名（taskV2.trigger / SIGN_UP）。 */
+    public static final String CAT_CG_SIGNUP = "cg.signup";
+    /** 消费金任务提交（taskV2.trigger / SEND）。 */
+    public static final String CAT_CG_SEND = "cg.send";
+    /** 消费金任务领奖（taskV2.trigger / RECEIVE）。 */
+    public static final String CAT_CG_RECEIVE = "cg.receive";
+    /** 消费金签到日历查询（task.signin.calendar）。 */
+    public static final String CAT_CG_SIGN = "cg.sign";
+    /** 消费金签到开箱（task.openBoxAward）。 */
+    public static final String CAT_CG_BOX = "cg.box";
+    /** 消费金投币抽奖（index.promo.trigger）。 */
+    public static final String CAT_CG_PROMO = "cg.promo";
+    /** 消费金广告回执（send.promo.advertisement）。 */
+    public static final String CAT_CG_ADS = "cg.ads";
+    /** 消费金其它（未归类）。 */
+    public static final String CAT_CG_OTHER = "cg.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -571,6 +592,16 @@ public final class MemberActionBudget {
         m.put(CAT_TOWN_CROWD, 30);
         m.put(CAT_TOWN_CONFIG, 30);
         m.put(CAT_TOWN_OTHER, 60);
+        m.put(CAT_CG_INDEX, 60);
+        m.put(CAT_CG_TASK, 120);
+        m.put(CAT_CG_SIGNUP, 120);
+        m.put(CAT_CG_SEND, 120);
+        m.put(CAT_CG_RECEIVE, 120);
+        m.put(CAT_CG_SIGN, 60);
+        m.put(CAT_CG_BOX, 30);
+        m.put(CAT_CG_PROMO, 60);
+        m.put(CAT_CG_ADS, 120);
+        m.put(CAT_CG_OTHER, 30);
         return m;
     }
 
@@ -1104,6 +1135,36 @@ public final class MemberActionBudget {
         }
         if (CAT_TOWN_OTHER.equals(cat)) {
             return "小镇其它";
+        }
+        if (CAT_CG_INDEX.equals(cat)) {
+            return "消费金首页信息";
+        }
+        if (CAT_CG_TASK.equals(cat)) {
+            return "消费金任务列表";
+        }
+        if (CAT_CG_SIGNUP.equals(cat)) {
+            return "消费金任务报名";
+        }
+        if (CAT_CG_SEND.equals(cat)) {
+            return "消费金任务提交";
+        }
+        if (CAT_CG_RECEIVE.equals(cat)) {
+            return "消费金任务领奖";
+        }
+        if (CAT_CG_SIGN.equals(cat)) {
+            return "消费金签到日历";
+        }
+        if (CAT_CG_BOX.equals(cat)) {
+            return "消费金签到开箱";
+        }
+        if (CAT_CG_PROMO.equals(cat)) {
+            return "消费金投币抽奖";
+        }
+        if (CAT_CG_ADS.equals(cat)) {
+            return "消费金广告回执";
+        }
+        if (CAT_CG_OTHER.equals(cat)) {
+            return "消费金其它";
         }
         return cat;
     }
