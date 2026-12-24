@@ -64,6 +64,40 @@ public final class MemberActionBudget {
     public static final String CAT_EXPRESS_TASK = "express.task";
     /** 游戏中心会员场景宝箱领取。 */
     public static final String CAT_GAME_PRIZE = "game.prize";
+    /** 芝麻炼金每日签到（查询 + 提交）。 */
+    public static final String CAT_ALCHEMY_SIGN = "alchemy.sign";
+    /** 芝麻炼金只读查询（主页 / 限时任务 / 入口列表 / 可用道具）。 */
+    public static final String CAT_ALCHEMY_QUERY = "alchemy.query";
+    /** 芝麻炼金写动作（炼金 / 使用道具 / 领取阶段奖励 / 限时补贴提交）。 */
+    public static final String CAT_ALCHEMY_ACTION = "alchemy.action";
+    /** 芝麻积分主页宝箱（查询 + 开启）。 */
+    public static final String CAT_POINT_BOX = "point.box";
+    /** 炼金金豆夺宝 index 查询（含小游戏回查轮询）。 */
+    public static final String CAT_BEAN_INDEX = "bean.index";
+    /** 炼金金豆每日签到。 */
+    public static final String CAT_BEAN_SIGN = "bean.sign";
+    /** 炼金金豆任务 finish / receive。 */
+    public static final String CAT_BEAN_TASK = "bean.task";
+    /** 芝麻粒换金豆。 */
+    public static final String CAT_BEAN_EXCHANGE = "bean.exchange";
+    /** 游戏中心签到（查询 + 签到）。 */
+    public static final String CAT_GAME_SIGN = "game.sign";
+    /** 游戏中心乐豆（查询 + 一键领取）。 */
+    public static final String CAT_GAME_POINT_BALL = "game.pointball";
+    /** 游戏中心赚现金任务轮询（home + taskList + 曝光上报）。 */
+    public static final String CAT_GAME_P2E_POLL = "game.p2e.poll";
+    /** 游戏中心赚现金任务动作（报名 / 完成 / 领取 / 浮球 / 厂商上报）。 */
+    public static final String CAT_GAME_P2E_ACT = "game.p2e.act";
+    /** 游戏中心赚现金签到。 */
+    public static final String CAT_GAME_P2E_SIGN = "game.p2e.sign";
+    /** 游戏中心赚现金抽金币。 */
+    public static final String CAT_GAME_P2E_DRAW = "game.p2e.draw";
+    /** 游戏中心零点赚现金提现（查询 / 提交 / 回查）。 */
+    public static final String CAT_GAME_CASH = "game.cash";
+    /** 小游戏厂商进度上报（游戏中心 / 金豆夺宝 / 农场金豆共用 Reporter）。 */
+    public static final String CAT_GAME_MINIGAME = "game.minigame";
+    /** 游戏中心赚现金曝光任务上报。 */
+    public static final String CAT_GAME_EXPOSED = "game.exposed";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -84,6 +118,23 @@ public final class MemberActionBudget {
         m.put(CAT_SESAME_SIGN, 1);
         m.put(CAT_EXPRESS_TASK, 12);
         m.put(CAT_GAME_PRIZE, 1);
+        m.put(CAT_ALCHEMY_SIGN, 2);
+        m.put(CAT_ALCHEMY_QUERY, 20);
+        m.put(CAT_ALCHEMY_ACTION, 30);
+        m.put(CAT_POINT_BOX, 4);
+        m.put(CAT_BEAN_INDEX, 30);
+        m.put(CAT_BEAN_SIGN, 2);
+        m.put(CAT_BEAN_TASK, 20);
+        m.put(CAT_BEAN_EXCHANGE, 3);
+        m.put(CAT_GAME_SIGN, 4);
+        m.put(CAT_GAME_POINT_BALL, 4);
+        m.put(CAT_GAME_P2E_POLL, 60);
+        m.put(CAT_GAME_P2E_ACT, 80);
+        m.put(CAT_GAME_P2E_SIGN, 4);
+        m.put(CAT_GAME_P2E_DRAW, 4);
+        m.put(CAT_GAME_CASH, 12);
+        m.put(CAT_GAME_MINIGAME, 80);
+        m.put(CAT_GAME_EXPOSED, 24);
         return m;
     }
 
@@ -137,6 +188,57 @@ public final class MemberActionBudget {
         }
         if (CAT_GAME_PRIZE.equals(cat)) {
             return "游戏中心宝箱";
+        }
+        if (CAT_ALCHEMY_SIGN.equals(cat)) {
+            return "芝麻炼金签到";
+        }
+        if (CAT_ALCHEMY_QUERY.equals(cat)) {
+            return "芝麻炼金查询";
+        }
+        if (CAT_ALCHEMY_ACTION.equals(cat)) {
+            return "芝麻炼金动作";
+        }
+        if (CAT_POINT_BOX.equals(cat)) {
+            return "芝麻积分宝箱";
+        }
+        if (CAT_BEAN_INDEX.equals(cat)) {
+            return "金豆夺宝查询";
+        }
+        if (CAT_BEAN_SIGN.equals(cat)) {
+            return "金豆夺宝签到";
+        }
+        if (CAT_BEAN_TASK.equals(cat)) {
+            return "金豆夺宝任务";
+        }
+        if (CAT_BEAN_EXCHANGE.equals(cat)) {
+            return "芝麻粒换金豆";
+        }
+        if (CAT_GAME_SIGN.equals(cat)) {
+            return "游戏中心签到";
+        }
+        if (CAT_GAME_POINT_BALL.equals(cat)) {
+            return "游戏中心乐豆";
+        }
+        if (CAT_GAME_P2E_POLL.equals(cat)) {
+            return "游戏中心赚现金轮询";
+        }
+        if (CAT_GAME_P2E_ACT.equals(cat)) {
+            return "游戏中心赚现金动作";
+        }
+        if (CAT_GAME_P2E_SIGN.equals(cat)) {
+            return "游戏中心赚现金签到";
+        }
+        if (CAT_GAME_P2E_DRAW.equals(cat)) {
+            return "游戏中心抽金币";
+        }
+        if (CAT_GAME_CASH.equals(cat)) {
+            return "游戏中心赚现金提现";
+        }
+        if (CAT_GAME_MINIGAME.equals(cat)) {
+            return "小游戏厂商上报";
+        }
+        if (CAT_GAME_EXPOSED.equals(cat)) {
+            return "游戏中心曝光上报";
         }
         return cat;
     }
