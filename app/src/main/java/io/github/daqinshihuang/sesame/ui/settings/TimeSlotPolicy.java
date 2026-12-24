@@ -63,9 +63,13 @@ public final class TimeSlotPolicy {
         return hasStart && hasEnd ? start.trim() + "-" + end.trim() : "";
     }
 
-    /** 时间窗口的展示摘要：起止都填写显示区间，否则显示调用方给的占位文案。 */
+    /** 时间窗口的展示摘要：已选一端时也显示，避免时间盘选择后看起来没有变化。 */
     public static String windowSummary(String start, String end, String emptyLabel) {
-        if (windowValue(start, end).isEmpty()) return emptyLabel;
+        boolean hasStart = start != null && !start.trim().isEmpty();
+        boolean hasEnd = end != null && !end.trim().isEmpty();
+        if (!hasStart && !hasEnd) return emptyLabel;
+        if (!hasStart) return "未设置 - " + end.trim();
+        if (!hasEnd) return start.trim() + " - 未设置";
         return start.trim() + " - " + end.trim();
     }
 }

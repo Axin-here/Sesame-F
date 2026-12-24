@@ -31,7 +31,7 @@ public final class TimeFieldPolicy {
         if (!hinted) return false;
         if (values == null || values.isEmpty()) return true;
         for (String value : values) {
-            if (value == null || !looksLikeTime(value)) return false;
+            if (value == null || (!looksLikeTime(value) && !looksLikeTimeRange(value))) return false;
         }
         return true;
     }
@@ -86,10 +86,23 @@ public final class TimeFieldPolicy {
         return false;
     }
 
+    /** 判断 HHmm-HHmm / HH:mm-HH:mm 时间段。 */
+    public static boolean looksLikeTimeRange(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim();
+        int separator = s.indexOf('-');
+        if (separator <= 0 || separator >= s.length() - 1 || s.indexOf('-', separator + 1) >= 0) return false;
+        return looksLikeTime(s.substring(0, separator)) && looksLikeTime(s.substring(separator + 1));
+    }
+
     /** 展示用：统一格式化成 HHmm（HHmmss 保留秒），无法识别的原样返回 */
     public static String formatTime(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
+        if (looksLikeTimeRange(s)) {
+            int separator = s.indexOf('-');
+            return formatTime(s.substring(0, separator)) + "-" + formatTime(s.substring(separator + 1));
+        }
         if (!looksLikeTime(s)) return raw;
         String digits = s.replace(":", "");
         if (digits.length() <= 2) {

@@ -261,6 +261,19 @@ private val TIME_WINDOW_CODES = setOf("accountSwitchLockWindow", "allowRunTime",
 /** 导出序号 key 按天一个，保留最近若干个历史日期即可，避免 SharedPreferences 无限增长 */
 private const val EXPORT_SEQUENCE_RETENTION = 5
 
+private fun showTimeRangePicker(
+    context: Context,
+    start: String,
+    end: String,
+    onPicked: (String) -> Unit
+) {
+    showTimePicker(context, start) { pickedStart ->
+        showTimePicker(context, end) { pickedEnd ->
+            onPicked("$pickedStart-$pickedEnd")
+        }
+    }
+}
+
 private fun showTimePicker(context: Context, initial: String, onPicked: (String) -> Unit) {
     val now = Calendar.getInstance()
     val fallback = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
@@ -288,10 +301,20 @@ private fun TimeListEditor(
                     color = MiuixTheme.colorScheme.onBackground
                 )
                 TextButton(text = "修改", onClick = {
-                    // 已有时间直接原地改，不用删了重加
-                    showTimePicker(context, time) { picked ->
-                        val updated = TimeFieldPolicy.replaceAt(times, index, picked)
-                        if (updated !== times) onChange(updated)
+                    // 时间段连续打开起止两个时间盘，单个时间点仍只打开一次。
+                    if (TimeFieldPolicy.looksLikeTimeRange(time)) {
+                        val separator = time.indexOf('-')
+                        showTimeRangePicker(
+                            context, time.substring(0, separator), time.substring(separator + 1)
+                        ) { picked ->
+                            val updated = TimeFieldPolicy.replaceAt(times, index, picked)
+                            if (updated !== times) onChange(updated)
+                        }
+                    } else {
+                        showTimePicker(context, time) { picked ->
+                            val updated = TimeFieldPolicy.replaceAt(times, index, picked)
+                            if (updated !== times) onChange(updated)
+                        }
                     }
                 })
                 TextButton(text = "删除", onClick = {
@@ -1062,8 +1085,12 @@ private fun FieldItemBody(
                         start = newStart
                         end = newEnd
                         val value = TimeSlotPolicy.windowValue(newStart, newEnd)
-                        if (globalField != null) applyGlobal(value) else field.setObjectValue(value)
-                        onFieldChanged?.invoke()
+                        // 时间段需要起止两端才能写入配置。只选一端时保留 Compose 状态，
+                        // 不触发页面刷新，否则空配置会把刚选中的时间清掉。
+                        if (value.isNotEmpty()) {
+                            if (globalField != null) applyGlobal(value) else field.setObjectValue(value)
+                            onFieldChanged?.invoke()
+                        }
                     }
                 )
             }
