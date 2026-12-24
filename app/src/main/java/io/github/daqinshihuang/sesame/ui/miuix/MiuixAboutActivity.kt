@@ -40,6 +40,8 @@ import androidx.compose.ui.window.Dialog
 import io.github.daqinshihuang.sesame.R
 import io.github.daqinshihuang.sesame.data.Agreement
 import io.github.daqinshihuang.sesame.data.ViewAppInfo
+import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SystemSettingsPolicy
 import io.github.daqinshihuang.sesame.ui.settings.UpdateCheckPolicy
 import io.github.daqinshihuang.sesame.update.AppUpdateManager
 import io.github.daqinshihuang.sesame.update.UpdateChannel
@@ -136,7 +138,12 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                 ArrowPreference(
                     title = "使用说明",
                     summary = "快速开始、界面与记录、功能描述、配置说明、更新日志与项目参与",
-                    onClick = { activity.startActivity(Intent(activity, MiuixUserGuideActivity::class.java)) }
+                    onClick = {
+                        val started = SettingsFunctionPolicy.safeStart(Runnable {
+                            activity.startActivity(Intent(activity, MiuixUserGuideActivity::class.java))
+                        })
+                        if (!started) ToastUtil.show(activity, SettingsFunctionPolicy.activityStartFailedText())
+                    }
                 )
                 ArrowPreference(
                     title = "QQ 交流群",
@@ -209,6 +216,12 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                                         updateChannel = channel
                                         AppUpdateManager.setUpdateChannel(activity, channel)
                                         hasUpdateState.value = false
+                                        ToastUtil.show(activity, SystemSettingsPolicy.updateChannelSwitchedText(
+                                            when (channel) {
+                                                UpdateChannel.STABLE -> "稳定版"
+                                                UpdateChannel.BETA -> "测试版"
+                                            }
+                                        ))
                                     }
                                 }
                             )
@@ -250,7 +263,13 @@ private fun joinQQGroup(activity: MiuixBaseActivity) {
 private fun copyGroupNumberAndOpenQQ(activity: MiuixBaseActivity) {
     val clipboard = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as? android.content.ClipboardManager
-    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ群号", QQ_GROUP_NUMBER))
+    // 剪贴板可能不可用（部分 ROM 后台限制）：写入失败时明确提示手动搜索，不再误报「已复制」
+    val copied = try {
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ群号", QQ_GROUP_NUMBER))
+        clipboard != null
+    } catch (e: Exception) {
+        false
+    }
     val launched = try {
         val intent = activity.packageManager.getLaunchIntentForPackage("com.tencent.mobileqq")
         if (intent != null) {
@@ -265,7 +284,10 @@ private fun copyGroupNumberAndOpenQQ(activity: MiuixBaseActivity) {
     }
     ToastUtil.show(
         activity,
-        if (launched) "群号 $QQ_GROUP_NUMBER 已复制，请在 QQ 中搜索加群"
-        else "未安装 QQ，群号 $QQ_GROUP_NUMBER 已复制"
+        when {
+            !copied -> SystemSettingsPolicy.clipboardUnavailableText(QQ_GROUP_NUMBER)
+            launched -> "群号 $QQ_GROUP_NUMBER 已复制，请在 QQ 中搜索加群"
+            else -> "未安装 QQ，群号 $QQ_GROUP_NUMBER 已复制"
+        }
     )
 }

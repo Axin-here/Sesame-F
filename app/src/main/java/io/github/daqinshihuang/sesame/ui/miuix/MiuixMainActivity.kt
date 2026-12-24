@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.ui.miuix
 
 import kotlinx.coroutines.Dispatchers
 import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SystemSettingsPolicy
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -563,22 +564,28 @@ class MiuixMainActivity : MiuixBaseActivity() {
         }
     }
 
-    /** 模块与宿主的通知权限分别由系统管理；直达失败时退回对应应用详情页。 */
-    fun openNotificationSettings(targetPackage: String) {
+    /** 打开通知设置：包名非法直接拒绝；直达失败退回应用详情页，两者都失败给出明确提示。 */
+    fun openNotificationSettings(targetPackage: String): Boolean {
+        if (!SystemSettingsPolicy.isValidPackage(targetPackage)) {
+            ToastUtil.show(this, SystemSettingsPolicy.notificationInvalidText())
+            return false
+        }
         try {
             // 直达 Intent 不附 data，避免部分 ROM 因 data 与过滤器不匹配而找不到页面
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, targetPackage)
             })
-            return
+            return true
         } catch (_: Throwable) {
         }
         try {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$targetPackage")
             })
+            return true
         } catch (_: Throwable) {
-            ToastUtil.show(this, "未找到通知设置，请在系统应用设置中手动打开")
+            ToastUtil.show(this, SystemSettingsPolicy.notificationOpenFailedText())
+            return false
         }
     }
 
@@ -591,20 +598,14 @@ class MiuixMainActivity : MiuixBaseActivity() {
         }
     }
 
+    /** 读取桌面图标隐藏状态：组件查询异常时保守按未隐藏处理，避免设置页直接崩掉。 */
     fun isIconHidden(): Boolean {
         val alias = ComponentName(this, "io.github.daqinshihuang.sesame.ui.MainActivityAlias")
-        return packageManager.getComponentEnabledSetting(alias) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-    }
-
-    fun toggleHideIcon() {
-        val alias = ComponentName(this, "io.github.daqinshihuang.sesame.ui.MainActivityAlias")
-        val state = packageManager.getComponentEnabledSetting(alias)
-        val newState = if (state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        } else {
-            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        return try {
+            packageManager.getComponentEnabledSetting(alias) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        } catch (_: Throwable) {
+            false
         }
-        packageManager.setComponentEnabledSetting(alias, newState, PackageManager.DONT_KILL_APP)
     }
 
     /** 按目标状态设置桌面图标可见性，并回读组件状态确认系统真的生效 */
@@ -1290,11 +1291,18 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             valueRange = 1f..30f,
             onValueChange = { keepDays = it },
             onValueChangeFinished = {
-                val value = keepDays.roundToInt().coerceIn(1, 30)
+                val value = SystemSettingsPolicy.clampKeepDays(keepDays.roundToInt())
                 keepDays = value.toFloat()
-                AppConfig.INSTANCE.logKeepDays = value
-                saveAppConfigOrToast(context)
-                onReloadConfig()
+                val previous = AppConfig.INSTANCE.logKeepDays ?: SystemSettingsPolicy.DEFAULT_LOG_KEEP_DAYS
+                if (SystemSettingsPolicy.shouldPersist(previous, value)) {
+                    AppConfig.INSTANCE.logKeepDays = value
+                    if (saveAppConfigOrToast(context)) {
+                        onReloadConfig()
+                    } else {
+                        AppConfig.INSTANCE.logKeepDays = previous
+                        keepDays = SystemSettingsPolicy.clampKeepDays(previous).toFloat()
+                    }
+                }
             }
         )
         var maxEntries by remember {
@@ -1307,11 +1315,18 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             valueRange = 50f..10000f,
             onValueChange = { maxEntries = it },
             onValueChangeFinished = {
-                val value = maxEntries.roundToInt().coerceIn(50, 10000)
+                val value = SystemSettingsPolicy.clampMaxEntries(maxEntries.roundToInt())
                 maxEntries = value.toFloat()
-                AppConfig.INSTANCE.logMaxEntries = value
-                saveAppConfigOrToast(context)
-                onReloadConfig()
+                val previous = AppConfig.INSTANCE.logMaxEntries ?: SystemSettingsPolicy.DEFAULT_LOG_MAX_ENTRIES
+                if (SystemSettingsPolicy.shouldPersist(previous, value)) {
+                    AppConfig.INSTANCE.logMaxEntries = value
+                    if (saveAppConfigOrToast(context)) {
+                        onReloadConfig()
+                    } else {
+                        AppConfig.INSTANCE.logMaxEntries = previous
+                        maxEntries = SystemSettingsPolicy.clampMaxEntries(previous).toFloat()
+                    }
+                }
             }
         )
 
@@ -1323,13 +1338,20 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             summary = "自动取消勾选所有黑名单（按时间00:00时执行）",
             checked = blacklistReset,
             onCheckedChange = { enabled ->
-                blacklistReset = enabled
+                val previous = AppConfig.INSTANCE.blacklistResetEnabled ?: false
+                val previousNext = AppConfig.INSTANCE.blacklistResetNextAt ?: 0L
                 AppConfig.INSTANCE.blacklistResetEnabled = enabled
                 if (enabled) {
                     AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
                 }
-                saveAppConfigOrToast(context)
-                onReloadConfig()
+                if (saveAppConfigOrToast(context)) {
+                    blacklistReset = enabled
+                    onReloadConfig()
+                } else {
+                    // 保存失败回滚开关与调度时间，界面与磁盘保持一致
+                    AppConfig.INSTANCE.blacklistResetEnabled = previous
+                    AppConfig.INSTANCE.blacklistResetNextAt = previousNext
+                }
             }
         )
         if (blacklistReset) {
@@ -1343,10 +1365,21 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 valueRange = 1f..30f,
                 onValueChange = { resetDays = it },
                 onValueChangeFinished = {
-                    AppConfig.INSTANCE.blacklistResetDays = SettingsFunctionPolicy.clampDays(resetDays.roundToInt())
-                    AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
-                    saveAppConfigOrToast(context)
-                    onReloadConfig()
+                    val value = SettingsFunctionPolicy.clampDays(resetDays.roundToInt())
+                    resetDays = value.toFloat()
+                    val previous = AppConfig.INSTANCE.blacklistResetDays ?: SystemSettingsPolicy.DEFAULT_RESET_DAYS
+                    if (SystemSettingsPolicy.shouldPersist(previous, value)) {
+                        val previousNext = AppConfig.INSTANCE.blacklistResetNextAt ?: 0L
+                        AppConfig.INSTANCE.blacklistResetDays = value
+                        AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
+                        if (saveAppConfigOrToast(context)) {
+                            onReloadConfig()
+                        } else {
+                            AppConfig.INSTANCE.blacklistResetDays = previous
+                            AppConfig.INSTANCE.blacklistResetNextAt = previousNext
+                            resetDays = SettingsFunctionPolicy.clampDays(previous).toFloat()
+                        }
+                    }
                 }
             )
         }
@@ -2055,9 +2088,10 @@ fun SettingsTab(activity: MiuixMainActivity) {
         // 依赖 permissionRefreshKey，从系统设置页返回后（onResume）重新读取
         val hasFilePerm = remember(activity.permissionRefreshKey) {
             try {
-                PermissionUtil.checkFilePermissions(context)
+                SystemSettingsPolicy.filePermissionGranted(PermissionUtil.checkFilePermissions(context))
             } catch (e: Exception) {
-                activity.hasPermission
+                // 读取异常时保守按未授权处理，避免陈旧缓存被当成已授权
+                SystemSettingsPolicy.filePermissionGranted(null)
             }
         }
         ArrowPreference(
@@ -2068,8 +2102,12 @@ fun SettingsTab(activity: MiuixMainActivity) {
                     ToastUtil.show(context, PermissionRefreshPolicy.grantedToast())
                 } else {
                     try {
-                        PermissionUtil.checkOrRequestFilePermissions(activity)
-                        activity.hasRequestedPermission = true
+                        if (PermissionUtil.checkOrRequestFilePermissions(activity)) {
+                            // 系统里实际已授权但页面缓存还是旧值：立刻刷新摘要
+                            activity.permissionRefreshKey++
+                        } else {
+                            activity.hasRequestedPermission = true
+                        }
                     } catch (e: Exception) {
                         ToastUtil.show(context, PermissionRefreshPolicy.requestFailedToast())
                     }
@@ -2100,37 +2138,53 @@ fun SettingsTab(activity: MiuixMainActivity) {
         var darkMode by remember { mutableStateOf(readUiDarkMode(context)) }
         BooleanSwitch("深色模式", darkMode) {
             // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
-            saveUiMode(context, darkMode = it, followSystem = false)
+            val saved = saveUiMode(context, darkMode = it, followSystem = false)
+            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
             darkMode = it
             followSystem = false
-            activity.window.decorView.post {
-                runCatching { activity.recreate() }
+            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
+                activity.window.decorView.post {
+                    runCatching { activity.recreate() }
+                }
             }
         }
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看切换", logViewByRun) {
             AppConfig.INSTANCE.logViewByRun = it
-            saveAppConfigOrToast(context)
-            logViewByRun = it
+            if (saveAppConfigOrToast(context)) {
+                logViewByRun = it
+            } else {
+                // 写盘失败回滚内存值，开关保持原状态，避免界面与磁盘不一致
+                AppConfig.INSTANCE.logViewByRun = !it
+            }
         }
         BooleanSwitch("跟随系统设置", followSystem) {
-            saveUiMode(context, followSystem = it)
+            val saved = saveUiMode(context, followSystem = it)
+            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
             followSystem = it
-            activity.window.decorView.post {
-                runCatching { activity.recreate() }
+            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
+                activity.window.decorView.post {
+                    runCatching { activity.recreate() }
+                }
             }
         }
         var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
         BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
             AppConfig.INSTANCE.keepWifiOnWake = it
-            saveAppConfigOrToast(context)
-            keepWifiOnWake = it
+            if (saveAppConfigOrToast(context)) {
+                keepWifiOnWake = it
+            } else {
+                AppConfig.INSTANCE.keepWifiOnWake = !it
+            }
         }
         var batteryPerm by remember { mutableStateOf(AppConfig.INSTANCE.batteryPerm ?: true) }
         BooleanSwitch("申请支付宝后台权限", batteryPerm) {
             AppConfig.INSTANCE.batteryPerm = it
-            saveAppConfigOrToast(context)
-            batteryPerm = it
+            if (saveAppConfigOrToast(context)) {
+                batteryPerm = it
+            } else {
+                AppConfig.INSTANCE.batteryPerm = !it
+            }
         }
         if (batteryPerm) {
             val hasPerm = remember(activity.permissionRefreshKey) {
@@ -2145,14 +2199,19 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 ArrowPreference(
                     title = "立即申请权限",
                     onClick = {
-                        try {
-                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                data = Uri.parse("package:" + "com.eg.android.AlipayGphone")
+                        val targetPackage = "com.eg.android.AlipayGphone"
+                        if (!SystemSettingsPolicy.isValidPackage(targetPackage)) {
+                            ToastUtil.show(context, SystemSettingsPolicy.batteryRequestFailedText())
+                        } else {
+                            try {
+                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    data = Uri.parse("package:" + targetPackage)
+                                }
+                                context.startActivity(intent)
+                            } catch (e: Exception) {
+                                ToastUtil.show(context, SystemSettingsPolicy.batteryRequestFailedText())
                             }
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            ToastUtil.show(context, "申请权限失败")
                         }
                     }
                 )
@@ -2161,8 +2220,11 @@ fun SettingsTab(activity: MiuixMainActivity) {
         var wakeScreenOnNetworkFail by remember { mutableStateOf(AppConfig.INSTANCE.wakeScreenOnNetworkFail ?: false) }
         BooleanSwitch("网络失败时点亮屏幕", wakeScreenOnNetworkFail, "夜间深度睡眠下亮屏可打断深度休眠，给网络重连一个机会") {
             AppConfig.INSTANCE.wakeScreenOnNetworkFail = it
-            saveAppConfigOrToast(context)
-            wakeScreenOnNetworkFail = it
+            if (saveAppConfigOrToast(context)) {
+                wakeScreenOnNetworkFail = it
+            } else {
+                AppConfig.INSTANCE.wakeScreenOnNetworkFail = !it
+            }
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -2238,7 +2300,12 @@ fun SettingsTab(activity: MiuixMainActivity) {
         ArrowPreference(
             title = "主题",
             summary = "${ThemePrefs.activeTheme.name} · 字体 ${ThemePrefs.fontPercent}% · UI 比例 ${ThemePrefs.uiPercentFor(ThemePrefs.activeTheme)}%",
-            onClick = { context.startActivity(Intent(context, MiuixThemeActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixThemeActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
     }
     Spacer(Modifier.height(16.dp))
@@ -2297,7 +2364,12 @@ fun SettingsTab(activity: MiuixMainActivity) {
     CardColumn {
         ArrowPreference(
             title = "关于应用",
-            onClick = { context.startActivity(Intent(context, MiuixAboutActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixAboutActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
     }
     Spacer(Modifier.height(16.dp))

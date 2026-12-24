@@ -117,6 +117,8 @@ import io.github.daqinshihuang.sesame.ui.settings.IconVisibilityPolicy
 import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
 import io.github.daqinshihuang.sesame.ui.settings.NativeTabPolicy
 import io.github.daqinshihuang.sesame.ui.settings.PermissionRefreshPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SettingsFunctionPolicy
+import io.github.daqinshihuang.sesame.ui.settings.SystemSettingsPolicy
 import kotlinx.coroutines.launch
 import androidx.compose.ui.window.Dialog
 import kotlin.math.roundToInt
@@ -135,7 +137,12 @@ internal fun NativeThemeScreen(activity: MiuixMainActivity, native: HomeStyle, s
     val configScroll = rememberScrollState()
     val settingsScroll = rememberScrollState()
 
-    val openThemes = { context.startActivity(Intent(context, io.github.daqinshihuang.sesame.ui.miuix.MiuixThemeActivity::class.java)) }
+    val openThemes = {
+        val started = SettingsFunctionPolicy.safeStart(Runnable {
+            context.startActivity(Intent(context, io.github.daqinshihuang.sesame.ui.miuix.MiuixThemeActivity::class.java))
+        })
+        if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+    }
     val activeTheme = ThemePrefs.activeTheme
     val themeName = activeTheme.name
     LaunchedEffect(activity.statisticsVersion) {
@@ -467,11 +474,18 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             valueRange = 1f..30f,
             onValueChange = { keepDays = it },
             onValueChangeFinished = {
-                val value = keepDays.roundToInt().coerceIn(1, 30)
+                val value = SystemSettingsPolicy.clampKeepDays(keepDays.roundToInt())
                 keepDays = value.toFloat()
-                AppConfig.INSTANCE.logKeepDays = value
-                saveAppConfigOrToast(context)
-                onReloadConfig()
+                val previous = AppConfig.INSTANCE.logKeepDays ?: SystemSettingsPolicy.DEFAULT_LOG_KEEP_DAYS
+                if (SystemSettingsPolicy.shouldPersist(previous, value)) {
+                    AppConfig.INSTANCE.logKeepDays = value
+                    if (saveAppConfigOrToast(context)) {
+                        onReloadConfig()
+                    } else {
+                        AppConfig.INSTANCE.logKeepDays = previous
+                        keepDays = SystemSettingsPolicy.clampKeepDays(previous).toFloat()
+                    }
+                }
             }
         )
         var maxEntries by remember {
@@ -484,11 +498,18 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             valueRange = 50f..10000f,
             onValueChange = { maxEntries = it },
             onValueChangeFinished = {
-                val value = maxEntries.roundToInt().coerceIn(50, 10000)
+                val value = SystemSettingsPolicy.clampMaxEntries(maxEntries.roundToInt())
                 maxEntries = value.toFloat()
-                AppConfig.INSTANCE.logMaxEntries = value
-                saveAppConfigOrToast(context)
-                onReloadConfig()
+                val previous = AppConfig.INSTANCE.logMaxEntries ?: SystemSettingsPolicy.DEFAULT_LOG_MAX_ENTRIES
+                if (SystemSettingsPolicy.shouldPersist(previous, value)) {
+                    AppConfig.INSTANCE.logMaxEntries = value
+                    if (saveAppConfigOrToast(context)) {
+                        onReloadConfig()
+                    } else {
+                        AppConfig.INSTANCE.logMaxEntries = previous
+                        maxEntries = SystemSettingsPolicy.clampMaxEntries(previous).toFloat()
+                    }
+                }
             }
         )
 
@@ -500,18 +521,25 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
             summary = "自动取消勾选所有黑名单（按时间00:00时执行）",
             checked = blacklistReset,
             onCheckedChange = { enabled ->
-                blacklistReset = enabled
+                val previous = AppConfig.INSTANCE.blacklistResetEnabled ?: false
+                val previousNext = AppConfig.INSTANCE.blacklistResetNextAt ?: 0L
                 AppConfig.INSTANCE.blacklistResetEnabled = enabled
                 if (enabled) {
                     AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
                 }
-                saveAppConfigOrToast(context)
-                onReloadConfig()
+                if (saveAppConfigOrToast(context)) {
+                    blacklistReset = enabled
+                    onReloadConfig()
+                } else {
+                    // 保存失败回滚开关与调度时间，界面与磁盘保持一致
+                    AppConfig.INSTANCE.blacklistResetEnabled = previous
+                    AppConfig.INSTANCE.blacklistResetNextAt = previousNext
+                }
             }
         )
         if (blacklistReset) {
             var resetDays by remember {
-                mutableFloatStateOf((AppConfig.INSTANCE.blacklistResetDays ?: 1).toFloat())
+                mutableFloatStateOf(SettingsFunctionPolicy.clampDays(AppConfig.INSTANCE.blacklistResetDays ?: 1).toFloat())
             }
             SliderModePreference(
                 title = "黑名单周期",
@@ -520,10 +548,21 @@ fun LogRetentionSettings(onReloadConfig: () -> Unit) {
                 valueRange = 1f..30f,
                 onValueChange = { resetDays = it },
                 onValueChangeFinished = {
-                    AppConfig.INSTANCE.blacklistResetDays = resetDays.roundToInt().coerceIn(1, 30)
-                    AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
-                    saveAppConfigOrToast(context)
-                    onReloadConfig()
+                    val value = SettingsFunctionPolicy.clampDays(resetDays.roundToInt())
+                    resetDays = value.toFloat()
+                    val previous = AppConfig.INSTANCE.blacklistResetDays ?: SystemSettingsPolicy.DEFAULT_RESET_DAYS
+                    if (SystemSettingsPolicy.shouldPersist(previous, value)) {
+                        val previousNext = AppConfig.INSTANCE.blacklistResetNextAt ?: 0L
+                        AppConfig.INSTANCE.blacklistResetDays = value
+                        AppConfig.INSTANCE.scheduleBlacklistResetFromNow()
+                        if (saveAppConfigOrToast(context)) {
+                            onReloadConfig()
+                        } else {
+                            AppConfig.INSTANCE.blacklistResetDays = previous
+                            AppConfig.INSTANCE.blacklistResetNextAt = previousNext
+                            resetDays = SettingsFunctionPolicy.clampDays(previous).toFloat()
+                        }
+                    }
                 }
             )
         }
@@ -876,9 +915,10 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
         // 文件权限：常驻显示当前授权状态，未授权时点击直接跳到系统授权页
         val hasFilePerm = remember(activity.permissionRefreshKey) {
             try {
-                PermissionUtil.checkFilePermissions(context)
+                SystemSettingsPolicy.filePermissionGranted(PermissionUtil.checkFilePermissions(context))
             } catch (e: Exception) {
-                activity.hasPermission
+                // 读取异常时保守按未授权处理，避免陈旧缓存被当成已授权
+                SystemSettingsPolicy.filePermissionGranted(null)
             }
         }
         ArrowPreference(
@@ -889,8 +929,12 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
                     ToastUtil.show(context, PermissionRefreshPolicy.grantedToast())
                 } else {
                     try {
-                        PermissionUtil.checkOrRequestFilePermissions(activity)
-                        activity.hasRequestedPermission = true
+                        if (PermissionUtil.checkOrRequestFilePermissions(activity)) {
+                            // 系统里实际已授权但页面缓存还是旧值：立刻刷新摘要
+                            activity.permissionRefreshKey++
+                        } else {
+                            activity.hasRequestedPermission = true
+                        }
                     } catch (e: Exception) {
                         ToastUtil.show(context, PermissionRefreshPolicy.requestFailedToast())
                     }
@@ -920,37 +964,53 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
         var darkMode by remember { mutableStateOf(readUiDarkMode(activity)) }
         BooleanSwitch("深色模式", darkMode) {
             // 手动切换深色模式时退出「跟随系统」，否则开关看起来没有效果
-            saveUiMode(activity, darkMode = it, followSystem = false)
+            val saved = saveUiMode(activity, darkMode = it, followSystem = false)
+            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
             darkMode = it
             followSystem = false
-            activity.window.decorView.post {
-                runCatching { activity.recreate() }
+            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
+                activity.window.decorView.post {
+                    runCatching { activity.recreate() }
+                }
             }
         }
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看切换", logViewByRun) {
             AppConfig.INSTANCE.logViewByRun = it
-            saveAppConfigOrToast(context)
-            logViewByRun = it
+            if (saveAppConfigOrToast(context)) {
+                logViewByRun = it
+            } else {
+                // 写盘失败回滚内存值，开关保持原状态，避免界面与磁盘不一致
+                AppConfig.INSTANCE.logViewByRun = !it
+            }
         }
         BooleanSwitch("跟随系统设置", followSystem) {
-            saveUiMode(activity, followSystem = it)
+            val saved = saveUiMode(activity, followSystem = it)
+            if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())
             followSystem = it
-            activity.window.decorView.post {
-                runCatching { activity.recreate() }
+            if (SettingsFunctionPolicy.isActivityAlive(activity.isFinishing, activity.isDestroyed)) {
+                activity.window.decorView.post {
+                    runCatching { activity.recreate() }
+                }
             }
         }
         var keepWifiOnWake by remember { mutableStateOf(AppConfig.INSTANCE.keepWifiOnWake ?: true) }
         BooleanSwitch("定时唤醒时保持 WiFi 连接", keepWifiOnWake) {
             AppConfig.INSTANCE.keepWifiOnWake = it
-            saveAppConfigOrToast(context)
-            keepWifiOnWake = it
+            if (saveAppConfigOrToast(context)) {
+                keepWifiOnWake = it
+            } else {
+                AppConfig.INSTANCE.keepWifiOnWake = !it
+            }
         }
         var batteryPerm by remember { mutableStateOf(AppConfig.INSTANCE.batteryPerm ?: true) }
         BooleanSwitch("申请支付宝后台权限", batteryPerm) {
             AppConfig.INSTANCE.batteryPerm = it
-            saveAppConfigOrToast(context)
-            batteryPerm = it
+            if (saveAppConfigOrToast(context)) {
+                batteryPerm = it
+            } else {
+                AppConfig.INSTANCE.batteryPerm = !it
+            }
         }
         if (batteryPerm) {
             val hasPerm = remember(activity.permissionRefreshKey) {
@@ -965,14 +1025,19 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
                 ArrowPreference(
                     title = "立即申请权限",
                     onClick = {
-                        try {
-                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                data = Uri.parse("package:" + "com.eg.android.AlipayGphone")
+                        val targetPackage = "com.eg.android.AlipayGphone"
+                        if (!SystemSettingsPolicy.isValidPackage(targetPackage)) {
+                            ToastUtil.show(context, SystemSettingsPolicy.batteryRequestFailedText())
+                        } else {
+                            try {
+                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    data = Uri.parse("package:" + targetPackage)
+                                }
+                                context.startActivity(intent)
+                            } catch (e: Exception) {
+                                ToastUtil.show(context, SystemSettingsPolicy.batteryRequestFailedText())
                             }
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            ToastUtil.show(context, "申请权限失败")
                         }
                     }
                 )
@@ -981,8 +1046,11 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
         var wakeScreenOnNetworkFail by remember { mutableStateOf(AppConfig.INSTANCE.wakeScreenOnNetworkFail ?: false) }
         BooleanSwitch("网络失败时点亮屏幕", wakeScreenOnNetworkFail, "夜间深度睡眠下亮屏可打断深度休眠，给网络重连一个机会") {
             AppConfig.INSTANCE.wakeScreenOnNetworkFail = it
-            saveAppConfigOrToast(context)
-            wakeScreenOnNetworkFail = it
+            if (saveAppConfigOrToast(context)) {
+                wakeScreenOnNetworkFail = it
+            } else {
+                AppConfig.INSTANCE.wakeScreenOnNetworkFail = !it
+            }
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -991,7 +1059,12 @@ fun SettingsTab(activity: MiuixMainActivity, openThemes: () -> Unit, themeName: 
     CardColumn {
         ArrowPreference(
             title = "关于应用",
-            onClick = { context.startActivity(Intent(context, MiuixAboutActivity::class.java)) }
+            onClick = {
+                val started = SettingsFunctionPolicy.safeStart(Runnable {
+                    context.startActivity(Intent(context, MiuixAboutActivity::class.java))
+                })
+                if (!started) ToastUtil.show(context, SettingsFunctionPolicy.activityStartFailedText())
+            }
         )
     }
     Spacer(Modifier.height(16.dp))

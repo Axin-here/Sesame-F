@@ -147,8 +147,8 @@ public final class SettingsFunctionAudit {
                 "基线关闭日志开关在主线程同步删文件且异常不外露，重置周期初始值未钳制到滑块范围"));
 
         out.add(new Check("设置-功能五个入口统一安全跳转兜底",
-                count(main, "SettingsFunctionPolicy.safeStart(Runnable {") == 5
-                        && count(main, "SettingsFunctionPolicy.activityStartFailedText()") == 5,
+                count(main, "SettingsFunctionPolicy.safeStart(Runnable {") >= 5
+                        && count(main, "SettingsFunctionPolicy.activityStartFailedText()") >= 5,
                 "基线五个二级页入口直接 startActivity，异常会连带设置页退出"));
 
         out.add(new Check("云端备份写盘失败中止重排与推送、账号列表异常兜底、云端与整包操作互斥",
