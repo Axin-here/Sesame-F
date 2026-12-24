@@ -23,6 +23,8 @@ import io.github.daqinshihuang.sesame.util.log.LogNoisePolicy;
 import io.github.daqinshihuang.sesame.util.log.LogRedactor;
 import io.github.daqinshihuang.sesame.util.log.LogSegmentPolicy;
 
+import io.github.daqinshihuang.sesame.ui.settings.CapturePolicy;
+
 public class Log {
 
     static {
@@ -780,9 +782,10 @@ public class Log {
     /** 手动监控不依赖 PC 调试；写入前再次读开关，停止后连在途回调也不会落盘。 */
     public static void capture(String s) {
         try {
-            boolean enabled = Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog())
-                    || (Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameAutoCapture())
-                    && Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameCaptureActive()));
+            boolean enabled = CapturePolicy.enabled(
+                    Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog()),
+                    Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameAutoCapture()),
+                    Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getGameCaptureActive()));
             if (enabled) {
                 Logger logger = debugLogger();
                 if (logger != null) {

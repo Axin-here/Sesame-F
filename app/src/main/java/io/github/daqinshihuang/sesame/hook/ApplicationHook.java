@@ -50,6 +50,7 @@ import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
 import io.github.daqinshihuang.sesame.ui.settings.BlacklistResetPolicy;
 import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import io.github.daqinshihuang.sesame.ui.settings.ConfigSaveResultPolicy;
+import io.github.daqinshihuang.sesame.ui.settings.CapturePolicy;
 import io.github.daqinshihuang.sesame.data.ConfigV2;
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.model.task.antMember.AntMember;
@@ -3523,9 +3524,10 @@ public class ApplicationHook {
     /** PC 调试或手动小程序会话任一开启即记录；手动会话不会开放 RPC 调试门禁。 */
     static boolean miniDebugEnabled() {
         try {
-            return Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())
-                    || (Boolean.TRUE.equals(AppConfig.INSTANCE.getGameAutoCapture())
-                    && Boolean.TRUE.equals(AppConfig.INSTANCE.getGameCaptureActive()));
+            return CapturePolicy.enabled(
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getGameAutoCapture()),
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getGameCaptureActive()));
         } catch (Throwable ignored) {
             return false;
         }
