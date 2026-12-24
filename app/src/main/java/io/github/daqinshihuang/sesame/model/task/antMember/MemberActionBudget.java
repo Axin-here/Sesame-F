@@ -245,6 +245,27 @@ public final class MemberActionBudget {
     /** 体育乐游记其它（未归类）。 */
     public static final String CAT_DOGSPORT_OTHER = "dogsport.other";
 
+    /** 蚂蚁庄园主页/进入/同步/装扮等状态查询。 */
+    public static final String CAT_FARM_HOME = "farm.home";
+    /** 蚂蚁庄园投喂/道具/召回/睡觉起床。 */
+    public static final String CAT_FARM_FEED = "farm.feed";
+    /** 蚂蚁庄园好友互助（访问/帮喂/打赏/通知/邀请）。 */
+    public static final String CAT_FARM_FRIEND = "farm.friend";
+    /** 蚂蚁庄园任务列表/申报/领奖/答题/签到。 */
+    public static final String CAT_FARM_TASK = "farm.task";
+    /** 蚂蚁庄园收蛋/收肥/礼包/礼盒。 */
+    public static final String CAT_FARM_HARVEST = "farm.harvest";
+    /** 小鸡厨房/小鸡大厨（做菜/食材/垃圾）。 */
+    public static final String CAT_FARM_KITCHEN = "farm.kitchen";
+    /** 小鸡家庭/小鸡日记/小队合作。 */
+    public static final String CAT_FARM_CHICKEN = "farm.chicken";
+    /** 小鸡乐园/抽抽乐/乐园商店/视频任务。 */
+    public static final String CAT_FARM_GAME = "farm.game";
+    /** 公益捐蛋/爱心鸡结号。 */
+    public static final String CAT_FARM_DONATE = "farm.donate";
+    /** 蚂蚁庄园其它（未归类）。 */
+    public static final String CAT_FARM_OTHER = "farm.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -354,6 +375,16 @@ public final class MemberActionBudget {
         m.put(CAT_DOGSPORT_MINING, 40);
         m.put(CAT_DOGSPORT_SCRATCH, 20);
         m.put(CAT_DOGSPORT_OTHER, 40);
+        m.put(CAT_FARM_HOME, 360);
+        m.put(CAT_FARM_FEED, 420);
+        m.put(CAT_FARM_FRIEND, 300);
+        m.put(CAT_FARM_TASK, 700);
+        m.put(CAT_FARM_HARVEST, 120);
+        m.put(CAT_FARM_KITCHEN, 260);
+        m.put(CAT_FARM_CHICKEN, 220);
+        m.put(CAT_FARM_GAME, 420);
+        m.put(CAT_FARM_DONATE, 140);
+        m.put(CAT_FARM_OTHER, 60);
         return m;
     }
 
@@ -677,6 +708,36 @@ public final class MemberActionBudget {
         }
         if (CAT_DOGSPORT_OTHER.equals(cat)) {
             return "乐游记其它";
+        }
+        if (CAT_FARM_HOME.equals(cat)) {
+            return "庄园主页与状态";
+        }
+        if (CAT_FARM_FEED.equals(cat)) {
+            return "庄园投喂与道具";
+        }
+        if (CAT_FARM_FRIEND.equals(cat)) {
+            return "庄园好友互助";
+        }
+        if (CAT_FARM_TASK.equals(cat)) {
+            return "庄园任务与领奖";
+        }
+        if (CAT_FARM_HARVEST.equals(cat)) {
+            return "庄园收成与礼盒";
+        }
+        if (CAT_FARM_KITCHEN.equals(cat)) {
+            return "小鸡厨房与大厨";
+        }
+        if (CAT_FARM_CHICKEN.equals(cat)) {
+            return "小鸡家庭与日记";
+        }
+        if (CAT_FARM_GAME.equals(cat)) {
+            return "庄园乐园与抽抽乐";
+        }
+        if (CAT_FARM_DONATE.equals(cat)) {
+            return "公益捐蛋与爱心鸡结号";
+        }
+        if (CAT_FARM_OTHER.equals(cat)) {
+            return "庄园其它";
         }
         return cat;
     }
