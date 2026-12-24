@@ -1238,7 +1238,6 @@ public final class AccountSwitchController {
                     && !StringUtil.isEmpty(resolveLoginId(holdAccount, hostMap));
 
             /*
-            /*
              * 切号顺序：**完全按配置里的账号顺序**。
              * <p>常态保持账号就待在它配置的位置，不把它挪到末尾 ——
              * 挪走会让访问顺序与用户配置不一致
@@ -1315,7 +1314,6 @@ public final class AccountSwitchController {
                 return;
             }
 
-            /*
             /*
              * 本轮是否走完：常态保持账号在本轮的任务已经跑完，且本轮已访问过所有可用账号。
              *
@@ -2498,13 +2496,6 @@ public final class AccountSwitchController {
     private static long failedRetryMillis() {
         return AlipayAccountSwitchBridge.isManualLoginRequired()
                 ? MANUAL_LOGIN_RETRY_MILLIS : FAILED_RETRY_MILLIS;
-    }
-
-    private static boolean isSameAccount(AccountSwitchConfig.Account left,
-                                         AccountSwitchConfig.Account right) {
-        return left != null && right != null
-                && !StringUtil.isEmpty(left.getUid())
-                && left.getUid().equals(right.getUid());
     }
 
     /**

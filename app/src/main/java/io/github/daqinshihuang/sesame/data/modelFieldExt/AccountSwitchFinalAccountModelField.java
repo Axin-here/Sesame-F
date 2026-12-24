@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.data.modelFieldExt;
 
+import io.github.daqinshihuang.sesame.ui.settings.AccountSwitchPolicy;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.util.ArrayList;
@@ -103,8 +104,13 @@ public class AccountSwitchFinalAccountModelField extends ChoiceModelField implem
         List<AccountSwitchConfig.Account> accounts =
                 AccountSwitchConfig.getAccountSwitchAccounts();
         String resolvedUid = resolveAccountUid(raw, accounts, optionUids);
-        boolean saved = resolvedUid == null
-                || AccountSwitchConfig.setAccountSwitchFinalAccountUid(resolvedUid);
+        if (resolvedUid == null) {
+            // 非法 uid（非账号列表中的 uid、也不是旧版合法下标）：不能未写盘却报保存成功
+            Log.err("AccountSwitchFinalAccountModelField",
+                    AccountSwitchPolicy.invalidFinalAccountText(raw));
+            return false;
+        }
+        boolean saved = AccountSwitchConfig.setAccountSwitchFinalAccountUid(resolvedUid);
         super.setObjectValue(selectedIndex());
         return saved;
     }

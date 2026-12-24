@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.data.modelFieldExt;
 
+import io.github.daqinshihuang.sesame.ui.settings.AccountSwitchPolicy;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import io.github.daqinshihuang.sesame.data.AccountSwitchConfig;
@@ -82,6 +83,6 @@ public class AccountSwitchIntervalModelField extends IntegerModelField implement
                 minutes = 0;
             }
         }
-        return Math.max(0, Math.min(minutes, 24 * 60));
+        return AccountSwitchPolicy.clampMinutes(minutes);
     }
 }

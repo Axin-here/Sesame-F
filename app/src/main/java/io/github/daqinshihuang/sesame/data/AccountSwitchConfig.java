@@ -1,5 +1,6 @@
 package io.github.daqinshihuang.sesame.data;
 
+import io.github.daqinshihuang.sesame.ui.settings.AccountSwitchPolicy;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -57,15 +58,16 @@ public final class AccountSwitchConfig {
     public static final String FILE_NAME = "config_common.json";
 
     private static final String TAG = AccountSwitchConfig.class.getSimpleName();
-    private static final int MAX_INTERVAL_MINUTES = 24 * 60;
+    private static final int MAX_INTERVAL_MINUTES = AccountSwitchPolicy.MAX_INTERVAL_MINUTES;
     /** 读缓存有效期：任务与界面都会高频读取，过期后重新读盘 */
-    private static final long CACHE_TTL_MILLIS = 1000L;
+    private static final long CACHE_TTL_NANOS = 1_000_000_000L;
 
     private static final Object LOCK = new Object();
 
     private static volatile Snapshot cache;
     private static volatile long cacheModified = Long.MIN_VALUE;
-    private static volatile long cacheTime;
+    /** 单调时钟计时，避免系统时间回拨导致缓存永不过期 */
+    private static volatile long cacheNanos;
 
     private AccountSwitchConfig() {
     }
@@ -78,21 +80,23 @@ public final class AccountSwitchConfig {
     public static Snapshot read() {
         File file = getFile();
         long modified = file.exists() ? file.lastModified() : -1;
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
         Snapshot value = cache;
-        if (value != null && modified == cacheModified && now - cacheTime < CACHE_TTL_MILLIS) {
+        if (value != null && modified == cacheModified
+                && now - cacheNanos >= 0 && now - cacheNanos < CACHE_TTL_NANOS) {
             return value.copy();
         }
         synchronized (LOCK) {
             value = cache;
+            long innerNow = System.nanoTime();
             if (value != null && modified == cacheModified
-                    && System.currentTimeMillis() - cacheTime < CACHE_TTL_MILLIS) {
+                    && innerNow - cacheNanos >= 0 && innerNow - cacheNanos < CACHE_TTL_NANOS) {
                 return value.copy();
             }
             Snapshot loaded = load(file);
             cache = loaded;
             cacheModified = file.exists() ? file.lastModified() : -1;
-            cacheTime = System.currentTimeMillis();
+            cacheNanos = System.nanoTime();
             return loaded.copy();
         }
     }
@@ -104,7 +108,7 @@ public final class AccountSwitchConfig {
             Snapshot loaded = load(file);
             cache = loaded;
             cacheModified = file.exists() ? file.lastModified() : -1;
-            cacheTime = System.currentTimeMillis();
+            cacheNanos = System.nanoTime();
             return loaded.copy();
         }
     }
@@ -177,81 +181,16 @@ public final class AccountSwitchConfig {
 
     /** 判断指定时刻是否落在锁定时段内；支持跨零点，如 2200-0600 */
     public static boolean isWithinSwitchWindow(Calendar now) {
-        int[] window = parseLockWindow(getAccountSwitchLockWindow());
-        if (window == null || window[0] == window[1] || now == null) {
+        if (now == null) {
             return true;
         }
         int minuteOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-        int start = window[0];
-        int end = window[1];
-        if (start < end) {
-            return minuteOfDay >= start && minuteOfDay < end;
-        }
-        // 跨零点：如 22:00-06:00，满足「晚于起点」或「早于终点」
-        return minuteOfDay >= start || minuteOfDay < end;
+        return AccountSwitchPolicy.isWithinWindow(getAccountSwitchLockWindow(), minuteOfDay);
     }
 
     /** 把 "2200-0600" / "22:00-06:00" / "22-6" 统一成 "2200-0600"；非法输入返回空串 */
     public static String normalizeLockWindow(String raw) {
-        int[] window = parseLockWindow(raw);
-        if (window == null) {
-            return "";
-        }
-        return String.format(Locale.ROOT, "%02d%02d-%02d%02d",
-                window[0] / 60, window[0] % 60, window[1] / 60, window[1] % 60);
-    }
-
-    /** 解析锁定时段为 [起始分钟, 结束分钟]，格式非法返回 null */
-    private static int[] parseLockWindow(String raw) {
-        if (StringUtil.isEmpty(raw)) {
-            return null;
-        }
-        String text = raw.trim();
-        int separator = text.indexOf('-');
-        if (separator < 0) {
-            separator = text.indexOf('~');
-        }
-        if (separator <= 0 || separator >= text.length() - 1) {
-            return null;
-        }
-        int start = parseMinuteOfDay(text.substring(0, separator));
-        int end = parseMinuteOfDay(text.substring(separator + 1));
-        if (start < 0 || end < 0) {
-            return null;
-        }
-        return new int[]{start, end};
-    }
-
-    /** 解析 HH / HHmm / HH:mm 为当天分钟数；非法返回 -1 */
-    private static int parseMinuteOfDay(String raw) {
-        if (StringUtil.isEmpty(raw)) {
-            return -1;
-        }
-        String text = raw.trim().replace(":", "").replace("：", "");
-        if (text.isEmpty() || text.length() > 4) {
-            return -1;
-        }
-        for (int i = 0; i < text.length(); i++) {
-            if (!Character.isDigit(text.charAt(i))) {
-                return -1;
-            }
-        }
-        int hour;
-        int minute;
-        if (text.length() <= 2) {
-            hour = Integer.parseInt(text);
-            minute = 0;
-        } else if (text.length() == 3) {
-            hour = Integer.parseInt(text.substring(0, 1));
-            minute = Integer.parseInt(text.substring(1));
-        } else {
-            hour = Integer.parseInt(text.substring(0, 2));
-            minute = Integer.parseInt(text.substring(2));
-        }
-        if (hour > 23 || minute > 59) {
-            return -1;
-        }
-        return hour * 60 + minute;
+        return AccountSwitchPolicy.normalizeLockWindow(raw);
     }
 
     public static synchronized boolean setAccountSwitchEnabled(boolean enabled) {
@@ -819,7 +758,7 @@ public final class AccountSwitchConfig {
             if (success) {
                 cache = snapshot.copy();
                 cacheModified = file.exists() ? file.lastModified() : -1;
-                cacheTime = System.currentTimeMillis();
+                cacheNanos = System.nanoTime();
             }
             return success;
         } catch (Throwable t) {
@@ -848,25 +787,7 @@ public final class AccountSwitchConfig {
     }
 
     private static boolean isValidTimeStr(String time) {
-        int length = time.length();
-        if (length != 2 && length != 4 && length != 6) {
-            return false;
-        }
-        for (int i = 0; i < length; i++) {
-            if (!Character.isDigit(time.charAt(i))) {
-                return false;
-            }
-        }
-        try {
-            int hour = Integer.parseInt(time.substring(0, 2));
-            int minute = length >= 4 ? Integer.parseInt(time.substring(2, 4)) : 0;
-            int second = length == 6 ? Integer.parseInt(time.substring(4, 6)) : 0;
-            return hour >= 0 && hour <= 23
-                    && minute >= 0 && minute <= 59
-                    && second >= 0 && second <= 59;
-        } catch (Exception e) {
-            return false;
-        }
+        return AccountSwitchPolicy.isValidTimePoint(time);
     }
 
     private static List<Account> normalize(List<Account> source) {
@@ -892,10 +813,7 @@ public final class AccountSwitchConfig {
 
 
     private static int clampMinutes(int minutes) {
-        if (minutes < 0) {
-            return 0;
-        }
-        return Math.min(minutes, MAX_INTERVAL_MINUTES);
+        return AccountSwitchPolicy.clampMinutes(minutes);
     }
 
     /** 一个支付宝登录账号：uid 为账号唯一标识，loginId 为登录名（界面显示用） */

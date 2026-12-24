@@ -101,6 +101,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
     // 进入页面时的账号指纹快照：用来判断有没有未保存改动、刷新结果是否要覆盖本地
     var originalKeys by remember { mutableStateOf(emptyList<String>()) }
     var refreshing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var pendingRefresh by remember { mutableStateOf<List<AccountSwitchConfig.Account>?>(null) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     // 正在被拖动的行：非空时锁住外层滚动，否则拖动会被页面滚动抢走
@@ -172,6 +173,24 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
             )
         }
     }
+    // 保存账号顺序要读写公共配置文件，放到 IO 线程执行，避免主线程阻塞；
+    // 结果（成功/失败）回到当前组合作用域弹提示，失败时保留编辑内容不退出
+    LaunchedEffect(saving) {
+        if (!saving) {
+            return@LaunchedEffect
+        }
+        val snapshot = accounts
+        val saved = withContext(Dispatchers.IO) {
+            AccountSwitchConfig.setAccountSwitchAccounts(snapshot)
+        }
+        saving = false
+        if (saved) {
+            ToastUtil.show(context, AccountOrderPolicy.saveSuccessToast())
+            activity.finish()
+        } else {
+            ToastUtil.show(context, MainSavePolicy.failureToast("账号切换顺序"))
+        }
+    }
     // 从支付宝登录完新账号回来：自动刷新一次，省掉再点一次刷新按钮
     LaunchedEffect(activity.addReturnTick.intValue) {
         if (activity.addReturnTick.intValue > 0) {
@@ -230,23 +249,17 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
             // 保存 / 添加 / 刷新：一排三个纯文字按钮，等间距铺满整行
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(
-                    text = "保存",
-                    enabled = accountsLoaded,
+                    text = if (saving) "保存中…" else "保存",
+                    enabled = accountsLoaded && !saving,
                     onClick = {
-                        if (!accountsLoaded) {
+                        if (!accountsLoaded || saving) {
                             return@TextButton
                         }
                         if (accounts.isEmpty()) {
                             ToastUtil.show(context, AccountOrderPolicy.saveEmptyToast())
                             return@TextButton
                         }
-                        val saved = AccountSwitchConfig.setAccountSwitchAccounts(accounts)
-                        if (saved) {
-                            ToastUtil.show(context, AccountOrderPolicy.saveSuccessToast())
-                            activity.finish()
-                        } else {
-                            ToastUtil.show(context, MainSavePolicy.failureToast("账号切换顺序"))
-                        }
+                        saving = true
                     }
                 )
                 TextButton(
