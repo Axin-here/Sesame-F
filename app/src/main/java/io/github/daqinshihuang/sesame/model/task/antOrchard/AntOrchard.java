@@ -327,9 +327,19 @@ public class AntOrchard extends ModelTask {
         return true;
     }
 
+    private static boolean checkStopped(String stage) {
+        if (!OrchardRequestGate.isStopped()) {
+            return false;
+        }
+        Log.record("芭芭农场⏹️[" + stage + "]请求已熔断提前结束：" + OrchardRequestGate.stopDetail());
+        return true;
+    }
+
     @Override
     public void run() {
         try {
+            // 每轮重置请求闸门（节拍/同 key 计数/熔断）并对齐当日预算
+            OrchardRequestGate.beginRound();
             // 服务器提示“暂时无法使用芭芭农场”或本模块连续命中风控时，本轮整体跳过
             if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipModuleIfUnavailable(TAG, "本轮芭芭农场任务")) {
                 return;
@@ -340,8 +350,14 @@ public class AntOrchard extends ModelTask {
             if (!checkOrchardOpen()) {
                 return;
             }
+            if (checkStopped("开园检查")) {
+                return;
+            }
 
             // 合种组队：在农场任务前同步（队长建队/邀请，队友校验邀请并加入）
+            if (checkStopped("合种组队")) {
+                return;
+            }
             if (Boolean.TRUE.equals(orchardTeam.getValue())) {
                 try {
                     syncOrchardTeam(userId);
@@ -351,6 +367,9 @@ public class AntOrchard extends ModelTask {
             }
 
             // 检测点A：index 解析完立刻判换种（换种不吃施肥次数，浇完也能当场换）
+            if (checkStopped("换种")) {
+                return;
+            }
             tryChangeSeed("进园");
 
             //初始任务列表
@@ -359,9 +378,15 @@ public class AntOrchard extends ModelTask {
                 Status.flagToday("BlackList::initAntOrchard");
             }
             // 额外信息获取（每日肥料包 + 兔子存量快照）
+            if (checkStopped("额外信息")) {
+                return;
+            }
             extraInfoGet();
 
             // 兔子自产肥料：满了收、没满零请求
+            if (checkStopped("兔子肥料")) {
+                return;
+            }
             if (Boolean.TRUE.equals(orchardRabbitGain.getValue())) {
                 try {
                     OrchardRabbitGain.collect(userId, rabbitAmount, rabbitMaxAmount);
@@ -374,16 +399,25 @@ public class AntOrchard extends ModelTask {
             if (orchardListTask.getValue()) {
                 // 庄园互通美食：排在主施肥之前先把自己那 1 次用掉；219 模式剩最后 1 次时本轮让路
                 if (Boolean.TRUE.equals(orchardFarmLink.getValue())) {
+                    if (checkStopped("互通美食")) {
+                        return;
+                    }
                     try {
                         FarmOrchardLink.start(userId, reserveLastWateringFor219());
                     } catch (Throwable t) {
                         Log.err(TAG, "互通美食 err:", t);
                     }
                 }
+                if (checkStopped("农场任务")) {
+                    return;
+                }
                 orchardListTask();
             }
 
             // 小队亲密度礼包（内部 6 点门禁）
+            if (checkStopped("小队亲密度")) {
+                return;
+            }
             if (Boolean.TRUE.equals(orchardTeamIntimacy.getValue())) {
                 try {
                     OrchardTeamIntimacy.claim(userId);
@@ -393,20 +427,32 @@ public class AntOrchard extends ModelTask {
             }
 
             // 执行施肥逻辑（读 run() 开头快照的配置，避免中途别的账号加载配置把开关换掉）
+            if (checkStopped("农场施肥")) {
+                return;
+            }
             if (spreadCfgEnabled) {
                 orchardSpreadManure();
             }
 
             // 好友助力
+            if (checkStopped("好友助力")) {
+                return;
+            }
             if (assistFriend.getValue()) {
                 orchardAssistFriend();
             }
 
             // 农场抽抽乐
+            if (checkStopped("农场抽抽乐")) {
+                return;
+            }
             if (orchardChouChouLe.getValue()) {
                 orchardChouChouLe();
             }
 
+            if (checkStopped("助农行动")) {
+                return;
+            }
             if (Boolean.TRUE.equals(orchardAgriSupport.getValue())) {
                 // 百县百品助农行动：领成就肥料 + 好农货连抽
                 try {
@@ -420,18 +466,30 @@ public class AntOrchard extends ModelTask {
             }
 
             // 农场广告类肥料：静默领取，不在记录页/日志中输出
+            if (checkStopped("广告肥料")) {
+                return;
+            }
             collectOrchardAdFertilizer();
 
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料
+            if (checkStopped("游戏时长")) {
+                return;
+            }
             if (receiveOrchardGameStay.getValue()) {
                 AntOrchardGameStayTask.execute();
             }
             // 自动收果树/种果树
+            if (checkStopped("自动收获")) {
+                return;
+            }
             if (Boolean.TRUE.equals(orchardAutoHarvest.getValue())) {
                 AntOrchardAutoHarvest.harvest(Boolean.TRUE.equals(orchardAutoPlant.getValue()),
                         autoPlantSeedSource(), autoPlantSeedCodes());
             }
             // 限时挑战：子任务含施肥，放在主施肥之后用剩下的次数
+            if (checkStopped("限时挑战")) {
+                return;
+            }
             if (Boolean.TRUE.equals(orchardLimitedTimeChallenge.getValue())) {
                 try {
                     limitedTimeChallenge();
@@ -440,6 +498,9 @@ public class AntOrchard extends ModelTask {
                 }
             }
             // 许愿 / 居民营地支线
+            if (checkStopped("子地块活动")) {
+                return;
+            }
             if (Boolean.TRUE.equals(orchardSubplotsTask.getValue())) {
                 try {
                     querySubplotsActivity("WISH");
@@ -449,6 +510,9 @@ public class AntOrchard extends ModelTask {
                 }
             }
             // 首页仪表盘：芭芭农场信息（复用一次首页数据，供 HomeDashboard 解析）
+            if (checkStopped("农场仪表盘")) {
+                return;
+            }
             logOrchardDashboard();
 
         } catch (Throwable t) {
@@ -490,6 +554,9 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             for (int i = 0; i < drawSceneGroups.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject drawScene = drawSceneGroups.optJSONObject(i);
                 if (drawScene == null) {
                     continue;
@@ -536,6 +603,9 @@ public class AntOrchard extends ModelTask {
                 JSONArray stages = personal.optJSONArray("stages");
                 if (stages != null) {
                     for (int i = 0; i < stages.length(); i++) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject stage = stages.optJSONObject(i);
                         if (stage == null || !stage.optBoolean("claimable")) {
                             continue;
@@ -559,7 +629,7 @@ public class AntOrchard extends ModelTask {
                         } else {
                             Log.i(TAG, "助农奖🏅领取[" + medalName + "]失败:" + claimJo);
                         }
-                        TimeUtil.sleep(800);
+                        OrchardRequestGate.pause(800);
                     }
                 }
             }
@@ -580,6 +650,9 @@ public class AntOrchard extends ModelTask {
 
             // 连刮优先（每次 5 张），剩余不足 5 次再单刮清零
             while (blance >= 5) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject batchJo = new JSONObject(AntOrchardRpcCall.batchDrawantorchard(activityId, 5));
                 if (!isSupportAgriSuccess(batchJo) || !batchJo.has("drawAsset")) {
                     Log.i(TAG, "助农刮刮乐:刮奖失败:" + batchJo);
@@ -588,14 +661,20 @@ public class AntOrchard extends ModelTask {
                 JSONArray drawResultList = batchJo.optJSONArray("drawResultList");
                 if (drawResultList != null) {
                     for (int i = 0; i < drawResultList.length(); i++) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject item = drawResultList.optJSONObject(i);
                         logSupportAgriPrize(item == null ? null : item.optJSONObject("prizeVO"));
                     }
                 }
                 blance = batchJo.getJSONObject("drawAsset").optInt("blance");
-                TimeUtil.sleep(800);
+                OrchardRequestGate.pause(800);
             }
             while (blance > 0) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject drawJo = new JSONObject(AntOrchardRpcCall.drawGoodsDraw(activityId));
                 if (!isSupportAgriSuccess(drawJo) || !drawJo.has("drawAsset")) {
                     Log.i(TAG, "助农刮刮乐:刮奖失败:" + drawJo);
@@ -603,7 +682,7 @@ public class AntOrchard extends ModelTask {
                 }
                 logSupportAgriPrize(drawJo.optJSONObject("prizeVO"));
                 blance = drawJo.getJSONObject("drawAsset").optInt("blance");
-                TimeUtil.sleep(800);
+                OrchardRequestGate.pause(800);
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardSupportAgriDraw err:", t);
@@ -687,6 +766,9 @@ public class AntOrchard extends ModelTask {
             int loopCount = 0;
             final int MAX_LOOP = 7;
             do {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 doublecheck = false;
                 String listRes = AntOrchardRpcCall.listTaskantorchard(sceneCode + "_TASK", "antorchard");
                 JSONObject listTask = new JSONObject(listRes);
@@ -698,6 +780,9 @@ public class AntOrchard extends ModelTask {
                     break;
                 }
                 for (int i = 0; i < taskList.length(); i++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject taskInfo = taskList.optJSONObject(i);
                     if (taskInfo == null) {
                         continue;
@@ -750,7 +835,7 @@ public class AntOrchard extends ModelTask {
 
                     // 已完成任务领取奖励（如每日签到）
                     if ("FINISHED".equals(taskStatus)) {
-                        TimeUtil.sleep(2000);
+                        OrchardRequestGate.pause(2000);
                         String awardRes = AntOrchardRpcCall.receiveDrawTaskAwardantorchard(taskSceneCode, taskType);
                         JSONObject sginRes = new JSONObject(awardRes);
                         if (MessageUtil.checkSuccess(TAG, sginRes)) {
@@ -779,6 +864,9 @@ public class AntOrchard extends ModelTask {
                             continue;
                         }
                         for (int cnt = 0; cnt < remain; cnt++) {
+                            if (OrchardRequestGate.isStopped()) {
+                                break;
+                            }
                             TaskAttemptPolicy.Site chouChouLeSite = new TaskAttemptPolicy.Site(
                                     "OrchardChouChouLeTaskList", "农场抽抽乐",
                                     taskType, taskSceneCode,
@@ -804,7 +892,7 @@ public class AntOrchard extends ModelTask {
                                     || outcome == Outcome.SKIPPED) {
                                 break;
                             }
-                            TimeUtil.sleep(1000);
+                            OrchardRequestGate.pause(1000);
                         }
                     }
                 }
@@ -826,6 +914,9 @@ public class AntOrchard extends ModelTask {
             int blance = drawAsset.optInt("blance", 0);
             int drawLoop = 0;
             while (blance > 0 && ++drawLoop <= MAX_DRAW_LOOP) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 jo = new JSONObject(AntOrchardRpcCall.drawantorchard(activityId, sceneCode, "antorchard", userId));
                 if (MessageUtil.checkSuccess(TAG, jo)) {
                     drawAsset = jo.optJSONObject("drawAsset");
@@ -837,7 +928,7 @@ public class AntOrchard extends ModelTask {
                     String prizeName = prizeVO != null ? prizeVO.optString("prizeName", "未知") : "未知";
                     Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖:" + prizeName);
                     FarmFertilizerStats.addFromPrize(prizeVO);
-                    TimeUtil.sleep(2000);
+                    OrchardRequestGate.pause(2000);
                 } else {
                     break;
                 }
@@ -874,6 +965,9 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             for (int attempt = 0; attempt < 6; attempt++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject award = new JSONObject(
                         AntOrchardRpcCall.receiveTaskAwardantorchard(taskType, taskSceneCode));
                 if (MessageUtil.checkResultCode(TAG, award) && MessageUtil.checkSuccess(TAG, award)) {
@@ -881,7 +975,7 @@ public class AntOrchard extends ModelTask {
                     return;
                 }
                 if (attempt < 5) {
-                    TimeUtil.sleep(1500);
+                    OrchardRequestGate.pause(1500);
                 }
             }
             Log.farm("农场抽抽乐🎁领取[" + taskName + "]重试 6 次仍未成功，放弃这一档");
@@ -953,7 +1047,10 @@ public class AntOrchard extends ModelTask {
             Status.flagToday("GoldenBean::chouchoule_game_" + taskType);
             // 上报即时落账的厂商族：轮询 4 轮，状态变为已完成即领奖
             for (int round = 1; round <= 4; round++) {
-                TimeUtil.sleep(3000);
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
+                OrchardRequestGate.pause(3000);
                 String status = queryChouChouLeStatus(taskType);
                 Log.farm("农场抽抽乐🔄[" + title + "]回查第" + round + "轮 状态=" + status);
                 if ("FINISHED".equals(status) || "TO_RECEIVE".equals(status) || "COMPLETED".equals(status)) {
@@ -973,6 +1070,9 @@ public class AntOrchard extends ModelTask {
             JSONArray list = jo.optJSONArray("taskInfoList");
             if (list != null) {
                 for (int i = 0; i < list.length(); i++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject item = list.optJSONObject(i);
                     JSONObject base = item == null ? null : item.optJSONObject("taskBaseInfo");
                     if (base != null && taskType.equals(base.optString("taskType"))) {
@@ -1173,6 +1273,7 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             Status.flagToday("orchard::team::midnightCheck");
+            OrchardRequestGate.beginRound();
             model.syncOrchardTeam(uid);
         } catch (Throwable t) {
             Log.err(TAG, "0点合种预检 err:", t);
@@ -1211,6 +1312,9 @@ public class AntOrchard extends ModelTask {
             JSONArray teamMembers = jo.optJSONArray("teamMembers");
             if (teamMembers != null) {
                 for (int i = 0; i < teamMembers.length(); i++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject member = teamMembers.optJSONObject(i);
                     if (member != null && member.optBoolean("self", false)) {
                         if (member.has("captain")) {
@@ -1266,6 +1370,9 @@ public class AntOrchard extends ModelTask {
             Set<String> attempted = new HashSet<>();
             int round = 0;
             while (round++ < MAX_OPTIONAL_PLAY_ROUNDS) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = new JSONObject(AntOrchardRpcCall.queryOptionalPlay());
                 if (!MessageUtil.checkSuccess(TAG, jo)) {
                     return;
@@ -1282,6 +1389,9 @@ public class AntOrchard extends ModelTask {
                 boolean progressed = false;
 
                 for (int j = 0; j < taskList.length(); j++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject task = taskList.getJSONObject(j);
                     String taskType = task.optString("taskType");
                     String taskStatus = task.optString("taskStatus");
@@ -1381,7 +1491,7 @@ public class AntOrchard extends ModelTask {
                     break;
                 }
                 // 服务端状态推进有延迟，留出落态时间再重拉
-                TimeUtil.sleep(1500);
+                OrchardRequestGate.pause(1500);
             }
         } catch (Throwable th) {
             Log.err(TAG, "queryOptionalPlay err:", th);
@@ -1399,7 +1509,7 @@ public class AntOrchard extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntOrchardRpcCall.finishTaskantorchard(taskType, sceneCode));
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", label, jo);
-            TimeUtil.sleep(500);
+            OrchardRequestGate.pause(500);
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.farm("农场乐园🧾️完成[" + label + "]");
                 return Outcome.DONE;
@@ -1481,9 +1591,15 @@ public class AntOrchard extends ModelTask {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             for (int i = 0; i < taskArray.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject roundTask = taskArray.optJSONObject(i);
                 JSONArray childTasks = roundTask == null ? null : roundTask.optJSONArray("childTaskList");
                 for (int j = 0; childTasks != null && j < childTasks.length(); j++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject child = childTasks.optJSONObject(j);
                     if (child == null || !childTaskId.equals(child.optString("taskId"))) {
                         continue;
@@ -1545,6 +1661,9 @@ public class AntOrchard extends ModelTask {
             JSONObject playInfo = jo.optJSONObject("taskTriggerPlayInfo");
             JSONArray taskList = playInfo == null ? null : playInfo.optJSONArray("taskList");
             for (int i = 0; taskList != null && i < taskList.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject task = taskList.optJSONObject(i);
                 if (task == null || !taskType.equals(task.optString("taskType"))
                         || !sceneCode.equals(task.optString("sceneCode"))) {
@@ -1587,6 +1706,9 @@ public class AntOrchard extends ModelTask {
             //whiteList.add("逛一芝麻树");
             // 可继续添加更多白名单任务
             for (String task : blackList) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 AntOrchardTaskListMap.add(task, task);
             }
 
@@ -1597,6 +1719,9 @@ public class AntOrchard extends ModelTask {
                     JSONArray taskArray = jo.optJSONArray("taskList");
                     if (taskArray != null) {
                         for (int i = 0; i < taskArray.length(); i++) {
+                            if (OrchardRequestGate.isStopped()) {
+                                break;
+                            }
                             jo = taskArray.optJSONObject(i);
                             if (jo == null) {
                                 continue;
@@ -1649,6 +1774,9 @@ public class AntOrchard extends ModelTask {
                     }
                     if (drawSceneGroups != null) {
                         for (int i = 0; i < drawSceneGroups.length(); i++) {
+                            if (OrchardRequestGate.isStopped()) {
+                                break;
+                            }
                             JSONObject drawScene = drawSceneGroups.optJSONObject(i);
                             if (drawScene == null) {
                                 continue;
@@ -1664,6 +1792,9 @@ public class AntOrchard extends ModelTask {
                                 JSONArray taskList = listTask.optJSONArray("taskInfoList");
                                 if (taskList != null) {
                                     for (int j = 0; j < taskList.length(); j++) {
+                                        if (OrchardRequestGate.isStopped()) {
+                                            break;
+                                        }
                                         JSONObject taskInfo = taskList.optJSONObject(j);
                                         if (taskInfo == null) {
                                             continue;
@@ -1712,6 +1843,9 @@ public class AntOrchard extends ModelTask {
             }
             PlantSceneIdMap.load();
             for (int i = 0; i < sceneArray.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 String scene = sceneArray.getString(i);
                 PlantSceneIdMap.add(scene, getSceneDisplayName(scene));
             }
@@ -1735,6 +1869,9 @@ public class AntOrchard extends ModelTask {
             JSONArray sceneArray = jo.getJSONArray("enableSwitchSceneList");
             enableSceneList.clear();
             for (int i = 0; i < sceneArray.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 String scene = sceneArray.getString(i);
                 enableSceneList.add(scene);
 
@@ -1918,6 +2055,9 @@ public class AntOrchard extends ModelTask {
             final int MAX_SPREAD_ROUND = (MAIN_SPREAD_DAILY_LIMIT / BATCH_SPREAD_SIZE + 10) * 8;
             int round = 0;
             for (; round < MAX_SPREAD_ROUND; round++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 if (spreadStalledThisRun) {
                     break;
                 }
@@ -1925,6 +2065,9 @@ public class AntOrchard extends ModelTask {
                 boolean anySceneQualified = false;
                 // 遍历可用场景进行施肥
                 for (PlantScene scene : PlantScene.getEntries()) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     if (enableSceneList.contains(scene.name()) && spreadCfgSceneList.contains(scene.name()) && targetSpreadTimes() > 0) {
                         anySceneQualified = true;
                         // 切换场景。新版支付宝上该接口可能已下线（400000040），
@@ -2560,6 +2703,9 @@ public class AntOrchard extends ModelTask {
     private void handleTaskList(JSONArray taskArray) {
         try {
             for (int i = 0; i < taskArray.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = taskArray.optJSONObject(i);
                 if (jo == null) {
                     continue;
@@ -2617,7 +2763,7 @@ public class AntOrchard extends ModelTask {
                     if (!finishOrchardTask(jo)) {
                         continue;
                     }
-                    TimeUtil.sleep(500);
+                    OrchardRequestGate.pause(500);
                 }
 
                 } catch (Throwable itemErr) {
@@ -2697,6 +2843,9 @@ public class AntOrchard extends ModelTask {
                 }
 
                 for (int cnt = 0; cnt < timesToDo; cnt++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     // taskId 当作 taskType 传给 finishTask（该 RPC 的参数名就叫 taskType）
                     String via = finishTaskTwice(sceneCode, title, taskId);
                     if (via != null) {
@@ -2709,7 +2858,7 @@ public class AntOrchard extends ModelTask {
                     } else {
                         break;
                     }
-                    TimeUtil.sleep(500);
+                    OrchardRequestGate.pause(500);
                 }
                 return true;
             }
@@ -2754,6 +2903,9 @@ public class AntOrchard extends ModelTask {
             }
             int fbTimes = (fbLimit > 0) ? Math.min(100, Math.max(1, fbLimit - fbRights)) : 1;
             for (int cnt = 0; cnt < fbTimes; cnt++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 String via = finishTaskTwice(sceneCode, title, taskId);
                 if (via != null) {
                     Log.farm("肥料任务🕓已触发[" + title + "]第" + (fbRights + cnt + 1) + "次#" + via + "，结果以任务列表为准");
@@ -2761,7 +2913,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     break;
                 }
-                TimeUtil.sleep(500);
+                OrchardRequestGate.pause(500);
             }
             return true;
         } catch (Throwable t) {
@@ -2839,6 +2991,9 @@ public class AntOrchard extends ModelTask {
             }
             Set<String> stillTodo = new HashSet<>();
             for (int i = 0; i < taskArray.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject task = taskArray.optJSONObject(i);
                 if (task == null || !TaskStatus.TODO.name().equals(task.optString("taskStatus"))) {
                     continue;
@@ -2881,6 +3036,9 @@ public class AntOrchard extends ModelTask {
         }
         try {
             for (int i = 0; i < taskList.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 try {
                     JSONObject task = taskList.optJSONObject(i);
                     if (task == null) {
@@ -2953,6 +3111,9 @@ public class AntOrchard extends ModelTask {
 
             // 检查今日是否已领取
             for (int i = 0; i < dailyGifts.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject daily = dailyGifts.getJSONObject(i);
                 if (daily.getString("itemId").equals(itemId) && daily.getBoolean("received")) {
                     Log.record("芭芭农场七日礼包当日奖励已领取");
@@ -2973,6 +3134,9 @@ public class AntOrchard extends ModelTask {
 
                 if (awardArray != null) {
                     for (int i = 0; i < awardArray.length(); i++) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject award = awardArray.optJSONObject(i);
                         if (award == null) {
                             continue;
@@ -3091,6 +3255,9 @@ public class AntOrchard extends ModelTask {
 
         try {
             for (String friendId : friendList) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 if (Status.hasFlagToday("orchardAssist:" + friendId)) {
                     continue;
                 }
@@ -3105,7 +3272,7 @@ public class AntOrchard extends ModelTask {
                 }
 
                 Status.flagToday("orchardAssist:" + friendId, userId);
-                TimeUtil.sleep(5000);
+                OrchardRequestGate.pause(5000);
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardAssistFriend err:", t);
@@ -3125,6 +3292,9 @@ public class AntOrchard extends ModelTask {
 
             JSONArray activityList = jo.getJSONArray("subplotsActivityList");
             for (int i = 0; i < activityList.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject activity = activityList.getJSONObject(i);
                 if (!activityType.equals(activity.getString("activityType"))) {
                     continue;
@@ -3179,6 +3349,9 @@ public class AntOrchard extends ModelTask {
                     }
 
                     for (int i = 0; i < options.length(); i++) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject option = options.optJSONObject(i);
                         if (option == null) {
                             continue;
@@ -3211,6 +3384,9 @@ public class AntOrchard extends ModelTask {
             if ("TO_CHOOSE_PRIZE".equals(status)) {
                 JSONArray prizes = currentInfo.getJSONArray("recommendPrizeList");
                 for (int i = 0; i < prizes.length(); i++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject prize = prizes.getJSONObject(i);
                     if ("FEILIAO".equals(prize.getString("prizeType"))) {
                         String result = AntOrchardRpcCall.choosePrize(prize.getString("sendOrderId"));
@@ -3258,6 +3434,9 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             for (int i = 0; i < revenueList.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject revenue = revenueList.getJSONObject(i);
                 if ("I".equals(revenue.optString("orderStatus"))) {
                     triggerYebMoneyTreeOnce();
@@ -3299,6 +3478,9 @@ public class AntOrchard extends ModelTask {
         try {
             // 循环砸蛋，因为你的RPC方法不支持批量
             for (int i = 0; i < unsmashedGoldenEggs; i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 String response = AntOrchardRpcCall.smashedGoldenEgg();
                 JSONObject jo = new JSONObject(response);
 
@@ -3309,6 +3491,9 @@ public class AntOrchard extends ModelTask {
                     JSONArray batchSmashedList = jo.optJSONArray("batchSmashedList");
                     if (batchSmashedList != null && batchSmashedList.length() > 0) {
                         for (int j = 0; j < batchSmashedList.length(); j++) {
+                            if (OrchardRequestGate.isStopped()) {
+                                break;
+                            }
                             JSONObject smashedItem = batchSmashedList.optJSONObject(j);
                             if (smashedItem != null) {
                                 int manureCount = smashedItem.optInt("manureCount", 0);
@@ -3330,7 +3515,7 @@ public class AntOrchard extends ModelTask {
                 }
 
                 // 每次砸蛋后等待一下
-                TimeUtil.sleep(500);
+                OrchardRequestGate.pause(500);
             }
         } catch (Throwable t) {
             Log.err(TAG, "smashedGoldenEgg err:", t);
@@ -3375,6 +3560,9 @@ public class AntOrchard extends ModelTask {
         }
         JSONArray activities = root.optJSONArray("subplotsActivityList");
         for (int i = 0; activities != null && i < activities.length(); i++) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject activity = activities.optJSONObject(i);
             if (activity == null || !"LIMITED_TIME_CHALLENGE".equals(activity.optString("activityType"))) {
                 continue;
@@ -3470,6 +3658,9 @@ public class AntOrchard extends ModelTask {
             Log.record("开始处理第 " + currentRound + " 轮的 " + childTasks.length() + " 个子任务");
 
             for (int i = 0; i < childTasks.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject child = childTasks.optJSONObject(i);
                 if (child == null || !"TODO".equals(child.optString("taskStatus"))) {
                     continue;
@@ -3496,6 +3687,9 @@ public class AntOrchard extends ModelTask {
                         if (need > 0) {
                             Log.record("施肥任务需补充 " + need + " 次");
                             for (int j = 0; j < need; j++) {
+                                if (OrchardRequestGate.isStopped()) {
+                                    break;
+                                }
                                 // 修复：传递正确的wua参数
                                 String wua = getWua();
                                 String spreadResultStr = AntOrchardRpcCall.orchardSpreadManure("main", false, wua);
@@ -3572,6 +3766,9 @@ public class AntOrchard extends ModelTask {
         public static List<String> getList() {
             List<String> list = new ArrayList<>();
             for (PlantScene scene : values()) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 list.add(scene.name());
             }
             return list;
@@ -3592,6 +3789,7 @@ public class AntOrchard extends ModelTask {
 
     /** 手动运行入口：直接跑一轮广告权益，不看开关 */
     public static void runOrchardSilentRound() {
+        OrchardRequestGate.beginRound();
         collectOrchardAdFertilizer(true);
     }
 
@@ -3606,7 +3804,7 @@ public class AntOrchard extends ModelTask {
     private static void collectOrchardAdFertilizer(boolean manual) {
         try {
             runExpandAdLoop();
-            TimeUtil.sleep(RandomUtil.nextInt(1200, 2000));
+            OrchardRequestGate.pause(RandomUtil.nextInt(1200, 2000));
             runFeedsAdLoop();
             runManureClaimLoop();
         } catch (Throwable t) {
@@ -3621,6 +3819,9 @@ public class AntOrchard extends ModelTask {
         int totalGram = 0;
         try {
             for (int i = 0; i < 10; i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 String created = AntOrchardRpcCall.openAdSlot();
                 if (created == null || created.isEmpty()) {
                     Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮无返回，结束");
@@ -3646,7 +3847,7 @@ public class AntOrchard extends ModelTask {
                     Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮未返回播放业务号，结束");
                     break;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(5000, 8000));
+                OrchardRequestGate.pause(RandomUtil.nextInt(5000, 8000));
                 String settled = AntOrchardRpcCall.settleAdSlot(bizId);
                 if (settled == null || settled.isEmpty()) {
                     Log.record("农场广告权益⏸️[扩展广告]第" + (i + 1) + "轮结算无返回，结束");
@@ -3670,7 +3871,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     Log.farm("农场广告施肥🎁[扩展广告第" + done + "次完成]");
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(3000, 5000));
+                OrchardRequestGate.pause(RandomUtil.nextInt(3000, 5000));
             }
             if (done > 0) {
                 Log.record("农场广告权益📊[扩展广告]完成" + done + "次，累计+" + totalGram + "g");
@@ -3696,6 +3897,9 @@ public class AntOrchard extends ModelTask {
         int totalGram = 0;
         try {
             for (int i = 0; i < 55; i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 String info = AntOrchardRpcCall.fetchAdSlotInfo(spaceCode,
                         "u_sf1fe_" + Long.toHexString(System.currentTimeMillis()));
                 if (info == null || info.isEmpty()) {
@@ -3727,7 +3931,7 @@ public class AntOrchard extends ModelTask {
                     Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮返回缺播放号或奖励信息，结束");
                     break;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(5000, 8000));
+                OrchardRequestGate.pause(RandomUtil.nextInt(5000, 8000));
                 String settled = AntOrchardRpcCall.settleAdSlotWithEvent(bizId, "", spaceCode, event);
                 if (settled == null || settled.isEmpty()) {
                     Log.record("农场广告权益⏸️[施肥礼包广告]第" + (i + 1) + "轮结算无返回，结束");
@@ -3760,7 +3964,7 @@ public class AntOrchard extends ModelTask {
                 } else {
                     Log.farm("农场广告施肥🎁[施肥礼包广告第" + done + "次完成]");
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(3000, 5000));
+                OrchardRequestGate.pause(RandomUtil.nextInt(3000, 5000));
             }
             if (done > 0) {
                 Log.record("农场广告权益📊[施肥礼包广告]完成" + done + "次，累计+" + totalGram + "g");
@@ -3793,6 +3997,9 @@ public class AntOrchard extends ModelTask {
             }
             String uid = UserIdMap.getCurrentUid();
             for (int i = 0; i < tasks.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 try {
                     JSONObject t = tasks.optJSONObject(i);
                     if (t == null) {
@@ -3854,7 +4061,7 @@ public class AntOrchard extends ModelTask {
                     Status.flagToday(flagKey, uid);
                     claimed++;
                     Log.farm("农场广告施肥🎁[任务肥料：" + title + "]");
-                    TimeUtil.sleep(RandomUtil.nextInt(500, 1200));
+                    OrchardRequestGate.pause(RandomUtil.nextInt(500, 1200));
                 } catch (Throwable itemErr) {
                     Log.i(TAG, "任务肥料项异常，跳过: " + itemErr.getMessage());
                 }
@@ -3936,6 +4143,9 @@ public class AntOrchard extends ModelTask {
             }
             Iterator<String> keys = jo.keys();
             while (keys.hasNext()) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 Object val = jo.opt(keys.next());
                 if (val instanceof JSONObject) {
                     int v = pickIntByKey((JSONObject) val, key);

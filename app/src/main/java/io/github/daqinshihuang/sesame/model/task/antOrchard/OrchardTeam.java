@@ -94,6 +94,9 @@ public final class OrchardTeam {
                 Set<String> manualFriends = new LinkedHashSet<>();
                 if (friends != null) {
                     for (String id : friends) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         if (!StringUtil.isEmpty(id) && !id.equals(uid)) {
                             manualFriends.add(id);
                         }
@@ -280,6 +283,9 @@ public final class OrchardTeam {
         JSONArray arr = data.optJSONArray("teammates");
         if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = arr.optJSONObject(i);
                 if (jo == null) {
                     continue;
@@ -322,6 +328,9 @@ public final class OrchardTeam {
             snap.put("captainUid", StringUtil.isEmpty(info.captainUid) ? (info.selfCaptain ? selfUid : "") : info.captainUid);
             JSONArray members = new JSONArray();
             for (Member m : info.members) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject jo = new JSONObject();
                 jo.put("uid", m.uid);
                 jo.put("name", m.name == null ? "" : m.name);
@@ -366,6 +375,9 @@ public final class OrchardTeam {
         boolean hasCaptain = false;
         boolean hasSelf = false;
         for (int i = 0; i < members.length(); i++) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject m = members.optJSONObject(i);
             if (m == null) {
                 return false;
@@ -433,6 +445,9 @@ public final class OrchardTeam {
                         JSONArray members = snap.optJSONArray("members");
                         if (members != null) {
                             for (int i = 0; i < members.length(); i++) {
+                                if (OrchardRequestGate.isStopped()) {
+                                    break;
+                                }
                                 JSONObject m = members.optJSONObject(i);
                                 if (m == null) {
                                     continue;
@@ -573,6 +588,9 @@ public final class OrchardTeam {
         JSONObject item = null;
         long newest = -1L;
         for (String allowed : plan.captainUids) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject cand = inbox == null ? null : inbox.optJSONObject(allowed);
             if (cand != null && !StringUtil.isEmpty(cand.optString("code", ""))) {
                 long at = inviteTime(cand);
@@ -585,6 +603,9 @@ public final class OrchardTeam {
         }
         if (item == null) {
             for (String allowed : plan.captainUids) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 OrchardTeamChat.scanLatestInvite(allowed);
                 // scanLatestInvite 里的 recordReceivedInvite 是另起一次 loadState/saveState 写到文件的，
                 // 本轮的 state 还是旧快照，必须重新读一遍才看得见刚记下的邀请
@@ -675,6 +696,9 @@ public final class OrchardTeam {
     private static String friendNames(Set<String> uids) {
         StringBuilder sb = new StringBuilder();
         for (String u : uids) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             if (sb.length() > 0) sb.append("、");
             sb.append(UserIdMap.getShowName(u));
         }
@@ -720,6 +744,9 @@ public final class OrchardTeam {
         }
         Set<String> memberUids = new LinkedHashSet<>();
         for (Member m : team.members) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             if (!StringUtil.isEmpty(m.uid)) {
                 memberUids.add(m.uid);
             }
@@ -737,6 +764,9 @@ public final class OrchardTeam {
         List<String> missing = new ArrayList<>();
         List<String> capped = new ArrayList<>();
         for (String target : plan.targets) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             if (StringUtil.isEmpty(target) || target.equals(uid) || memberUids.contains(target)) {
                 continue;
             }
@@ -811,6 +841,9 @@ public final class OrchardTeam {
         int sentCount = 0;
         int failedCount = 0;
         for (String target : missing) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject rec = sent.optJSONObject(target);
             if (rec != null) {
                 long at = rec.optLong("at", 0L);

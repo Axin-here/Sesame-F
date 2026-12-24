@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.util.Random;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.TimeUtil;
@@ -42,13 +43,21 @@ public final class OrchardBreakthrough {
     }
 
     private static String callTaobao(String api, String dataText) {
+        if (!OrchardRequestGate.allow(api, MemberActionBudget.CAT_ORCHARD_CARE)) {
+            return null;
+        }
         try {
             JSONObject headers = new JSONObject();
             headers.put("referer", TAOBAO_REFERER);
-            return MtopCaller.call(ApplicationHook.getClassLoader(), api, "1.0",
+            String resp = MtopCaller.call(ApplicationHook.getClassLoader(), api, "1.0",
                     dataText, headers.toString(), TAOBAO_TTID, false, true, 15000);
+            OrchardRequestGate.record(resp);
+            OrchardRequestGate.sleep();
+            return resp;
         } catch (Throwable t) {
+            OrchardRequestGate.recordFailure();
             Log.i(TAG, "callTaobao err api=" + api + ": " + t);
+            OrchardRequestGate.sleep();
             return null;
         }
     }
@@ -178,6 +187,9 @@ public final class OrchardBreakthrough {
                 return -1;
             }
             for (int i = 0; i < shopList.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject item = shopList.optJSONObject(i);
                 if (item == null || !ITEM_CODE.equals(item.optString("itemCode"))) {
                     continue;
@@ -196,6 +208,9 @@ public final class OrchardBreakthrough {
                 JSONArray showRules = benefit.optJSONArray("showRules");
                 if (showRules != null) {
                     for (int j = 0; j < showRules.length(); j++) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject rule = showRules.optJSONObject(j);
                         if (rule == null || !"VIRTUAL_POINT".equals(rule.optString("type"))) {
                             continue;
@@ -213,6 +228,9 @@ public final class OrchardBreakthrough {
             JSONArray itemList = bag.optJSONArray("itemList");
             if (itemList != null) {
                 for (int i = 0; i < itemList.length(); i++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject item = itemList.optJSONObject(i);
                     if (item == null || !ITEM_CODE.equals(item.optString("itemCode"))) {
                         continue;
@@ -267,7 +285,7 @@ public final class OrchardBreakthrough {
 
             String itemResp = queryItem(ITEM_CODE, outerId);
             dump("queryItem.issue.resp", itemResp);
-            TimeUtil.sleep(new Random().nextInt(1000) + 2000);
+            OrchardRequestGate.pause(new Random().nextInt(1000) + 2000);
             return attempt(outerId, ITEM_TIMES);
         } catch (Throwable t) {
             Log.i(TAG, "breakthrough219 err: " + t);

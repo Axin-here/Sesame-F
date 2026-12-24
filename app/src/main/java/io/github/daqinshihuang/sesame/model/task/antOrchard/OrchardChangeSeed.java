@@ -7,6 +7,7 @@ import java.util.Iterator;
 import java.util.Random;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
@@ -74,13 +75,21 @@ public final class OrchardChangeSeed {
     }
 
     private static String callTaobao(String dataText) {
+        if (!OrchardRequestGate.allow(API_COMMON, MemberActionBudget.CAT_ORCHARD_HARVEST)) {
+            return null;
+        }
         try {
             JSONObject headers = new JSONObject();
             headers.put("referer", TAOBAO_REFERER);
-            return MtopCaller.call(ApplicationHook.getClassLoader(), API_COMMON, "1.0",
+            String resp = MtopCaller.call(ApplicationHook.getClassLoader(), API_COMMON, "1.0",
                     dataText, headers.toString(), TAOBAO_TTID, false, true, 15000);
+            OrchardRequestGate.record(resp);
+            OrchardRequestGate.sleep();
+            return resp;
         } catch (Throwable t) {
+            OrchardRequestGate.recordFailure();
             Log.i(TAG, "callTaobao err: " + t);
+            OrchardRequestGate.sleep();
             return null;
         }
     }
@@ -271,6 +280,9 @@ public final class OrchardChangeSeed {
             String targetName = "";
             double targetPrice = -1;
             for (int i = 0; i < seedList.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject item = seedList.optJSONObject(i);
                 if (item == null || item.length() == 0) {
                     continue;
@@ -295,6 +307,9 @@ public final class OrchardChangeSeed {
             }
             if (targetCode.isEmpty()) {
                 for (int i = 0; i < seedList.length(); i++) {
+                    if (OrchardRequestGate.isStopped()) {
+                        break;
+                    }
                     JSONObject item = seedList.optJSONObject(i);
                     if (item == null) {
                         continue;
@@ -323,7 +338,7 @@ public final class OrchardChangeSeed {
             Log.farm("芭芭农场🔄换种开始[" + curDesc + "->" + targetName
                     + (targetPrice > 0 ? " " + String.format("%.1f元", targetPrice) : "") + "]");
 
-            TimeUtil.sleep(new Random().nextInt(1200) + 1800);
+            OrchardRequestGate.pause(new Random().nextInt(1200) + 1800);
             String popResp = changeSeedApi(BIZ_POP, targetCode, PLANT_ID);
             dump("pop.resp seed=" + targetCode, popResp);
             if (popResp == null) {
@@ -338,7 +353,7 @@ public final class OrchardChangeSeed {
                 return false;
             }
 
-            TimeUtil.sleep(new Random().nextInt(1200) + 1800);
+            OrchardRequestGate.pause(new Random().nextInt(1200) + 1800);
             String changeResp = changeSeedApi(BIZ_CHANGE, targetCode, PLANT_ID);
             dump("change.resp seed=" + targetCode, changeResp);
             if (changeResp == null) {
@@ -403,6 +418,9 @@ public final class OrchardChangeSeed {
         }
         Iterator<String> keys = jo.keys();
         while (keys.hasNext()) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject child = jo.optJSONObject(keys.next());
             if (child != null) {
                 int r = findInt(child, key, depth + 1);
@@ -424,6 +442,9 @@ public final class OrchardChangeSeed {
         }
         Iterator<String> keys = jo.keys();
         while (keys.hasNext()) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject child = jo.optJSONObject(keys.next());
             if (child != null) {
                 JSONArray r = findArray(child, key, depth + 1);
@@ -445,6 +466,9 @@ public final class OrchardChangeSeed {
         }
         Iterator<String> keys = jo.keys();
         while (keys.hasNext()) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject child = jo.optJSONObject(keys.next());
             if (child != null) {
                 JSONObject r = findObject(child, key, depth + 1);
@@ -465,6 +489,9 @@ public final class OrchardChangeSeed {
         }
         Iterator<String> keys = jo.keys();
         while (keys.hasNext()) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject child = jo.optJSONObject(keys.next());
             if (child != null) {
                 JSONObject r = findHolder(child, key, depth + 1);

@@ -5,6 +5,7 @@ import org.json.JSONObject;
 import java.util.Calendar;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.Status;
@@ -62,9 +63,14 @@ public final class OrchardRabbitGain {
     }
 
     private static double[] fetchSnapshot() {
+        if (!OrchardRequestGate.allow(API_SNAPSHOT, MemberActionBudget.CAT_ORCHARD_HARVEST)) {
+            return null;
+        }
         try {
             String raw = MtopCaller.call(ApplicationHook.getClassLoader(), API_SNAPSHOT, "1.0",
                     snapshotBody(), "{\"referer\":\"" + REFERER + "\"}", TTID, false, true, 15000);
+            OrchardRequestGate.record(raw);
+            OrchardRequestGate.sleep();
             if (raw == null || raw.isEmpty()) {
                 return null;
             }
@@ -84,7 +90,9 @@ public final class OrchardRabbitGain {
             int maxAmount = self.optInt("maxAmount", -1);
             return new double[]{amount, maxAmount};
         } catch (Throwable t) {
+            OrchardRequestGate.recordFailure();
             Log.i(TAG, "快照补查失败: " + t);
+            OrchardRequestGate.sleep();
             return null;
         }
     }
@@ -116,8 +124,13 @@ public final class OrchardRabbitGain {
             if (used >= MAX_PER_DAY) {
                 return;
             }
+            if (!OrchardRequestGate.allow(API_COLLECT, MemberActionBudget.CAT_ORCHARD_HARVEST)) {
+                return;
+            }
             String raw = MtopCaller.call(ApplicationHook.getClassLoader(), API_COLLECT, "1.0",
                     body(), "{\"referer\":\"" + REFERER + "\"}", TTID, true, true, 15000);
+            OrchardRequestGate.record(raw);
+            OrchardRequestGate.sleep();
             if (raw == null || raw.isEmpty()) {
                 Log.i(TAG, "collect 无返回, amount=" + amount);
                 return;
@@ -136,7 +149,9 @@ public final class OrchardRabbitGain {
                 Log.farm("芭芭农场🐰兔子收取未成功" + (data == null ? "无data" : data.toString()));
             }
         } catch (Throwable t) {
+            OrchardRequestGate.recordFailure();
             Log.i(TAG, "collect err: " + t);
+            OrchardRequestGate.sleep();
         }
     }
 }

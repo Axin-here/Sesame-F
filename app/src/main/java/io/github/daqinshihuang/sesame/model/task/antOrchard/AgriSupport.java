@@ -131,6 +131,9 @@ public final class AgriSupport {
                 return 0;
             }
             for (int i = 0; i < stages.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject stage = stages.optJSONObject(i);
                 if (stage == null || !stage.optBoolean("claimable")) {
                     continue;
@@ -142,7 +145,7 @@ public final class AgriSupport {
                 if (claimOne(stageId, stageRewardName(stage))) {
                     claimed++;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(1200, 2600));
+                OrchardRequestGate.pause(RandomUtil.nextInt(1200, 2600));
             }
         } catch (Throwable t) {
             Log.err(TAG, "claimAll err:", t);
@@ -203,6 +206,9 @@ public final class AgriSupport {
 
             int round = 0;
             while (available > 0 && round < MAX_BATCH_ROUND) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 round++;
                 int batch = Math.min(available, BATCH_MAX);
                 String batchRes = AntOrchardRpcCall.batchDrawAgriGoods(activityId, sceneCode, batch);
@@ -220,6 +226,9 @@ public final class AgriSupport {
                 JSONArray list = jo.optJSONArray("drawResultList");
                 if (list != null) {
                     for (int i = 0; i < list.length(); i++) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject item = list.optJSONObject(i);
                         if (item == null) {
                             continue;
@@ -254,7 +263,7 @@ public final class AgriSupport {
                 if (okCount == 0) {
                     break;
                 }
-                TimeUtil.sleep(RandomUtil.nextInt(2500, 4500));
+                OrchardRequestGate.pause(RandomUtil.nextInt(2500, 4500));
             }
         } catch (Throwable t) {
             Log.err(TAG, "draw err:", t);

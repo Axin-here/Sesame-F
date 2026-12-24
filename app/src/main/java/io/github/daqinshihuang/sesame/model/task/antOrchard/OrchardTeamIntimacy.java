@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.util.Calendar;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -54,15 +55,23 @@ public final class OrchardTeamIntimacy {
     }
 
     private static JSONObject call(String api, String scene, boolean post) {
+        if (!OrchardRequestGate.allow(AntOrchardRpcCall.requestKey(api, scene),
+                MemberActionBudget.CAT_ORCHARD_FRIEND)) {
+            return null;
+        }
         try {
             String raw = MtopCaller.call(ApplicationHook.getClassLoader(), api, "1.0", body(scene),
                     "{\"referer\":\"" + REFERER + "\"}", TTID, post, true, 15000);
+            OrchardRequestGate.record(raw);
+            OrchardRequestGate.sleep();
             if (raw == null || raw.isEmpty()) {
                 return null;
             }
             return new JSONObject(raw);
         } catch (Throwable t) {
+            OrchardRequestGate.recordFailure();
             Log.i(TAG, "call err api=" + api + " scene=" + scene + " post=" + post + ": " + t);
+            OrchardRequestGate.sleep();
             return null;
         }
     }
@@ -92,7 +101,13 @@ public final class OrchardTeamIntimacy {
             return first;
         }
         for (String scene : new String[]{SCENE_FUGUO, SCENE_ORCHARD}) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             for (boolean post : new boolean[]{false, true}) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 if (scene.equals(preferredScene) && post == preferredPost) {
                     continue;
                 }
@@ -114,6 +129,9 @@ public final class OrchardTeamIntimacy {
         }
         int n = 0;
         for (int i = 0; i < rewardList.length(); i++) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject r = rewardList.optJSONObject(i);
             if (r != null && r.optBoolean("canReward", false) && !r.optBoolean("hasRewarded", true)) {
                 n++;
@@ -177,6 +195,9 @@ public final class OrchardTeamIntimacy {
             int rounds = 0;
             int left = remain;
             while (rounds < MAX_ROUNDS && left > 0) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 rounds++;
                 JSONObject resp = call(API_TEAM_REWARD, preferredScene, preferredPost);
                 if (resp == null) {

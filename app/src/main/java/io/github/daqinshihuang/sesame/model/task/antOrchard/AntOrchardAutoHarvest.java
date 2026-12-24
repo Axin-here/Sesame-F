@@ -83,7 +83,7 @@ public class AntOrchardAutoHarvest {
         try {
             Log.record(LOG_TAG + "开始自动收获");
 
-            TimeUtil.sleep(getRandomDelay());
+            OrchardRequestGate.pause(getRandomDelay());
 
             Log.record(LOG_TAG + "打开种成记录(执行收获)...");
             String exchangeResp = silentFetchExchange();
@@ -97,7 +97,7 @@ public class AntOrchardAutoHarvest {
             if (!ok) {
                 Log.farm(LOG_TAG + "静默失败[跳转前台页面]");
                 openUrl(FIXED_EXCHANGE_URL);
-                TimeUtil.sleep(getRandomDelay());
+                OrchardRequestGate.pause(getRandomDelay());
             }
 
             if (enableAutoPlant) {
@@ -133,7 +133,7 @@ public class AntOrchardAutoHarvest {
         try {
             Log.record(LOG_TAG + "开始自动种植...");
 
-            TimeUtil.sleep(getRandomDelay());
+            OrchardRequestGate.pause(getRandomDelay());
 
             String[] selected = selectSeed(seedSource, selectedSeeds);
             if (selected == null) {
@@ -149,7 +149,7 @@ public class AntOrchardAutoHarvest {
                 Log.record(LOG_TAG + "淘宝途径默认选第一个有库存种子: " + seedName);
             }
 
-            TimeUtil.sleep(getRandomDelay());
+            OrchardRequestGate.pause(getRandomDelay());
 
             String result = AntOrchardRpcCall.orchardSelectSeed(seedCode);
             JSONObject jo = new JSONObject(result);
@@ -242,6 +242,9 @@ public class AntOrchardAutoHarvest {
             return;
         }
         for (int i = 0; i < list.length(); i++) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             JSONObject seed = list.optJSONObject(i);
             if (seed == null) {
                 continue;
@@ -258,10 +261,16 @@ public class AntOrchardAutoHarvest {
         List<String> options = new ArrayList<>();
         String[] first = null;
         for (JSONArray list : new JSONArray[]{seedList, unlimitList}) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             if (list == null) {
                 continue;
             }
             for (int i = 0; i < list.length(); i++) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 JSONObject seed = list.optJSONObject(i);
                 if (seed == null || !seed.optBoolean("hasInventory", false)) {
                     continue;
@@ -299,6 +308,9 @@ public class AntOrchardAutoHarvest {
         List<String> available = new ArrayList<>();
         String[] picked = null;
         for (AlipayOrchardSeed seed : AlipayOrchardSeed.getList()) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             if (!selectedSeeds.contains(seed.getId())) {
                 continue;
             }
@@ -330,6 +342,9 @@ public class AntOrchardAutoHarvest {
     private static String formatOptions(List<String> options) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < options.size(); i++) {
+            if (OrchardRequestGate.isStopped()) {
+                break;
+            }
             if (i > 0) {
                 sb.append("、");
             }
@@ -364,6 +379,9 @@ public class AntOrchardAutoHarvest {
                 String detail = "";
                 if (records != null) {
                     for (int i = 0; i < records.length(); i++) {
+                        if (OrchardRequestGate.isStopped()) {
+                            break;
+                        }
                         JSONObject r = records.optJSONObject(i);
                         if (r != null && "UNEXCHANGED".equals(r.optString("status"))) {
                             detail = r.optString("title", "") + "已种成，用时"
@@ -397,11 +415,21 @@ public class AntOrchardAutoHarvest {
      * 静默拉取兑换列表(不走页面, 直接 mtop), 失败返回 null
      */
     private static String silentFetchExchange() {
+        // MTOP 通道同样走农场闸门：收获列表按农场分类计预算、同 key 限次、失败登记与节拍等待
+        final String api = "mtop.tmall.farm.commonapi.get";
+        if (!OrchardRequestGate.allow(api, io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget.CAT_ORCHARD_HARVEST)) {
+            return null;
+        }
         try {
             String data = "{\"bizParam\":\"{}\",\"bizType\":\"plantTree.showFruitList\"}";
-            return MtopCaller.call(ApplicationHook.getClassLoader(), "mtop.tmall.farm.commonapi.get", data);
+            String resp = MtopCaller.call(ApplicationHook.getClassLoader(), api, data);
+            OrchardRequestGate.record(resp);
+            OrchardRequestGate.sleep();
+            return resp;
         } catch (Throwable t) {
+            OrchardRequestGate.recordFailure();
             Log.i(TAG, "silentFetchExchange err: " + t);
+            OrchardRequestGate.sleep();
             return null;
         }
     }

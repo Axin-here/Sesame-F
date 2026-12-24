@@ -266,6 +266,27 @@ public final class MemberActionBudget {
     /** 蚂蚁庄园其它（未归类）。 */
     public static final String CAT_FARM_OTHER = "farm.other";
 
+    /** 芭芭农场主页/进园/同步/种子列表/额外信息。 */
+    public static final String CAT_ORCHARD_HOME = "orchard.home";
+    /** 芭芭农场照料：施肥/除草/雇工/切换场景。 */
+    public static final String CAT_ORCHARD_CARE = "orchard.care";
+    /** 芭芭农场收获与种植（选种/换种/自动收获）。 */
+    public static final String CAT_ORCHARD_HARVEST = "orchard.harvest";
+    /** 芭芭农场任务列表/申报/领奖/签到/任务肥料。 */
+    public static final String CAT_ORCHARD_TASK = "orchard.task";
+    /** 芭芭农场好友助力/合种队伍/小队亲密度/回访奖励。 */
+    public static final String CAT_ORCHARD_FRIEND = "orchard.friend";
+    /** 芭芭农场抽奖：抽抽乐/七日礼包/开宝箱/砸金蛋/助农刮卡。 */
+    public static final String CAT_ORCHARD_DRAW = "orchard.draw";
+    /** 芭芭农场活动：子地块/许愿/居民营地/限时挑战/余额宝。 */
+    public static final String CAT_ORCHARD_ACTIVITY = "orchard.activity";
+    /** 芭芭农场广告权益：扩展广告/施肥礼包广告/任务肥料。 */
+    public static final String CAT_ORCHARD_AD = "orchard.ad";
+    /** 芭芭农场乐园与游戏：游戏中心/乐园可选游戏/游戏时长/游戏事件。 */
+    public static final String CAT_ORCHARD_GAME = "orchard.game";
+    /** 芭芭农场其它（未归类）。 */
+    public static final String CAT_ORCHARD_OTHER = "orchard.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -385,6 +406,16 @@ public final class MemberActionBudget {
         m.put(CAT_FARM_GAME, 420);
         m.put(CAT_FARM_DONATE, 140);
         m.put(CAT_FARM_OTHER, 60);
+        m.put(CAT_ORCHARD_HOME, 320);
+        m.put(CAT_ORCHARD_CARE, 480);
+        m.put(CAT_ORCHARD_HARVEST, 120);
+        m.put(CAT_ORCHARD_TASK, 760);
+        m.put(CAT_ORCHARD_FRIEND, 320);
+        m.put(CAT_ORCHARD_DRAW, 420);
+        m.put(CAT_ORCHARD_ACTIVITY, 260);
+        m.put(CAT_ORCHARD_AD, 160);
+        m.put(CAT_ORCHARD_GAME, 520);
+        m.put(CAT_ORCHARD_OTHER, 60);
         return m;
     }
 
@@ -738,6 +769,36 @@ public final class MemberActionBudget {
         }
         if (CAT_FARM_OTHER.equals(cat)) {
             return "庄园其它";
+        }
+        if (CAT_ORCHARD_HOME.equals(cat)) {
+            return "芭芭农场主页与状态";
+        }
+        if (CAT_ORCHARD_CARE.equals(cat)) {
+            return "芭芭农场照料与施肥";
+        }
+        if (CAT_ORCHARD_HARVEST.equals(cat)) {
+            return "芭芭农场收获与种植";
+        }
+        if (CAT_ORCHARD_TASK.equals(cat)) {
+            return "芭芭农场任务与领奖";
+        }
+        if (CAT_ORCHARD_FRIEND.equals(cat)) {
+            return "芭芭农场好友与合种";
+        }
+        if (CAT_ORCHARD_DRAW.equals(cat)) {
+            return "芭芭农场抽奖与刮卡";
+        }
+        if (CAT_ORCHARD_ACTIVITY.equals(cat)) {
+            return "芭芭农场活动与挑战";
+        }
+        if (CAT_ORCHARD_AD.equals(cat)) {
+            return "芭芭农场广告权益";
+        }
+        if (CAT_ORCHARD_GAME.equals(cat)) {
+            return "芭芭农场乐园与游戏";
+        }
+        if (CAT_ORCHARD_OTHER.equals(cat)) {
+            return "芭芭农场其它";
         }
         return cat;
     }

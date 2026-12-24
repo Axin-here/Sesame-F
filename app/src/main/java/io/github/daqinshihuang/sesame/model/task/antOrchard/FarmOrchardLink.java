@@ -53,7 +53,7 @@ public final class FarmOrchardLink {
                 Log.i(TAG, "进园无返回或失败，留待下轮");
                 return;
             }
-            TimeUtil.sleep(RandomUtil.delay());
+            OrchardRequestGate.pause(RandomUtil.delay());
 
             CuisineTask task = queryTask();
             if (task == null) {
@@ -78,7 +78,7 @@ public final class FarmOrchardLink {
                 if (!spreadOnce()) {
                     return;
                 }
-                TimeUtil.sleep(RandomUtil.delay());
+                OrchardRequestGate.pause(RandomUtil.delay());
                 task = queryTask();
                 if (task == null) {
                     return;
@@ -174,6 +174,9 @@ public final class FarmOrchardLink {
             }
             String[] lines = content.split("\n");
             for (String line : lines) {
+                if (OrchardRequestGate.isStopped()) {
+                    break;
+                }
                 if (!line.trim().isEmpty()) {
                     return line.trim();
                 }
