@@ -784,14 +784,17 @@ public class AntMemberExchange {
             }
 
             // 详情缺失时补详情
-            if (MemberBenefitIdMap.getItemId(benefitId).isEmpty() || MemberBenefitIdMap.getStrategyType(benefitId).isEmpty()) {
+            if (MemberBenefitIdMap.getItemId(benefitId).isEmpty()) {
                 parseAndAddBenefit(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
             }
 
             String itemId = MemberBenefitIdMap.getItemId(benefitId);
-            String strategyType = MemberBenefitIdMap.getStrategyType(benefitId);
-            if (itemId.isEmpty() || strategyType.isEmpty()) {
-                Log.i(TAG, "[" + name + "] 详情不足（itemId=" + itemId + ", strategyType=" + strategyType + "），跳过");
+            // strategyType 只用来判断兑换方式，服务端不给时由 MemberGrabRules 按现金价推断，
+            // 不能当硬前提：把它当门禁时所有商品都会被判「详情不足」而永远不发请求
+            String strategyType = MemberGrabRules.exchangeType(
+                    MemberBenefitIdMap.getStrategyType(benefitId), MemberBenefitIdMap.getYuan(benefitId));
+            if (itemId.isEmpty()) {
+                Log.i(TAG, "[" + name + "] 详情不足（itemId 为空），跳过");
                 return 0;
             }
 
@@ -807,7 +810,7 @@ public class AntMemberExchange {
                 return 0;
             }
 
-            JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
+            JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType, yuan));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 if (!confirmGranted(name, point, pointBalance > 0 ? pointBalance : queryPointBalance(), jo)) {
                     TodayLedger.failure("兑换[" + name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
@@ -825,7 +828,7 @@ public class AntMemberExchange {
             String resultCode = jo.optString("resultCode");
             if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
                 Log.i(TAG, "[" + name + "] " + strategyType + " 失败(" + resultCode + ")，尝试 POINT_CASH_PAY");
-                JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, "POINT_CASH_PAY"));
+                JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, "POINT_CASH_PAY", yuan));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(benefitId);
                     TodayLedger.pending("[" + name + "]已切换混合支付并待付款，需" + point
@@ -1162,6 +1165,11 @@ public class AntMemberExchange {
          */
         boolean belongsTo(int hour) {
             return grabHour > 0 && grabHour == hour;
+        }
+
+        /** 换成指定场次的副本：场次未知的商品兜底到用户配置的整点时用。 */
+        SecKillCandidate atHour(int targetHour) {
+            return new SecKillCandidate(benefitId, name, itemId, strategyType, point, yuan, targetHour);
         }
 
         /** 混合支付（需现金）商品：整点连打阶段跳过，放到窗口末次再试。 */
@@ -1655,7 +1663,8 @@ public class AntMemberExchange {
             return;
         }
 
-        int unknownHour = 0;
+        // 场次未知的商品先单独放着：一个已知候选都没有时才按配置整点兜底
+        java.util.List<SecKillCandidate> unknownHourItems = new java.util.ArrayList<>();
         for (String benefitId : benefitIds) {
             if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
                 continue;
@@ -1665,28 +1674,36 @@ public class AntMemberExchange {
                 name = benefitId;
             }
             String itemId = MemberBenefitIdMap.getItemId(benefitId);
-            String strategyType = MemberBenefitIdMap.getStrategyType(benefitId);
-            if (prewarm && (itemId.isEmpty() || strategyType.isEmpty())) {
+            if (prewarm && itemId.isEmpty()) {
                 // 详情缺失：整点前补一次，避免到点还要多花一个 RPC
                 parseAndAddBenefit(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
                 itemId = MemberBenefitIdMap.getItemId(benefitId);
-                strategyType = MemberBenefitIdMap.getStrategyType(benefitId);
             }
-            if (itemId.isEmpty() || strategyType.isEmpty()) {
-                Log.i(TAG, "[" + name + "] 详情不足（itemId=" + itemId + ", strategyType="
-                        + strategyType + "），不参与秒杀");
+            if (itemId.isEmpty()) {
+                Log.i(TAG, "[" + name + "] 没有 itemId，无法兑换，不参与秒杀");
                 continue;
             }
+            String yuan = MemberBenefitIdMap.getYuan(benefitId);
+            // 兑换方式按策略推断，缺策略不再拦：服务端已不稳定返回 strategyType
+            String strategyType = MemberGrabRules.exchangeType(
+                    MemberBenefitIdMap.getStrategyType(benefitId), yuan);
             int grabHour = parsePositive(MemberBenefitIdMap.getGrabHour(benefitId));
-            if (grabHour <= 0) {
-                // 场次不明就不上整点的枪：否则 10 点的货会被 20 点的枪打到
-                unknownHour++;
-                continue;
+            SecKillCandidate candidate = new SecKillCandidate(benefitId, name, itemId, strategyType,
+                    parsePositive(MemberBenefitIdMap.getPoint(benefitId)), yuan, grabHour);
+            if (MemberGrabRules.fallbackEligible(MemberBenefitIdMap.getGrabHour(benefitId), false)) {
+                unknownHourItems.add(candidate);
+            } else {
+                secKillCandidates.add(candidate);
             }
-            secKillCandidates.add(new SecKillCandidate(benefitId, name, itemId, strategyType,
-                    parsePositive(MemberBenefitIdMap.getPoint(benefitId)),
-                    MemberBenefitIdMap.getYuan(benefitId),
-                    grabHour));
+        }
+        if (secKillCandidates.isEmpty() && !unknownHourItems.isEmpty()) {
+            // 兜底：已知场次一件都没有，就把场次未知的商品挂到当前配置的整点，
+            // 否则「勾了但永远不抢」——服务端不再返回 grabHour 时这是唯一能打出去的路
+            for (SecKillCandidate c : unknownHourItems) {
+                secKillCandidates.add(c.atHour(hour));
+            }
+            Log.record("会员积分秒杀[" + hour + "点]#" + unknownHourItems.size()
+                    + "件商品未取到开抢整点，按配置整点兜底");
         }
         // 候选列表写一条明细：用户能直接对照配置页的勾选顺序，确认到点会按什么顺序抢
         if (!secKillCandidates.isEmpty()) {
@@ -1701,9 +1718,9 @@ public class AntMemberExchange {
             }
             Log.record(plan.toString());
         }
-        if (unknownHour > 0) {
-            Log.record("会员积分秒杀[" + hour + "点]" + unknownHour
-                    + "件未取到开抢整点，不参与自动枪（可在权益列表点立即兑换）");
+        if (!unknownHourItems.isEmpty() && !secKillCandidates.isEmpty()) {
+            Log.record("会员积分秒杀[" + hour + "点]#" + unknownHourItems.size()
+                    + "件场次未知的商品本整点不打（有确定场次的候选优先）");
         }
     }
 
@@ -2017,7 +2034,7 @@ public class AntMemberExchange {
                 return consumed;
             }
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
-                    candidate.benefitId, candidate.itemId, candidate.strategyType));
+                    candidate.benefitId, candidate.itemId, candidate.strategyType, candidate.yuan));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, jo)) {
                     TodayLedger.failure("秒杀[" + candidate.name + "]回执成功但未核实到账，请在支付宝兑换记录确认");
@@ -2043,7 +2060,7 @@ public class AntMemberExchange {
             // 瞬时失败（超时/系统错误/空码）立刻原地重试一次：整点那几秒里等下一档 offset 太浪费
             if (isTransientFailure(resultCode)) {
                 JSONObject joRetry = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
-                        candidate.benefitId, candidate.itemId, candidate.strategyType));
+                        candidate.benefitId, candidate.itemId, candidate.strategyType, candidate.yuan));
                 if (MessageUtil.checkResultCode(TAG, joRetry)) {
                     if (!confirmGranted(candidate.name, candidate.point, secKillPointBalance, joRetry)) {
                         TodayLedger.failure("秒杀[" + candidate.name + "]重试回执成功但未核实到账，请在支付宝兑换记录确认");
@@ -2063,7 +2080,7 @@ public class AntMemberExchange {
             // 策略不匹配时按混合支付再抢一次（原逻辑保留，仅一次）
             if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
                 JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(
-                        candidate.benefitId, candidate.itemId, "POINT_CASH_PAY"));
+                        candidate.benefitId, candidate.itemId, "POINT_CASH_PAY", candidate.yuan));
                 if (MessageUtil.checkResultCode(TAG, jo2)) {
                     Status.memberPointExchangeBenefitToday(candidate.benefitId);
                     TodayLedger.pending("秒杀[" + candidate.name + "]已切换混合支付并待付款，需"

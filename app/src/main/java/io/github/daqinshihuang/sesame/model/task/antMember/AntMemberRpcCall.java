@@ -1126,10 +1126,15 @@ public class AntMemberRpcCall {
         }
     }
 
-    public static String exchangeMemberBenefit(String benefitId, String itemId, String strategyType) {
+    /**
+     * 兑换权益。
+     *
+     * @param yuan 现金价，只用于 strategyType 缺失时推断兑换方式；传空串表示按纯积分推断
+     */
+    public static String exchangeMemberBenefit(String benefitId, String itemId, String strategyType, String yuan) {
         String requestId = "requestId" + System.currentTimeMillis();
         String alipayClientVersion = ApplicationHook.getAlipayVersion().getVersionString();
-        String exchangeType = "POINT_PAY".equals(strategyType) ? "POINT_PAY" : "POINT_CASH_PAY";
+        String exchangeType = MemberGrabRules.exchangeType(strategyType, yuan);
         String args = "[{\"benefitId\":\"" + benefitId + "\",\"cityCode\":\"510100\",\"exchangeType\":\""
                 + exchangeType + "\",\"itemId\":\"" + itemId
                 + "\",\"miniAppId\":\"\",\"orderSource\":\"\",\"requestId\":\"" + requestId

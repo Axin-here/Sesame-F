@@ -58,6 +58,34 @@ public final class MemberGrabRules {
         return hour > 0 && nowHour >= 0 && nowHour < hour;
     }
 
+    /**
+     * 兑换方式：服务端给了明确策略就用它，没给就按「有没有现金价」推断。
+     *
+     * <p>服务端的权益详情已不再稳定返回 strategyType，继续把它当硬前提会让所有商品都被判成
+     * 「详情不足」而永远不发请求。这里只把空值当成"未知"，不改变有值时的行为。
+     */
+    public static String exchangeType(String strategyType, String yuan) {
+        if (strategyType != null) {
+            String s = strategyType.trim();
+            if ("POINT_PAY".equalsIgnoreCase(s)) {
+                return "POINT_PAY";
+            }
+            if ("POINT_CASH_PAY".equalsIgnoreCase(s)) {
+                return "POINT_CASH_PAY";
+            }
+        }
+        return isPositiveAmount(yuan) ? "POINT_CASH_PAY" : "POINT_PAY";
+    }
+
+    /**
+     * 场次未知的商品能否按用户配置的整点兜底。
+     *
+     * <p>只有一个整点都没有已知候选时才兜底：有确定场次的商品优先，避免 10 点的货被 20 点的枪打。
+     */
+    public static boolean fallbackEligible(String grabHour, boolean hasKnownCandidate) {
+        return !hasKnownCandidate && grabHour(grabHour) <= 0;
+    }
+
     /** 价格文案：纯积分或「积分+X元」；都解析不出时返回空串。 */
     public static String priceText(String point, String yuan) {
         int points = parsePoint(point);

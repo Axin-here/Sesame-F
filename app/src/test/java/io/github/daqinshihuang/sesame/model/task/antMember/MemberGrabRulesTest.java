@@ -67,6 +67,33 @@ public class MemberGrabRulesTest {
     }
 
     @Test
+    public void exchangeTypeFallsBackToCashPriceWhenStrategyMissing() {
+        // 服务端给了明确策略就照用
+        assertEquals("POINT_PAY", MemberGrabRules.exchangeType("POINT_PAY", "9.90"));
+        assertEquals("POINT_CASH_PAY", MemberGrabRules.exchangeType("POINT_CASH_PAY", "0"));
+        // 策略缺失（服务端常见）时按有没有现金价推断，不能因此判成不可兑换
+        assertEquals("POINT_PAY", MemberGrabRules.exchangeType("", "0"));
+        assertEquals("POINT_PAY", MemberGrabRules.exchangeType("", ""));
+        assertEquals("POINT_PAY", MemberGrabRules.exchangeType(null, null));
+        assertEquals("POINT_CASH_PAY", MemberGrabRules.exchangeType("", "9.9"));
+        // 未知策略同样按现金价推断
+        assertEquals("POINT_PAY", MemberGrabRules.exchangeType("OTHER", "0"));
+    }
+
+    @Test
+    public void unknownHourOnlyFallsBackWhenNoKnownCandidate() {
+        // 场次未知且一件确定候选都没有：允许按配置整点兜底
+        assertTrue(MemberGrabRules.fallbackEligible("-1", false));
+        assertTrue(MemberGrabRules.fallbackEligible("", false));
+        assertTrue(MemberGrabRules.fallbackEligible(null, false));
+        // 已有确定场次的候选：未知场次的商品不掺进来，避免 10 点的货被 20 点的枪打
+        assertFalse(MemberGrabRules.fallbackEligible("-1", true));
+        // 场次已知的商品永远走正常场次
+        assertFalse(MemberGrabRules.fallbackEligible("10", false));
+        assertFalse(MemberGrabRules.fallbackEligible("10", true));
+    }
+
+    @Test
     public void displayNameCarriesPriceAndHour() {
         assertEquals("星巴克券（150积分 · 10点）",
                 MemberGrabRules.displayName("星巴克券", "150", "0", "10"));
