@@ -226,6 +226,24 @@ public final class MemberActionBudget {
     public static final String CAT_SPORTS_ISLAND = "sports.island";
     /** 运动中心其它（未归类 / 授权校验）。 */
     public static final String CAT_SPORTS_OTHER = "sports.other";
+    /** 体育乐游记主页与状态（活动探测 / 状态 / 首页 / 体力刷新）。 */
+    public static final String CAT_DOGSPORT_HOME = "dogsport.home";
+    /** 体育乐游记签到（每日签到 / 连签位查询 / 连签）。 */
+    public static final String CAT_DOGSPORT_SIGN = "dogsport.sign";
+    /** 体育乐游记任务中心（任务列表 / preDone / done / 详情 / 点商品 / 领奖）。 */
+    public static final String CAT_DOGSPORT_TASK = "dogsport.task";
+    /** 体育乐游记前进（forward）。 */
+    public static final String CAT_DOGSPORT_FORWARD = "dogsport.forward";
+    /** 体育乐游记游玩记录（记录列表 / 切换城市 / 可领奖列表 / 选奖）。 */
+    public static final String CAT_DOGSPORT_RECORD = "dogsport.record";
+    /** 体育乐游记天天开蚌（状态 / 签到 / 开蚌）。 */
+    public static final String CAT_DOGSPORT_CLAM = "dogsport.clam";
+    /** 体育乐游记天天挖矿（状态 / 签到 / 收矿）。 */
+    public static final String CAT_DOGSPORT_MINING = "dogsport.mining";
+    /** 体育乐游记周周刮刮乐。 */
+    public static final String CAT_DOGSPORT_SCRATCH = "dogsport.scratch";
+    /** 体育乐游记其它（未归类）。 */
+    public static final String CAT_DOGSPORT_OTHER = "dogsport.other";
 
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
@@ -327,6 +345,15 @@ public final class MemberActionBudget {
         m.put(CAT_SPORTS_ITEM, 20);
         m.put(CAT_SPORTS_ISLAND, 180);
         m.put(CAT_SPORTS_OTHER, 40);
+        m.put(CAT_DOGSPORT_HOME, 600);
+        m.put(CAT_DOGSPORT_SIGN, 40);
+        m.put(CAT_DOGSPORT_TASK, 900);
+        m.put(CAT_DOGSPORT_FORWARD, 2400);
+        m.put(CAT_DOGSPORT_RECORD, 200);
+        m.put(CAT_DOGSPORT_CLAM, 40);
+        m.put(CAT_DOGSPORT_MINING, 40);
+        m.put(CAT_DOGSPORT_SCRATCH, 20);
+        m.put(CAT_DOGSPORT_OTHER, 40);
         return m;
     }
 
@@ -623,6 +650,33 @@ public final class MemberActionBudget {
         }
         if (CAT_SPORTS_OTHER.equals(cat)) {
             return "运动其它";
+        }
+        if (CAT_DOGSPORT_HOME.equals(cat)) {
+            return "乐游记主页与状态";
+        }
+        if (CAT_DOGSPORT_SIGN.equals(cat)) {
+            return "乐游记签到";
+        }
+        if (CAT_DOGSPORT_TASK.equals(cat)) {
+            return "乐游记任务中心";
+        }
+        if (CAT_DOGSPORT_FORWARD.equals(cat)) {
+            return "乐游记前进";
+        }
+        if (CAT_DOGSPORT_RECORD.equals(cat)) {
+            return "乐游记游玩记录";
+        }
+        if (CAT_DOGSPORT_CLAM.equals(cat)) {
+            return "乐游记天天开蚌";
+        }
+        if (CAT_DOGSPORT_MINING.equals(cat)) {
+            return "乐游记天天挖矿";
+        }
+        if (CAT_DOGSPORT_SCRATCH.equals(cat)) {
+            return "乐游记刮刮乐";
+        }
+        if (CAT_DOGSPORT_OTHER.equals(cat)) {
+            return "乐游记其它";
         }
         return cat;
     }
