@@ -16,6 +16,7 @@ import io.github.daqinshihuang.sesame.hook.Toast;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.base.TaskRateLimiter;
+import io.github.daqinshihuang.sesame.model.task.TaskRewardPolicy;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.IntegerModelField;
@@ -1439,7 +1440,7 @@ public class AntOrchard extends ModelTask {
     }
 
     /** 肥料任务领奖探针：重拉 {@code orchardListTask}，按 taskId 找该任务状态。 */
-    private TaskAttemptPolicy.ProbeResult probeOrchardTaskAwardStatus(String taskId) {
+    private static TaskAttemptPolicy.ProbeResult probeOrchardTaskAwardStatus(String taskId) {
         return TaskAttemptPolicy.probeByList(TAG, AntOrchardRpcCall::orchardListTask, "taskList",
                 jo -> MessageUtil.checkResultCode(TAG, jo),
                 task -> taskId.equals(task.optString("taskId")) ? task.optString("taskStatus") : null);
@@ -2498,16 +2499,20 @@ public class AntOrchard extends ModelTask {
             Log.record(inTeam ? "当前为芭芭农场 team 模式（合种/帮帮种已开启）" : "当前为普通单人农场模式");
 
             // 处理签到任务
-            if (jo.has("signTaskInfo")) {
-                handleSignTask(jo.getJSONObject("signTaskInfo"));
+            JSONObject signInfo = jo.optJSONObject("signTaskInfo");
+            if (signInfo != null) {
+                handleSignTask(signInfo);
             }
 
-            // 处理任务列表
-            JSONArray taskArray = jo.getJSONArray("taskList");
-            handleTaskList(taskArray);
-
-            // 触发已完成任务的奖励
-            triggerTbTask();
+            // 处理任务列表（领奖复用同一份列表快照，不再重复拉一次 orchardListTask）
+            JSONArray taskArray = jo.optJSONArray("taskList");
+            if (taskArray != null) {
+                handleTaskList(taskArray);
+                // 触发已完成任务的奖励
+                triggerTbTask(taskArray);
+            } else {
+                triggerTbTask();
+            }
         } catch (Throwable t) {
             Log.err(TAG, "orchardListTask err:", t);
         }
@@ -2522,8 +2527,11 @@ public class AntOrchard extends ModelTask {
         }
 
         try {
-            JSONObject currentSign = signInfo.getJSONObject("currentSignItem");
-            if (currentSign.getBoolean("signed")) {
+            JSONObject currentSign = signInfo.optJSONObject("currentSignItem");
+            if (currentSign == null) {
+                return;
+            }
+            if (TaskRewardPolicy.isSigned(currentSign.opt("signed"))) {
                 Log.record("农场今日已签到");
                 Status.flagToday("orchardSign", userId);
                 return;
@@ -2533,9 +2541,10 @@ public class AntOrchard extends ModelTask {
             String result = AntOrchardRpcCall.orchardSign();
             JSONObject signJo = new JSONObject(result);
             if (MessageUtil.checkResultCode(TAG, signJo)) {
-                JSONObject newSignInfo = signJo.getJSONObject("signTaskInfo").getJSONObject("currentSignItem");
-                int continuousDays = newSignInfo.getInt("currentContinuousCount");
-                int award = newSignInfo.getInt("awardCount");
+                JSONObject newSignInfo = signJo.optJSONObject("signTaskInfo");
+                JSONObject newCurrent = newSignInfo == null ? null : newSignInfo.optJSONObject("currentSignItem");
+                int continuousDays = newCurrent == null ? 0 : newCurrent.optInt("currentContinuousCount", 0);
+                int award = newCurrent == null ? 0 : newCurrent.optInt("awardCount", 0);
                 Log.farm("农场任务📅七天签到[第" + continuousDays + "天]#获得[" + award + "g肥料]");
                 FarmFertilizerStats.add(award);
                 Status.flagToday("orchardSign", userId);
@@ -2551,11 +2560,15 @@ public class AntOrchard extends ModelTask {
     private void handleTaskList(JSONArray taskArray) {
         try {
             for (int i = 0; i < taskArray.length(); i++) {
-                JSONObject jo = taskArray.getJSONObject(i);
-                String taskStatus = jo.getString("taskStatus");
-                if (TaskStatus.RECEIVED.name().equals(taskStatus)) {
+                JSONObject jo = taskArray.optJSONObject(i);
+                if (jo == null) {
                     continue;
                 }
+                String taskStatus = jo.optString("taskStatus", "");
+                if (TaskRewardPolicy.isTerminal(taskStatus)) {
+                    continue;
+                }
+                try {
 
                 // 跳过黑名单任务
                 String groupId = jo.optString("groupId", "");
@@ -2607,6 +2620,10 @@ public class AntOrchard extends ModelTask {
                     TimeUtil.sleep(500);
                 }
 
+                } catch (Throwable itemErr) {
+                    // 单条坏任务不拖停整列任务与领奖
+                    Log.i(TAG, "庄园任务项异常，跳过: " + itemErr.getMessage());
+                }
                 // 处理已完成的任务奖励（已在triggerTbTask中统一处理）
             }
             // 本日已完成的不再重复上报：静默（每轮恒定的状态，模块汇总行已交代本轮跑过）。
@@ -2836,36 +2853,58 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 触发淘宝任务奖励（领取所有已完成任务的奖励）
+     * 触发淘宝任务奖励（领取所有已完成任务的奖励）。无入参版本自行拉一次列表，供独立调用。
      */
     private void triggerTbTask() {
         try {
             String response = AntOrchardRpcCall.orchardListTask();
             JSONObject jo = new JSONObject(response);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.record("获取任务列表失败: " + jo.optString("resultDesc"));
+                return;
+            }
+            triggerTbTask(jo.optJSONArray("taskList"));
+        } catch (Throwable t) {
+            Log.err(TAG, "triggerTbTask err:", t);
+        }
+    }
 
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                JSONArray taskList = jo.optJSONArray("taskList");
-                if (taskList == null) {
-                    return;
-                }
-                for (int i = 0; i < taskList.length(); i++) {
+    /**
+     * 用已有任务列表快照领取已完成奖励。
+     * <p>加强点：状态统一走 {@link TaskRewardPolicy#isClaimable(String)}（兼容 TO_RECEIVE 别名）；
+     * 此前 {@code taskDisplayConfig} 缺失会 NPE 并中断整轮领奖，现改为空安全解析并回退 taskId；
+     * 领取成功后落当日去重标记，后续轮次不再重复打接口；失败仍按 TaskAward 先复核列表。
+     */
+    private void triggerTbTask(JSONArray taskList) {
+        if (taskList == null) {
+            return;
+        }
+        try {
+            for (int i = 0; i < taskList.length(); i++) {
+                try {
                     JSONObject task = taskList.optJSONObject(i);
                     if (task == null) {
                         continue;
                     }
-                    if (!"FINISHED".equals(task.optString("taskStatus", ""))) {
+                    if (!TaskRewardPolicy.isClaimable(task.optString("taskStatus", ""))) {
                         continue;
                     }
-
-                    String title = task.getJSONObject("taskDisplayConfig").getString("title");
+                    String taskId = task.optString("taskId", "").trim();
+                    if (taskId.isEmpty()) {
+                        continue;
+                    }
+                    String flagKey = TaskRewardPolicy.claimFlag("orchard", taskId);
+                    if (Status.hasFlagToday(flagKey)) {
+                        continue;
+                    }
+                    JSONObject displayConfig = task.optJSONObject("taskDisplayConfig");
+                    String rawTitle = displayConfig == null ? "" : displayConfig.optString("title", "");
+                    String title = rawTitle.isEmpty() ? TaskRewardPolicy.displayTitle("", taskId) : rawTitle;
                     int awardCount = task.optInt("awardCount", 0);
-                    String taskId = task.getString("taskId");
-                    String taskPlantType = task.getString("taskPlantType");
-
-                    // 跳过淘宝类型的任务（需要手动操作）
-                    //if ("TAOBAO".equals(taskPlantType)) {
-                    //    continue;
-                    //}
+                    String taskPlantType = task.optString("taskPlantType", "ANTIEP");
+                    if (taskPlantType.isEmpty()) {
+                        taskPlantType = "ANTIEP";
+                    }
 
                     String triggerResponse = AntOrchardRpcCall.triggerTbTask(taskId, taskPlantType);
                     JSONObject triggerJo = new JSONObject(triggerResponse);
@@ -2875,16 +2914,20 @@ public class AntOrchard extends ModelTask {
                         Log.farm("肥料领取🎖️任务[" + title + "]奖励#获得[" + awardCount + "g]");
                         FarmFertilizerStats.add(awardCount);
                         // 已领到：打当日标记，后续轮次不再逐个核对
-                        Status.flagToday("orchard::tbAward::" + taskId, userId);
+                        Status.flagToday(flagKey, userId);
                     } else {
                         // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
-                        TaskAward.confirmReceivedOrBlackList("肥料领取🎖️",
+                        boolean confirmed = TaskAward.confirmReceivedOrBlackList("肥料领取🎖️",
                                 k -> probeOrchardTaskAwardStatus(taskId), taskId, title, null,
                                 msg -> Log.farm(msg));
+                        if (confirmed) {
+                            Status.flagToday(flagKey, userId);
+                        }
                     }
+                } catch (Throwable itemErr) {
+                    // 单条领奖异常不拖停其余任务
+                    Log.i(TAG, "triggerTbTask item err: " + itemErr.getMessage());
                 }
-            } else {
-                Log.record("获取任务列表失败: " + jo.getString("resultDesc"));
             }
         } catch (Throwable t) {
             Log.err(TAG, "triggerTbTask err:", t);
@@ -3748,44 +3791,73 @@ public class AntOrchard extends ModelTask {
             if (tasks == null || tasks.length() == 0) {
                 return;
             }
+            String uid = UserIdMap.getCurrentUid();
             for (int i = 0; i < tasks.length(); i++) {
-                JSONObject t = tasks.optJSONObject(i);
-                if (t == null) {
-                    continue;
-                }
-                JSONObject display = t.optJSONObject("taskDisplayConfig");
-                if (display == null || !"MANURE".equals(display.optString("awardType"))) {
-                    continue;
-                }
-                String state = t.optString("taskStatus");
-                if (state.isEmpty()) {
-                    JSONObject ext = t.optJSONObject("extend");
-                    if (ext != null) {
-                        state = ext.optString("taskStatus");
+                try {
+                    JSONObject t = tasks.optJSONObject(i);
+                    if (t == null) {
+                        continue;
                     }
+                    JSONObject display = t.optJSONObject("taskDisplayConfig");
+                    if (display == null || !"MANURE".equals(display.optString("awardType"))) {
+                        continue;
+                    }
+                    String state = t.optString("taskStatus", "");
+                    if (state.isEmpty()) {
+                        JSONObject ext = t.optJSONObject("extend");
+                        if (ext != null) {
+                            state = ext.optString("taskStatus", "");
+                        }
+                    }
+                    if (!TaskRewardPolicy.isClaimable(state)) {
+                        continue;
+                    }
+                    String taskId = t.optString("taskId", "").trim();
+                    if (taskId.isEmpty()) {
+                        taskId = t.optString("groupId", "").trim();
+                    }
+                    if (taskId.isEmpty()) {
+                        taskId = t.optString("taskType", "").trim();
+                    }
+                    if (taskId.isEmpty()) {
+                        continue;
+                    }
+                    String flagKey = TaskRewardPolicy.claimFlag("orchard", taskId);
+                    if (Status.hasFlagToday(flagKey)) {
+                        continue;
+                    }
+                    // 复核回调要用到 taskId，而上面几段里 taskId 被重新赋值过，不能直接进 lambda
+                    final String probeTaskId = taskId;
+                    String title = TaskRewardPolicy.displayTitle(
+                            t.optString("taskTitle", t.optString("title", "")), taskId);
+                    String plantType = t.optString("taskPlantType", "ANTIEP");
+                    if (plantType.isEmpty()) {
+                        plantType = "ANTIEP";
+                    }
+                    JSONObject rjo;
+                    try {
+                        rjo = new JSONObject(AntOrchardRpcCall.triggerTbTask(taskId, plantType));
+                    } catch (Throwable parseErr) {
+                        Log.i(TAG, "任务肥料回包无法解析[" + title + "]#跳过该项");
+                        continue;
+                    }
+                    if (!MessageUtil.checkResultCode(TAG, rjo)) {
+                        // 响应不可信：按列表复核是否其实已领到，未确认才留待下一轮
+                        boolean confirmed = TaskAward.confirmReceivedOrBlackList("农场广告施肥🎁",
+                                k -> probeOrchardTaskAwardStatus(probeTaskId), taskId, title, null,
+                                msg -> Log.farm(msg));
+                        if (!confirmed) {
+                            Log.farm("农场广告施肥⚠️[任务肥料：" + title + "]#领取未确认，留待下一轮");
+                            continue;
+                        }
+                    }
+                    Status.flagToday(flagKey, uid);
+                    claimed++;
+                    Log.farm("农场广告施肥🎁[任务肥料：" + title + "]");
+                    TimeUtil.sleep(RandomUtil.nextInt(500, 1200));
+                } catch (Throwable itemErr) {
+                    Log.i(TAG, "任务肥料项异常，跳过: " + itemErr.getMessage());
                 }
-                if (!"FINISHED".equals(state)) {
-                    continue;
-                }
-                String taskId = t.optString("taskId");
-                if (taskId.isEmpty()) {
-                    taskId = t.optString("groupId");
-                }
-                if (taskId.isEmpty()) {
-                    taskId = t.optString("taskType");
-                }
-                if (taskId.isEmpty()) {
-                    continue;
-                }
-                String plantType = t.optString("taskPlantType");
-                if (plantType.isEmpty()) {
-                    plantType = "ANTIEP";
-                }
-                AntOrchardRpcCall.triggerTbTask(taskId, plantType);
-                claimed++;
-                String title = t.optString("taskTitle", t.optString("title", taskId));
-                Log.farm("农场广告施肥🎁[任务肥料：" + title + "]");
-                TimeUtil.sleep(RandomUtil.nextInt(500, 1200));
             }
             if (claimed > 0) {
                 Log.record("农场广告权益📊[任务肥料]领取" + claimed + "个已完成任务");

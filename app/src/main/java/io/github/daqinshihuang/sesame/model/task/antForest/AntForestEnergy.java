@@ -387,10 +387,9 @@ final class AntForestEnergy {
     }
 
     JSONObject collectUserEnergy(String userId, JSONObject userHomeObject, String getType) {
-        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
-            return userHomeObject;
-        }
-        if (isPunishedToday()) {
+        if (ForestCollectPolicy.shouldSkipCollect(AntForestV2.hasErrorWait,
+                io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量"),
+                isPunishedToday())) {
             return userHomeObject;
         }
         try {
@@ -411,7 +410,7 @@ final class AntForestEnergy {
             }
 
             long serverTime = userHomeObject.optLong("now", -1);
-            if (serverTime <= 0) {
+            if (!ForestCollectPolicy.isUsableServerTime(serverTime)) {
                 Log.forest("[" + UserIdMap.getMaskName(userId) + "]好友主页无有效时间戳，本轮跳过");
                 return null;
             }
@@ -446,26 +445,38 @@ final class AntForestEnergy {
                         jaProps = new JSONArray();
                     }
                     for (int i = 0; i < jaProps.length(); i++) {
-                        JSONObject joProp = jaProps.getJSONObject(i);
-                        if (Objects.equals("shield", joProp.getString("propGroup"))) {
-                            if (joProp.getLong("endTime") > serverTime) {
-                                long shieldRemain = joProp.getLong("endTime") - serverTime;
+                        JSONObject joProp = jaProps.optJSONObject(i);
+                        if (joProp == null) {
+                            continue;
+                        }
+                        String propGroup = joProp.optString("propGroup", "");
+                        if (Objects.equals("shield", propGroup)) {
+                            long shieldEndTime = joProp.optLong("endTime", 0L);
+                            if (shieldEndTime > serverTime) {
+                                long shieldRemain = shieldEndTime - serverTime;
                                 long localShieldUntil = System.currentTimeMillis() + shieldRemain;
                                 Status.setFriendShieldUntil(userId, localShieldUntil);
-                                Log.record("[" + userName + "]能量罩保护到[" + TimeUtil.getCommonDateS(joProp.getLong("endTime"))
+                                Log.record("[" + userName + "]能量罩保护到[" + TimeUtil.getCommonDateS(shieldEndTime)
                                         + "]#到期前不再重复扫描");
                                 isCollectEnergy = false;
-                                JSONArray jaBubbles = userHomeObject.getJSONArray("bubbles");
-                                for (int ii = 0; ii < jaBubbles.length(); ii++) {
-                                    JSONObject canbubble = jaBubbles.getJSONObject(ii);
-                                    long bubbleId = canbubble.getLong("id");
-                                    switch (AntForestV2.CollectStatus.valueOf(canbubble.getString("collectStatus"))) {
+                                JSONArray jaBubbles = userHomeObject.optJSONArray("bubbles");
+                                for (int ii = 0; jaBubbles != null && ii < jaBubbles.length(); ii++) {
+                                    JSONObject canbubble = jaBubbles.optJSONObject(ii);
+                                    if (canbubble == null) {
+                                        continue;
+                                    }
+                                    String shieldBubbleStatus = canbubble.optString("collectStatus", "");
+                                    if (!ForestCollectPolicy.isKnownCollectStatus(shieldBubbleStatus)) {
+                                        continue;
+                                    }
+                                    long bubbleId = canbubble.optLong("id", 0L);
+                                    switch (AntForestV2.CollectStatus.valueOf(shieldBubbleStatus)) {
                                         case AVAILABLE:
                                             break;
                                         case WAITING:
-                                            long produceTime = canbubble.getLong("produceTime");
+                                            long produceTime = canbubble.optLong("produceTime", 0L);
                                             //如果保护罩不能覆盖能量成熟时间
-                                            if (produceTime < joProp.getLong("endTime")) {
+                                            if (produceTime < shieldEndTime) {
                                                 break;
                                             }
                                             if (host.checkIntervalInt + host.checkIntervalInt / 2 > produceTime - serverTime) {
@@ -473,7 +484,7 @@ final class AntForestEnergy {
                                                     break;
                                                 }
                                                 host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName));
-                                                Log.record("[" + userName + "]能量保护罩时间[" + TimeUtil.getCommonDate(joProp.getLong("endTime")) + "]#未覆盖能量球成熟时间[" + TimeUtil.getCommonDate(produceTime) + "]");
+                                                Log.record("[" + userName + "]能量保护罩时间[" + TimeUtil.getCommonDate(shieldEndTime) + "]#未覆盖能量球成熟时间[" + TimeUtil.getCommonDate(produceTime) + "]");
                                                 Log.record("添加蹲点收取🪂[" + userName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
                                             } else {
                                                 Log.i("用户[" + userName + "]能量成熟时间: " + TimeUtil.getCommonDate(produceTime));
@@ -484,13 +495,16 @@ final class AntForestEnergy {
                                 break;
                             }
                         }
-                        if (Objects.equals("energyBombCard", joProp.getString("propGroup"))) {
-                            if (joProp.getLong("endTime") > serverTime) {
+                        if (Objects.equals("energyBombCard", propGroup)) {
+                            if (joProp.optLong("endTime", 0L) > serverTime) {
                                 Log.record("[" + userName + "]使用了炸弹卡");
                                 if (userHomeObject.has("bubbles")) {
-                                    JSONArray jaBubbles = userHomeObject.getJSONArray("bubbles");
-                                    for (int ii = 0; ii < jaBubbles.length(); ii++) {
-                                        JSONObject Bombubble = jaBubbles.getJSONObject(ii);
+                                    JSONArray jaBubbles = userHomeObject.optJSONArray("bubbles");
+                                    for (int ii = 0; jaBubbles != null && ii < jaBubbles.length(); ii++) {
+                                        JSONObject Bombubble = jaBubbles.optJSONObject(ii);
+                                        if (Bombubble == null) {
+                                            continue;
+                                        }
                                         int remainEnergy = Bombubble.optInt("remainEnergy");
                                         //存在小于预设值
                                         if (remainEnergy < host.CollectBombEnergyLimit.getValue()) {
@@ -512,13 +526,23 @@ final class AntForestEnergy {
             }
 
             if (isCollectEnergy) {
-                JSONArray jaBubbles = userHomeObject.getJSONArray("bubbles");
+                JSONArray jaBubbles = userHomeObject.optJSONArray("bubbles");
+                if (jaBubbles == null) {
+                    return userHomeObject;
+                }
                 List<Long> bubbleIdList = new ArrayList<>();
                 for (int i = 0; i < jaBubbles.length(); i++) {
-                    JSONObject bubble = jaBubbles.getJSONObject(i);
-                    int remainEnergy = bubble.optInt("remainEnergy");
-                    long bubbleId = bubble.getLong("id");
-                    switch (AntForestV2.CollectStatus.valueOf(bubble.getString("collectStatus"))) {
+                    JSONObject bubble = jaBubbles.optJSONObject(i);
+                    if (bubble == null) {
+                        continue;
+                    }
+                    int remainEnergy = bubble.optInt("remainEnergy", 0);
+                    long bubbleId = bubble.optLong("id", 0L);
+                    String bubbleStatus = bubble.optString("collectStatus", "");
+                    if (!ForestCollectPolicy.isKnownCollectStatus(bubbleStatus)) {
+                        continue;
+                    }
+                    switch (AntForestV2.CollectStatus.valueOf(bubbleStatus)) {
                         case AVAILABLE:
                             //用阈值判断单个能量球需收取情况
                             if (host.CollectSelfEnergyType.getValue() == AntForestV2.CollectSelfType.ALL) {
@@ -530,7 +554,7 @@ final class AntForestEnergy {
                             }
                             break;
                         case WAITING:
-                            long produceTime = bubble.getLong("produceTime");
+                            long produceTime = bubble.optLong("produceTime", 0L);
                             if (host.checkIntervalInt + host.checkIntervalInt / 2 > produceTime - serverTime) {
                                 if (host.hasChildTask(getBubbleTimerTid(userId, bubbleId))) {
                                     break;
@@ -554,8 +578,8 @@ final class AntForestEnergy {
                 if (!bubbleIdList.isEmpty()) {
                     int estimatedEnergy = 0;
                     for (int i = 0; i < jaBubbles.length(); i++) {
-                        JSONObject bubble = jaBubbles.getJSONObject(i);
-                        if (bubbleIdList.contains(bubble.optLong("id"))
+                        JSONObject bubble = jaBubbles.optJSONObject(i);
+                        if (bubble != null && bubbleIdList.contains(bubble.optLong("id"))
                                 && "AVAILABLE".equals(bubble.optString("collectStatus"))) {
                             estimatedEnergy += bubble.optInt("remainEnergy", 0);
                         }
@@ -568,7 +592,7 @@ final class AntForestEnergy {
                 if (host.batchRobEnergy.getValue() && (host.CollectSelfEnergyType.getValue() == AntForestV2.CollectSelfType.ALL) && !AntForestTeam.isTeam(userHomeObject)) {
                     Iterator<Long> iterator = bubbleIdList.iterator();
                     List<Long> batchBubbleIdList = new ArrayList<>();
-                    int batchLimit = Math.max(1, ForestCollectThrottle.batchLimit(host.selfId));
+                    int batchLimit = ForestCollectPolicy.clampBatchSize(ForestCollectThrottle.batchLimit(host.selfId));
                     while (iterator.hasNext()) {
                         batchBubbleIdList.add(iterator.next());
                         if (batchBubbleIdList.size() >= batchLimit) {
@@ -631,9 +655,9 @@ final class AntForestEnergy {
                     break;
                 }
                 try {
-                    JSONObject friendObject = jaFriendRanking.getJSONObject(i);
-                    String userId = friendObject.getString("userId");
-                    if (Objects.equals(userId, host.selfId)) {
+                    JSONObject friendObject = jaFriendRanking.optJSONObject(i);
+                    String userId = friendObject == null ? "" : friendObject.optString("userId", "");
+                    if (userId.isEmpty() || Objects.equals(userId, host.selfId)) {
                         continue;
                     }
                     // 好友能量罩未过期：整段跳过（含帮收保护/礼盒），避免每次启动重复进主页
@@ -682,7 +706,7 @@ final class AntForestEnergy {
                                 }
                             }
                         }
-                        if (host.collectGiftBox.getValue() && friendObject.getBoolean("canCollectGiftBox")) {
+                        if (host.collectGiftBox.getValue() && friendObject.optBoolean("canCollectGiftBox", false)) {
                             if (userHomeObject == null) {
                                 userHomeObject = queryFriendHome(userId);
                             }
@@ -710,9 +734,12 @@ final class AntForestEnergy {
                 if (giftBoxList != null && giftBoxList.length() > 0) {
                     for (int ii = 0; ii < giftBoxList.length(); ii++) {
                         try {
-                            JSONObject giftBox = giftBoxList.getJSONObject(ii);
-                            String giftBoxId = giftBox.getString("giftBoxId");
-                            String title = giftBox.getString("title");
+                            JSONObject giftBox = giftBoxList.optJSONObject(ii);
+                            String giftBoxId = giftBox == null ? "" : giftBox.optString("giftBoxId", "");
+                            if (giftBoxId.isEmpty()) {
+                                continue;
+                            }
+                            String title = giftBox.optString("title", giftBoxId);
                             JSONObject giftBoxResult = new JSONObject(AntForestRpcCall.collectFriendGiftBox(giftBoxId, userId));
                             if (!MessageUtil.checkResultCode(TAG, giftBoxResult)) {
                                 continue;
@@ -721,8 +748,8 @@ final class AntForestEnergy {
                             Log.forest("礼盒能量🎁[" + UserIdMap.getMaskName(userId) + "-" + title + "]#" + energy + "g");
                             Statistics.addData(Statistics.DataType.COLLECTED, energy);
                         } catch (Throwable t) {
+                            // 单个礼盒解析/回包异常不影响后续礼盒
                             Log.printStackTrace(t);
-                            break;
                         } finally {
                             TimeUtil.sleep(500);
                         }
@@ -742,14 +769,16 @@ final class AntForestEnergy {
             if (wateringBubbles != null && wateringBubbles.length() > 0) {
                 for (int j = 0; j < wateringBubbles.length(); j++) {
                     try {
-                        JSONObject wateringBubble = wateringBubbles.getJSONObject(j);
-                        if (!Objects.equals("fuhuo", wateringBubble.getString("bizType"))) {
+                        JSONObject wateringBubble = wateringBubbles.optJSONObject(j);
+                        if (wateringBubble == null
+                                || !Objects.equals("fuhuo", wateringBubble.optString("bizType", ""))) {
                             continue;
                         }
-                        if (wateringBubble.getJSONObject("extInfo").optInt("restTimes", 0) == 0) {
+                        JSONObject extInfo = wateringBubble.optJSONObject("extInfo");
+                        if (extInfo != null && extInfo.optInt("restTimes", 0) == 0) {
                             Status.flagToday("forest::protectBubble");
                         }
-                        if (!wateringBubble.getBoolean("canProtect")) {
+                        if (!wateringBubble.optBoolean("canProtect", false)) {
                             continue;
                         }
                         int fullEnergy = wateringBubble.optInt("fullEnergy", 0);
@@ -769,8 +798,8 @@ final class AntForestEnergy {
 
                         break;
                     } catch (Throwable t) {
+                        // 单条保护能量数据异常不中断其余记录
                         Log.printStackTrace(t);
-                        break;
                     } finally {
                         TimeUtil.sleep(500);
                     }
@@ -802,10 +831,9 @@ final class AntForestEnergy {
     }
 
     void collectEnergy(CollectEnergyEntity collectEnergyEntity, Boolean joinThread, String username) {
-        if (AntForestV2.hasErrorWait) {
-            return;
-        }
-        if (io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量")) {
+        if (ForestCollectPolicy.shouldSkipCollect(AntForestV2.hasErrorWait,
+                io.github.daqinshihuang.sesame.model.base.TaskCommon.skipForestActionIfRestricted("收能量"),
+                isPunishedToday())) {
             return;
         }
         Runnable runnable = () -> {
@@ -929,18 +957,28 @@ final class AntForestEnergy {
                     return;
                 }
 
-                JSONArray jaBubbles = jo.getJSONArray("bubbles");
+                JSONArray jaBubbles = jo.optJSONArray("bubbles");
+                if (jaBubbles == null) {
+                    Log.forest("[" + username + "]收取回包缺少气泡列表，跳过本次结果");
+                    return;
+                }
 
                 int jaBubbleLength = jaBubbles.length();
                 if (jaBubbleLength > 1) {
                     List<Long> newBubbleIdList = new ArrayList<>();
                     int collectedBubbles = 0;
                     for (int i = 0; i < jaBubbleLength; i++) {
-                        JSONObject bubble = jaBubbles.getJSONObject(i);
-                        if (bubble.getBoolean("canBeRobbedAgain")) {
-                            newBubbleIdList.add(bubble.getLong("id"));
+                        JSONObject bubble = jaBubbles.optJSONObject(i);
+                        if (bubble == null) {
+                            continue;
                         }
-                        int bubbleEnergy = bubble.getInt("collectedEnergy");
+                        if (bubble.optBoolean("canBeRobbedAgain", false)) {
+                            long robBubbleId = bubble.optLong("id", 0L);
+                            if (robBubbleId > 0) {
+                                newBubbleIdList.add(robBubbleId);
+                            }
+                        }
+                        int bubbleEnergy = bubble.optInt("collectedEnergy", 0);
                         collected += bubbleEnergy;
                         if (bubbleEnergy > 0) {
                             collectedBubbles++;
@@ -952,8 +990,8 @@ final class AntForestEnergy {
                         TodayLedger.actual("收取气泡", collectedBubbles, "个", null);
                         FriendWatch.friendWatch(userId, collected);
                         String str;
-                        if (jo.has("bombCardEffect")) {
-                            JSONObject bombCardEffect = jo.getJSONObject("bombCardEffect");
+                        JSONObject bombCardEffect = jo.optJSONObject("bombCardEffect");
+                        if (bombCardEffect != null) {
                             int explodeEnergy = bombCardEffect.optInt("explodeEnergy", 0);
                             str = "一键收取🪂[" + username + "]#" + collected + "g被炸" + explodeEnergy + "g";
                         } else {
@@ -974,22 +1012,30 @@ final class AntForestEnergy {
                         Log.forest("一键收取[" + username + "]的能量失败，好友：" + userId + "，气泡：" + newBubbleIdList);
                     }
                     if (!newBubbleIdList.isEmpty()) {
-                        collectEnergyEntity.setRpcEntity(AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, newBubbleIdList));
-                        collectEnergyEntity.setNeedDouble();
-                        collectEnergyEntity.resetTryCount();
-                        collectEnergy(collectEnergyEntity, username);
+                        if (ForestCollectPolicy.canRobAgain(collectEnergyEntity.getCollectCount())) {
+                            collectEnergyEntity.setRpcEntity(AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, newBubbleIdList));
+                            collectEnergyEntity.setNeedDouble();
+                            collectEnergyEntity.resetTryCount();
+                            collectEnergy(collectEnergyEntity, username);
+                        } else {
+                            Log.forest("一键收取[" + username + "]#连续补收已达上限"
+                                    + ForestCollectPolicy.MAX_ROB_ROUNDS + "轮，停止");
+                        }
                     }
                 } else if (jaBubbleLength == 1) {
-                    JSONObject bubble = jaBubbles.getJSONObject(0);
-                    collected += bubble.getInt("collectedEnergy");
+                    JSONObject bubble = jaBubbles.optJSONObject(0);
+                    if (bubble == null) {
+                        return;
+                    }
+                    collected += bubble.optInt("collectedEnergy", 0);
                     FriendWatch.friendWatch(userId, collected);
                     if (collected > 0) {
                         TodayLedger.actual("收取能量", collected, "g", "[" + username + "]实收"
                                 + collected + "g，1个气泡，耗时" + spendTime + "ms");
                         TodayLedger.actual("收取气泡", 1, "个", null);
                         String str;
-                        if (jo.has("bombCardEffect")) {
-                            JSONObject bombCardEffect = jo.getJSONObject("bombCardEffect");
+                        JSONObject bombCardEffect = jo.optJSONObject("bombCardEffect");
+                        if (bombCardEffect != null) {
                             int explodeEnergy = bombCardEffect.optInt("explodeEnergy", 0);
                             str = "收取能量🪂[" + username + "]#" + collected + "g被炸" + explodeEnergy + "g";
                         } else {
@@ -1009,12 +1055,17 @@ final class AntForestEnergy {
                         Statistics.addData(Statistics.DataType.COLLECTED, collected);
                     } else {
                         Log.forest("收取[" + username + "]的能量失败");
-                        Log.i(TAG, "收取失败详情: UserID=" + userId + ", BubbleId=" + bubble.getLong("id"));
+                        Log.i(TAG, "收取失败详情: UserID=" + userId + ", BubbleId=" + bubble.optLong("id", 0L));
                     }
-                    if (bubble.getBoolean("canBeRobbedAgain")) {
-                        collectEnergyEntity.setNeedDouble();
-                        collectEnergyEntity.resetTryCount();
-                        collectEnergy(collectEnergyEntity, username);
+                    if (bubble.optBoolean("canBeRobbedAgain", false)) {
+                        if (ForestCollectPolicy.canRobAgain(collectEnergyEntity.getCollectCount())) {
+                            collectEnergyEntity.setNeedDouble();
+                            collectEnergyEntity.resetTryCount();
+                            collectEnergy(collectEnergyEntity, username);
+                        } else {
+                            Log.forest("收取[" + username + "]#连续补收已达上限"
+                                    + ForestCollectPolicy.MAX_ROB_ROUNDS + "轮，停止");
+                        }
                         return;
                     }
                     JSONObject userHome = collectEnergyEntity.getUserHome();
@@ -1176,12 +1227,19 @@ final class AntForestEnergy {
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            jo = jo.getJSONObject("data").getJSONObject("response");
-            JSONArray ja = jo.getJSONArray("energyGeneratedList");
+            JSONObject data = jo.optJSONObject("data");
+            JSONObject response = data == null ? null : data.optJSONObject("response");
+            if (response == null) {
+                return;
+            }
+            JSONArray ja = response.optJSONArray("energyGeneratedList");
+            if (ja == null) {
+                ja = new JSONArray();
+            }
             if (ja.length() > 0) {
                 harvestForestEnergy(scene, ja);
             }
-            int remainBubble = jo.optInt("remainBubble");
+            int remainBubble = Math.max(0, response.optInt("remainBubble", 0));
             for (int i = 0; i < remainBubble; i++) {
                 ja = produceForestEnergy(scene);
                 if (ja.length() == 0 || !harvestForestEnergy(scene, ja)) {
@@ -1225,8 +1283,12 @@ final class AntForestEnergy {
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return false;
             }
-            jo = jo.getJSONObject("data").getJSONObject("response");
-            int collectedEnergy = jo.getInt("collectedEnergy");
+            JSONObject data = jo.optJSONObject("data");
+            JSONObject response = data == null ? null : data.optJSONObject("response");
+            if (response == null) {
+                return false;
+            }
+            int collectedEnergy = response.optInt("collectedEnergy", 0);
             if (collectedEnergy > 0) {
                 String title = scene.equals("FEEDS") ? "绿色医疗" : "电子小票";
                 Log.forest("医疗健康🧾收取[" + title + "]#获得[" + collectedEnergy + "g能量]");

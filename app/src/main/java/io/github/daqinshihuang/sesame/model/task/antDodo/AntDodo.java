@@ -19,6 +19,7 @@ import io.github.daqinshihuang.sesame.entity.AlipayUser;
 import io.github.daqinshihuang.sesame.entity.CustomOption;
 import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
+import io.github.daqinshihuang.sesame.model.task.TaskRewardPolicy;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
@@ -596,36 +597,62 @@ public class AntDodo extends ModelTask {
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            jo = jo.getJSONObject("data");
-            JSONArray taskGroupInfoList = jo.optJSONArray("taskGroupInfoList");
+            JSONObject data = jo.optJSONObject("data");
+            JSONArray taskGroupInfoList = data == null ? null : data.optJSONArray("taskGroupInfoList");
             if (taskGroupInfoList == null) {
                 return;
             }
             for (int i = 0; i < taskGroupInfoList.length(); i++) {
-                JSONObject antDodoTask = taskGroupInfoList.getJSONObject(i);
-                String taskGroupName = antDodoTask.getString("taskGroupName");
-                JSONArray taskInfoList = antDodoTask.getJSONArray("taskInfoList");
+                JSONObject antDodoTask = taskGroupInfoList.optJSONObject(i);
+                if (antDodoTask == null) {
+                    continue;
+                }
+                JSONArray taskInfoList = antDodoTask.optJSONArray("taskInfoList");
+                if (taskInfoList == null) {
+                    continue;
+                }
                 for (int j = 0; j < taskInfoList.length(); j++) {
-                    JSONObject taskInfo = taskInfoList.getJSONObject(j);
-                    JSONObject taskBaseInfo = taskInfo.getJSONObject("taskBaseInfo");
-                    String taskStatus = taskBaseInfo.getString("taskStatus");
-                    if (TaskStatus.RECEIVED.name().equals(taskStatus)) {
-                        continue;
-                    }
-                    JSONObject taskRights = taskInfo.optJSONObject("taskRights");
-                    int rightsTimes = taskRights == null ? 0 : taskRights.optInt("rightsTimes", 0);
-                    int rightsTimesLimit = taskRights == null ? 1 : taskRights.optInt("rightsTimesLimit", 1);
-                    String sceneCode = taskBaseInfo.getString("sceneCode");
-                    String taskType = taskBaseInfo.getString("taskType");
-                    JSONObject bizInfo = new JSONObject(taskBaseInfo.getString("bizInfo"));
-                    String taskTitle = bizInfo.getString("taskTitle");
-                    if (TaskStatus.FINISHED.name().equals(taskStatus)) {
-                        receiveTaskAward(sceneCode, taskType, taskTitle);
-                        continue;
-                    }
-                    if (TaskStatus.TODO.name().equals(taskStatus)) {
+                    try {
+                        JSONObject taskInfo = taskInfoList.optJSONObject(j);
+                        if (taskInfo == null) {
+                            continue;
+                        }
+                        JSONObject taskBaseInfo = taskInfo.optJSONObject("taskBaseInfo");
+                        if (taskBaseInfo == null) {
+                            continue;
+                        }
+                        String taskStatus = taskBaseInfo.optString("taskStatus", "");
+                        // 已领取/过期等终态跳过；TO_RECEIVE 别名由策略归一为待领
+                        if (TaskRewardPolicy.isTerminal(taskStatus)) {
+                            continue;
+                        }
+                        String sceneCode = taskBaseInfo.optString("sceneCode", "").trim();
+                        String taskType = taskBaseInfo.optString("taskType", "").trim();
+                        if (sceneCode.isEmpty() || taskType.isEmpty()) {
+                            continue;
+                        }
+                        JSONObject bizInfo = TaskRewardPolicy.parseObject(taskBaseInfo.optString("bizInfo", "{}"));
+                        if (bizInfo == null) {
+                            Log.i(TAG, "神奇物种任务 bizInfo 无法解析，跳过一项");
+                            continue;
+                        }
+                        String taskTitle = TaskRewardPolicy.displayTitle(bizInfo.optString("taskTitle", ""), taskType);
+                        String flagKey = TaskRewardPolicy.claimFlag("dodo", sceneCode + "/" + taskType);
+                        if (TaskRewardPolicy.isClaimable(taskStatus)) {
+                            if (!Status.hasFlagToday(flagKey)) {
+                                if (receiveTaskAward(sceneCode, taskType, taskTitle)) {
+                                    Status.flagToday(flagKey);
+                                }
+                            }
+                            continue;
+                        }
+                        if (!TaskRewardPolicy.isTodo(taskStatus)) {
+                            continue;
+                        }
+                        JSONObject taskRights = taskInfo.optJSONObject("taskRights");
+                        int rightsTimes = taskRights == null ? 0 : taskRights.optInt("rightsTimes", 0);
+                        int rightsTimesLimit = taskRights == null ? 1 : taskRights.optInt("rightsTimesLimit", 1);
                         // 周期/持续型任务：由真实行为推进、常驻列表且无 RPC 可完成，跳过（不尝试、不拉黑）
-                        // 常驻列表、每轮结果相同；静默跳过
                         if (TaskAttemptPolicy.isCyclicTask(taskBaseInfo)) {
                             continue;
                         }
@@ -640,8 +667,13 @@ public class AntDodo extends ModelTask {
                                 taskBaseInfo.optString("taskPlayType", taskBaseInfo.optString("taskProdPlayType")),
                                 rightsTimes, rightsTimesLimit, taskRemain,
                                 bizInfo.optString("taskDesc"))) {
-                            receiveTaskAward(sceneCode, taskType, taskTitle);
+                            if (!Status.hasFlagToday(flagKey) && receiveTaskAward(sceneCode, taskType, taskTitle)) {
+                                Status.flagToday(flagKey);
+                            }
                         }
+                    } catch (Throwable itemErr) {
+                        // 单条坏任务不拖停整组任务与领奖
+                        Log.i(TAG, "taskList item err: " + itemErr.getMessage());
                     }
                 }
             }
@@ -751,21 +783,22 @@ public class AntDodo extends ModelTask {
                 });
     }
 
-    private void receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
+    private boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.receiveTaskAward(sceneCode, taskType));
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.forest("神奇物种🦕领取[" + taskTitle + "]奖励");
-                return;
+                return true;
             }
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
             TimeUtil.sleep(800);
-            TaskAward.confirmReceivedOrBlackList("神奇物种🦕领取",
+            return TaskAward.confirmReceivedOrBlackList("神奇物种🦕领取",
                     k -> probeDodoStatus(sceneCode, taskType), taskTitle, taskTitle,
                     () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntDodoTaskList", taskTitle, jo),
                     msg -> Log.forest(msg));
         } catch (Throwable t) {
             Log.err(TAG, "receiveTaskAward err:", t);
+            return false;
         }
     }
 

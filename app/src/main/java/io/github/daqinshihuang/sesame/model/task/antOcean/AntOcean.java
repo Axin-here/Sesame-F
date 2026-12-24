@@ -22,6 +22,7 @@ import io.github.daqinshihuang.sesame.model.base.TaskCommon;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.base.TaskRateLimiter;
 import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
+import io.github.daqinshihuang.sesame.model.task.TaskRewardPolicy;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestRpcCall;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
@@ -581,33 +582,72 @@ public class AntOcean extends ModelTask {
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            JSONArray ja = jo.getJSONArray("antOceanTaskVOList");
+            JSONArray ja = jo.optJSONArray("antOceanTaskVOList");
+            if (ja == null) {
+                return;
+            }
+            int claimed = 0;
             for (int i = 0; i < ja.length(); i++) {
-                jo = ja.getJSONObject(i);
-                String taskStatus = jo.getString("taskStatus");
-                if (!TaskStatus.FINISHED.name().equals(taskStatus)) {
-                    continue;
+                try {
+                    JSONObject task = ja.optJSONObject(i);
+                    if (task == null || !TaskRewardPolicy.isClaimable(task.optString("taskStatus", ""))) {
+                        continue;
+                    }
+                    String taskType = task.optString("taskType", "").trim();
+                    if (taskType.isEmpty()) {
+                        continue;
+                    }
+                    String flagKey = TaskRewardPolicy.claimFlag("oceanReplica", taskType);
+                    if (Status.hasFlagToday(flagKey)) {
+                        continue;
+                    }
+                    JSONObject bizInfo = TaskRewardPolicy.parseObject(task.optString("bizInfo", "{}"));
+                    String taskTitle = TaskRewardPolicy.displayTitle(
+                            bizInfo == null ? "" : bizInfo.optString("taskTitle", ""), taskType);
+                    if (receiveReplicaTaskAward(taskType, taskTitle)) {
+                        Status.flagToday(flagKey);
+                        claimed++;
+                    }
+                } catch (Throwable itemErr) {
+                    // 单条坏任务不影响其余复刻任务领奖
+                    Log.i(TAG, "复刻任务项异常，跳过: " + itemErr.getMessage());
                 }
-                String taskType = jo.getString("taskType");
-                JSONObject bizInfo = new JSONObject(jo.getString("bizInfo"));
-                String taskTitle = bizInfo.getString("taskTitle");
-                receiveReplicaTaskAward(taskType, taskTitle);
+            }
+            if (claimed > 0) {
+                Log.forest("神奇海洋🐳本次领取复刻任务奖励[" + claimed + "]个");
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryReplicaTaskList err:", t);
         }
     }
 
-    private static void receiveReplicaTaskAward(String taskType, String taskTitle) {
+    /** 复刻任务领奖：成功返回 true；失败先按列表复核已领，未确认才记失败日志。 */
+    private static boolean receiveReplicaTaskAward(String taskType, String taskTitle) {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.receiveReplicaTaskAward(taskType));
             if (MessageUtil.checkSuccess(TAG, jo)) {
-                int incAwardCount = jo.getInt("incAwardCount");
+                int incAwardCount = jo.optInt("incAwardCount", 0);
                 Log.forest("神奇海洋🐳领取[" + taskTitle + "]奖励#获得[潘多拉能量*" + incAwardCount + "]");
+                return true;
             }
+            boolean confirmed = TaskAward.confirmReceivedOrBlackList("神奇海洋🐳领取",
+                    k -> probeReplicaTaskStatus(taskType), taskType, taskTitle, null, msg -> Log.forest(msg));
+            if (!confirmed) {
+                Log.forest("神奇海洋⚠️领取[" + taskTitle + "]失败#"
+                        + jo.optString("resultDesc", jo.optString("memo", "未知原因")));
+            }
+            return confirmed;
         } catch (Throwable t) {
             Log.err(TAG, "receiveReplicaTaskAward err:", t);
+            return false;
         }
+    }
+
+    /** 复刻任务领奖探针：重拉复刻任务列表，按 taskType 取最新状态。 */
+    private static TaskAttemptPolicy.ProbeResult probeReplicaTaskStatus(String taskType) {
+        return TaskAttemptPolicy.probeByList(TAG, AntOceanRpcCall::queryReplicaTaskList, "antOceanTaskVOList",
+                jo -> MessageUtil.checkResultCode(TAG, jo),
+                t -> taskType.equals(t.optString("taskType")) ? t.optString("taskStatus") : null);
     }
 
     private static void queryMiscInfo() {
@@ -1003,23 +1043,59 @@ public class AntOcean extends ModelTask {
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            JSONArray ja = jo.getJSONArray("antOceanTaskVOList");
+            JSONArray ja = jo.optJSONArray("antOceanTaskVOList");
+            if (ja == null) {
+                return;
+            }
             for (int i = 0; i < ja.length(); i++) {
-                jo = ja.getJSONObject(i);
-                String taskStatus = jo.optString("taskStatus");
-                String sceneCode = jo.getString("sceneCode");
-                String taskType = jo.getString("taskType");
-                JSONObject bizInfo = new JSONObject(jo.getString("bizInfo"));
-                String taskTitle = bizInfo.optString("taskTitle");
-                if (TaskStatus.RECEIVED.name().equals(taskStatus)) {
-                    continue;
+                try {
+                    JSONObject task = ja.optJSONObject(i);
+                    if (task == null) {
+                        continue;
+                    }
+                    String taskStatus = task.optString("taskStatus", "");
+                    // 已领取/过期等终态直接跳过；未知状态绝不盲目发领奖
+                    if (TaskRewardPolicy.isTerminal(taskStatus)) {
+                        continue;
+                    }
+                    String sceneCode = task.optString("sceneCode", "").trim();
+                    String taskType = task.optString("taskType", "").trim();
+                    if (sceneCode.isEmpty() || taskType.isEmpty()) {
+                        continue;
+                    }
+                    JSONObject bizInfo = TaskRewardPolicy.parseObject(task.optString("bizInfo", "{}"));
+                    if (bizInfo == null) {
+                        Log.i(TAG, "海洋任务 bizInfo 无法解析，跳过一项");
+                        continue;
+                    }
+                    String taskTitle = TaskRewardPolicy.displayTitle(bizInfo.optString("taskTitle", ""), taskType);
+                    boolean claimable = TaskRewardPolicy.isClaimable(taskStatus);
+                    if (TaskRewardPolicy.isTodo(taskStatus)) {
+                        if (!Boolean.TRUE.equals(finishOceanTask(task))) {
+                            continue;
+                        }
+                        // 完成上报后以列表为准：确认已转待领奖才领
+                        TaskAttemptPolicy.ProbeResult probe = probeOceanStatus(sceneCode, taskType);
+                        claimable = probe == TaskAttemptPolicy.ProbeResult.FINISHED;
+                        if (!claimable) {
+                            continue;
+                        }
+                    }
+                    if (!claimable) {
+                        continue;
+                    }
+                    String flagKey = TaskRewardPolicy.claimFlag("oceanTask", sceneCode + "/" + taskType);
+                    if (Status.hasFlagToday(flagKey)) {
+                        continue;
+                    }
+                    TaskRateLimiter.await("AntOcean.queryTaskList", 500);
+                    if (receiveTaskAward(sceneCode, taskType, taskTitle)) {
+                        Status.flagToday(flagKey);
+                    }
+                } catch (Throwable itemErr) {
+                    // 单条坏任务不拖停整列
+                    Log.i(TAG, "海洋任务项异常，跳过: " + itemErr.getMessage());
                 }
-                if (TaskStatus.TODO.name().equals(taskStatus) && !finishOceanTask(jo)) {
-                    continue;
-                }
-                TaskRateLimiter.await("AntOcean.queryTaskList", 500);
-
-                receiveTaskAward(sceneCode, taskType, taskTitle);
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryTaskList err:", t);
@@ -1027,22 +1103,23 @@ public class AntOcean extends ModelTask {
     }
 
     //日常任务
-    private static void receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
+    private static boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.receiveTaskAward(sceneCode, taskType));
             if (MessageUtil.checkSuccess(TAG, jo)) {
-                String awardCount = jo.optString("incAwardCount");
+                String awardCount = jo.optString("incAwardCount", "0");
                 Log.forest("海洋任务🎖️领取[" + taskTitle + "]奖励#获得[" + awardCount + "块拼图]");
-                return;
+                return true;
             }
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
             TimeUtil.sleep(800);
-            TaskAward.confirmReceivedOrBlackList("海洋任务🎖️领取",
+            return TaskAward.confirmReceivedOrBlackList("海洋任务🎖️领取",
                     k -> probeOceanStatus(sceneCode, taskType), taskTitle, taskTitle,
                     () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanAntiepTaskList", taskTitle, jo),
                     msg -> Log.forest(msg));
         } catch (Throwable t) {
             Log.err(TAG, "receiveTaskAward err:", t);
+            return false;
         }
     }
 

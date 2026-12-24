@@ -22,6 +22,7 @@ import io.github.daqinshihuang.sesame.data.task.TaskAttemptPolicy.Outcome;
 import io.github.daqinshihuang.sesame.data.task.TaskAward;
 import io.github.daqinshihuang.sesame.entity.AlipayAntForestVitalityTaskList;
 import io.github.daqinshihuang.sesame.model.base.TaskAlternative;
+import io.github.daqinshihuang.sesame.model.task.TaskRewardPolicy;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm.TaskStatus;
 import io.github.daqinshihuang.sesame.model.task.antGame.LinkTaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative.GameTask;
@@ -272,119 +273,187 @@ final class AntForestTask {
             return;
         }
         try {
-            JSONObject jo = new JSONObject(AntForestRpcCall.queryTaskList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            JSONObject jo = TaskRewardPolicy.parseObject(AntForestRpcCall.queryTaskList());
+            if (jo == null || !MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
             JSONArray forestSignVOList = jo.optJSONArray("forestSignVOList");
-            if (forestSignVOList == null || forestSignVOList.length() == 0) {
-                return;
-            }
-            JSONObject forestSignVO = forestSignVOList.optJSONObject(0);
+            JSONObject forestSignVO = forestSignVOList == null ? null : forestSignVOList.optJSONObject(0);
             if (forestSignVO == null) {
                 return;
             }
-            String currentSignKey = forestSignVO.getString("currentSignKey"); // 当前签到的 key
-            String signId = forestSignVO.getString("signId"); // 签到ID
-            String sceneCode = forestSignVO.getString("sceneCode"); // 场景代码
-            JSONArray signRecords = forestSignVO.getJSONArray("signRecords"); // 签到记录
+            String currentSignKey = forestSignVO.optString("currentSignKey", "").trim(); // 当前签到的 key
+            String signId = forestSignVO.optString("signId", "").trim(); // 签到ID
+            String sceneCode = forestSignVO.optString("sceneCode", "").trim(); // 场景代码
+            JSONArray signRecords = forestSignVO.optJSONArray("signRecords"); // 签到记录
+            if (currentSignKey.isEmpty() || signId.isEmpty() || sceneCode.isEmpty() || signRecords == null) {
+                Log.i(TAG, "森林签到数据不完整，跳过");
+                return;
+            }
             for (int i = 0; i < signRecords.length(); i++) { // 遍历签到记录
-                JSONObject signRecord = signRecords.getJSONObject(i);
-                String signKey = signRecord.getString("signKey");
-                int awardCount = signRecord.getInt("awardCount");
-                if (signKey.equals(currentSignKey) && signRecord.getBoolean("signed")) {
+                JSONObject signRecord = signRecords.optJSONObject(i);
+                if (signRecord == null || !currentSignKey.equals(signRecord.optString("signKey"))) {
+                    continue;
+                }
+                int awardCount = signRecord.optInt("awardCount", 0);
+                if (TaskRewardPolicy.isSigned(signRecord.opt("signed"))) {
                     // 服务端回读：本期 currentSignKey 已签 → 落当日标记
                     Status.flagToday("forest::vantiepSign");
                     break;
                 }
-                if (signKey.equals(currentSignKey) && !signRecord.getBoolean("signed")) {
-                    JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
-                    TimeUtil.sleep(300); // 等待300毫秒
-                    if (MessageUtil.checkSuccess(TAG + "森林签到失败:", joSign)) {
-                        int continuousCount = joSign.getInt("continuousCount");
-                        Log.forest("森林签到📆拯救第" + continuousCount + "天#复活[" + awardCount + "g能量]");
-                        Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
-                        // 回读确认：重新拉列表，本期 currentSignKey 已签才落当日标记
-                        JSONObject verify = new JSONObject(AntForestRpcCall.queryTaskList());
-                        if (MessageUtil.checkResultCode(TAG, verify)) {
-                            JSONArray verifyRecords = verify.getJSONArray("forestSignVOList")
-                                    .getJSONObject(0).getJSONArray("signRecords");
-                            for (int j = 0; j < verifyRecords.length(); j++) {
-                                JSONObject verifyRecord = verifyRecords.getJSONObject(j);
-                                if (currentSignKey.equals(verifyRecord.optString("signKey"))
-                                        && verifyRecord.optBoolean("signed")) {
-                                    Status.flagToday("forest::vantiepSign");
-                                    break;
-                                }
-                            }
-                        }
+                JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
+                TimeUtil.sleep(300); // 等待300毫秒
+                if (MessageUtil.checkSuccess(TAG + "森林签到失败:", joSign)) {
+                    int continuousCount = joSign.optInt("continuousCount", 0);
+                    Log.forest("森林签到📆拯救第" + continuousCount + "天#复活[" + awardCount + "g能量]");
+                    Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
+                    // 回读确认：重新拉列表，本期 currentSignKey 已签才落当日标记
+                    if (verifyVantiepSign(currentSignKey)) {
+                        Status.flagToday("forest::vantiepSign");
                     }
-                    break;
                 }
+                break;
             }
         } catch (Throwable t) {
-            Log.err(TAG, "vitalitySign err:", t);
+            Log.err(TAG, "vantiepSign err:", t);
         }
     }
 
-    /** 森林7日签到 */
-    static void queryCommonSign() {
+    /** 复活签到回读确认：列表里本期 currentSignKey 已签才算成功。 */
+    private static boolean verifyVantiepSign(String currentSignKey) {
         try {
-            JSONObject jo = new JSONObject(AntForestRpcCall.queryCommonSign("ANTFOREST_GIFT7TH_SIGN_202506"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            JSONObject verify = TaskRewardPolicy.parseObject(AntForestRpcCall.queryTaskList());
+            if (verify == null || !MessageUtil.checkResultCode(TAG, verify)) {
+                return false;
+            }
+            JSONArray list = verify.optJSONArray("forestSignVOList");
+            JSONObject vo = list == null ? null : list.optJSONObject(0);
+            JSONArray records = vo == null ? null : vo.optJSONArray("signRecords");
+            if (records == null) {
+                return false;
+            }
+            for (int j = 0; j < records.length(); j++) {
+                JSONObject record = records.optJSONObject(j);
+                if (record != null && currentSignKey.equals(record.optString("signKey"))
+                        && TaskRewardPolicy.isSigned(record.opt("signed"))) {
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "verifyVantiepSign err:", t);
+        }
+        return false;
+    }
+
+    /**
+     * 森林7日签到。
+     * <p>此前已签分支落的是复活签到的 {@code forest::vantiepSign}：两个签到互相占位，
+     * 7日签到先跑会把复活签到直接跳过；且入口没有当日标记检查、签到后不回读确认、
+     * 字段全是 getString/getInt 严格解析，畸形记录会让整段签到静默失败。
+     * 现在使用独立标记 {@code forest::CommonSign}，无数据只记 {@code forest::CommonSignNoData}
+     * 去重日志（不阻断后续轮次发现数据），签到成功后回读列表确认已签才落标记。
+     */
+    static void queryCommonSign() {
+        String flag = TaskRewardPolicy.dailyFlag("forest", "CommonSign");
+        if (Status.hasFlagToday(flag)) {
+            return;
+        }
+        try {
+            JSONObject jo = TaskRewardPolicy.parseObject(AntForestRpcCall.queryCommonSign("ANTFOREST_GIFT7TH_SIGN_202506"));
+            if (jo == null || !MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
-            if (!jo.has("forestSignVO")) {
-                if (!Status.hasFlagToday("forest::CommonSign")) {
-                    Status.flagToday("forest::CommonSign");
+            JSONObject forestSignVO = jo.optJSONObject("forestSignVO");
+            if (forestSignVO == null) {
+                String noDataFlag = TaskRewardPolicy.dailyFlag("forest", "CommonSignNoData");
+                if (!Status.hasFlagToday(noDataFlag)) {
+                    Status.flagToday(noDataFlag);
                     Log.i("森林签到📆尚未检测到[森林7日签到数据]若出现数据立马为大人领取");
                 }
                 return;
             }
-            JSONObject forestSignVO = jo.getJSONObject("forestSignVO");
-            String currentSignKey = forestSignVO.getString("currentSignKey"); // 当前签到的 key
-            String signId = forestSignVO.getString("signId"); // 签到ID
-            String sceneCode = forestSignVO.getString("sceneCode"); // 场景代码
-            JSONArray signRecords = forestSignVO.getJSONArray("signRecords"); // 签到记录
+            String currentSignKey = forestSignVO.optString("currentSignKey", "").trim();
+            String signId = forestSignVO.optString("signId", "").trim();
+            String sceneCode = forestSignVO.optString("sceneCode", "").trim();
+            JSONArray signRecords = forestSignVO.optJSONArray("signRecords");
+            if (currentSignKey.isEmpty() || signId.isEmpty() || sceneCode.isEmpty() || signRecords == null) {
+                Log.i(TAG, "森林7日签到数据不完整，跳过");
+                return;
+            }
             for (int i = 0; i < signRecords.length(); i++) { // 遍历签到记录
-                JSONObject signRecord = signRecords.getJSONObject(i);
-                String signKey = signRecord.getString("signKey");
-                int awardCount = signRecord.getInt("awardCount");
-                String awardType = signRecord.getString("awardType");
-                JSONObject extInfo = signRecord.getJSONObject("extInfo");
-                String awardName = extInfo.getString("awardName");
-                if (signKey.equals(currentSignKey) && signRecord.getBoolean("signed")) {
+                JSONObject signRecord = signRecords.optJSONObject(i);
+                if (signRecord == null || !currentSignKey.equals(signRecord.optString("signKey"))) {
+                    continue;
+                }
+                if (TaskRewardPolicy.isSigned(signRecord.opt("signed"))) {
                     // 服务端回读：本期 currentSignKey 已签 → 落当日标记
-                    Status.flagToday("forest::vantiepSign");
+                    Status.flagToday(flag);
                     break;
                 }
-                if (signKey.equals(currentSignKey) && !signRecord.getBoolean("signed")) {
-                    JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
-                    TimeUtil.sleep(300); // 等待300毫秒
-                    if (MessageUtil.checkSuccess(TAG + "森林7日签到:", joSign)) {
-                        int continuousCount = joSign.getInt("continuousCount");
-                        Log.forest("森林签到📆第" + continuousCount + "天#7日签到[" + awardName + "*" + awardCount + "]");
-                        if (awardType.equals("ENERGY")) {
-                            Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
-                        }
+                int awardCount = signRecord.optInt("awardCount", 0);
+                String awardType = signRecord.optString("awardType", "");
+                JSONObject extInfo = signRecord.optJSONObject("extInfo");
+                String awardName = extInfo == null ? "" : extInfo.optString("awardName", "");
+                JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
+                TimeUtil.sleep(300); // 等待300毫秒
+                if (MessageUtil.checkSuccess(TAG + "森林7日签到:", joSign)) {
+                    int continuousCount = joSign.optInt("continuousCount", 0);
+                    Log.forest("森林签到📆第" + continuousCount + "天#7日签到[" + awardName + "*" + awardCount + "]");
+                    if ("ENERGY".equalsIgnoreCase(awardType)) {
+                        Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
                     }
-                    break;
+                    // 回读确认：重新拉列表，本期 currentSignKey 已签才落当日标记
+                    if (verifyCommonSign(currentSignKey)) {
+                        Status.flagToday(flag);
+                    }
+                }
+                break;
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "queryCommonSign err:", t);
+        }
+    }
+
+    /** 7日签到提交后的回读确认：列表里本期 currentSignKey 已签才算成功。 */
+    private static boolean verifyCommonSign(String currentSignKey) {
+        try {
+            JSONObject verify = TaskRewardPolicy.parseObject(
+                    AntForestRpcCall.queryCommonSign("ANTFOREST_GIFT7TH_SIGN_202506"));
+            if (verify == null || !MessageUtil.checkResultCode(TAG, verify)) {
+                return false;
+            }
+            JSONObject forestSignVO = verify.optJSONObject("forestSignVO");
+            JSONArray records = forestSignVO == null ? null : forestSignVO.optJSONArray("signRecords");
+            if (records == null) {
+                return false;
+            }
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject record = records.optJSONObject(i);
+                if (record != null && currentSignKey.equals(record.optString("signKey"))
+                        && TaskRewardPolicy.isSigned(record.opt("signed"))) {
+                    return true;
                 }
             }
         } catch (Throwable t) {
-            Log.err(TAG, "vitalitySign err:", t);
+            Log.err(TAG, "verifyCommonSign err:", t);
         }
+        return false;
     }
 
     /** 活力值签到（发的是活力值，不是能量） */
     static void vitalitySign() {
+        String flag = TaskRewardPolicy.dailyFlag("forest", "vitalitySign");
+        if (Status.hasFlagToday(flag)) {
+            return;
+        }
         try {
-            JSONObject jo = new JSONObject(AntForestRpcCall.vitalitySign());
+            JSONObject jo = TaskRewardPolicy.parseObject(AntForestRpcCall.vitalitySign());
             TimeUtil.sleep(300);
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                int continuousCount = jo.getInt("continuousCount");
-                int signAwardCount = jo.getInt("signAwardCount");
+            if (jo != null && MessageUtil.checkResultCode(TAG, jo)) {
+                int continuousCount = jo.optInt("continuousCount", 0);
+                int signAwardCount = jo.optInt("signAwardCount", 0);
                 Log.forest("森林任务📆签到[" + continuousCount + "天]奖励[" + signAwardCount + "活力值]");
+                Status.flagToday(flag);
             }
         } catch (Throwable t) {
             Log.err(TAG, "vitalitySign err:", t);
@@ -461,7 +530,7 @@ final class AntForestTask {
                     if (taskInfoList == null) {
                         continue;
                     }
-                    doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy);
+                    doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy) || doubleCheck;
                 }
             }
             doubleCheck = true;
@@ -481,7 +550,7 @@ final class AntForestTask {
                 if (taskInfoList == null || taskInfoList.length() == 0) {
                     return;
                 }
-                doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy);
+                doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy) || doubleCheck;
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryTaskList err:", t);
@@ -496,13 +565,20 @@ final class AntForestTask {
                 return doubleCheck;
             }
             for (int j = 0; j < taskInfoList.length(); j++) {
-                JSONObject taskInfo = taskInfoList.getJSONObject(j);
-                JSONObject taskBaseInfo = taskInfo.getJSONObject("taskBaseInfo");
-                JSONObject bizInfo = new JSONObject(taskBaseInfo.getString("bizInfo"));
-                String taskType = taskBaseInfo.getString("taskType");
+                JSONObject taskInfo = taskInfoList.optJSONObject(j);
+                JSONObject taskBaseInfo = taskInfo == null ? null : taskInfo.optJSONObject("taskBaseInfo");
+                if (taskBaseInfo == null) {
+                    continue;
+                }
+                JSONObject bizInfo = TaskRewardPolicy.parseObject(taskBaseInfo.optString("bizInfo", "{}"));
+                String taskType = taskBaseInfo.optString("taskType", "");
+                String sceneCode = taskBaseInfo.optString("sceneCode", "");
+                String taskStatus = taskBaseInfo.optString("taskStatus", "");
+                if (bizInfo == null || taskType.isEmpty() || sceneCode.isEmpty()) {
+                    continue;
+                }
                 String taskTitle = bizInfo.optString("taskTitle", taskType);
-                String sceneCode = taskBaseInfo.getString("sceneCode");
-                String taskStatus = taskBaseInfo.getString("taskStatus");
+                try {
                 JSONArray childTaskTypeList = taskInfo.optJSONArray("childTaskTypeList");
                 // 容器型父任务（taskNode=PARENT，如选教卡 ENERGY_XUANJIAO）：行为都在 childTaskTypeList 里，
                 // 父任务自身只是一个任务组、没有完成接口。它的 taskStatus 常为 RECEIVED（任务组自身的奖已领），
@@ -574,6 +650,10 @@ final class AntForestTask {
                                     // 本家值：任务场景 + ANTFOREST
                                     .withScene(sceneCode).withSource("ANTFOREST"));
                     doubleCheck = outcome == Outcome.DONE || outcome == Outcome.TRIGGERED;
+                }
+                } catch (Throwable itemErr) {
+                    // 单条畸形任务不拖停整列领奖
+                    Log.i(TAG, "森林任务项异常，跳过: " + itemErr.getMessage());
                 }
             }
             //可能是触发限时挑战奖励的
@@ -892,17 +972,29 @@ final class AntForestTask {
         boolean awarded = false;
         try {
             for (int i = 0; i < childTaskTypeList.length(); i++) {
-                JSONObject taskInfo = childTaskTypeList.getJSONObject(i);
-                JSONObject taskBaseInfo = taskInfo.getJSONObject("taskBaseInfo");
-                if (!TaskStatus.FINISHED.name().equals(taskBaseInfo.optString("taskStatus"))) {
-                    continue;
-                }
-                JSONObject bizInfo = new JSONObject(taskBaseInfo.optString("bizInfo", "{}"));
-                String taskType = taskBaseInfo.optString("taskType");
-                String taskTitle = bizInfo.optString("taskTitle", taskType);
-                String sceneCode = taskBaseInfo.optString("sceneCode");
-                if (receiveTaskAward(sceneCode, taskType, taskTitle)) {
-                    awarded = true;
+                try {
+                    JSONObject taskInfo = childTaskTypeList.optJSONObject(i);
+                    JSONObject taskBaseInfo = taskInfo == null ? null : taskInfo.optJSONObject("taskBaseInfo");
+                    if (taskBaseInfo == null
+                            || !TaskRewardPolicy.isClaimable(taskBaseInfo.optString("taskStatus"))) {
+                        continue;
+                    }
+                    JSONObject bizInfo = TaskRewardPolicy.parseObject(taskBaseInfo.optString("bizInfo", "{}"));
+                    if (bizInfo == null) {
+                        continue;
+                    }
+                    String taskType = taskBaseInfo.optString("taskType", "");
+                    String sceneCode = taskBaseInfo.optString("sceneCode", "");
+                    if (taskType.isEmpty() || sceneCode.isEmpty()) {
+                        continue;
+                    }
+                    String taskTitle = bizInfo.optString("taskTitle", taskType);
+                    if (receiveTaskAward(sceneCode, taskType, taskTitle)) {
+                        awarded = true;
+                    }
+                } catch (Throwable itemErr) {
+                    // 单条坏子任务不拖停其余奖励
+                    Log.i(TAG, "awardFinishedChildren item err: " + itemErr.getMessage());
                 }
             }
         } catch (Throwable th) {
@@ -916,13 +1008,20 @@ final class AntForestTask {
         boolean changed = false;
         try {
             for (int i = 0; i < childTaskTypeList.length(); i++) {
-                JSONObject taskInfo = childTaskTypeList.getJSONObject(i);
-                JSONObject taskBaseInfo = taskInfo.getJSONObject("taskBaseInfo");
-                JSONObject bizInfo = new JSONObject(taskBaseInfo.getString("bizInfo"));
-                String taskType = taskBaseInfo.getString("taskType");
+                try {
+                JSONObject taskInfo = childTaskTypeList.optJSONObject(i);
+                JSONObject taskBaseInfo = taskInfo == null ? null : taskInfo.optJSONObject("taskBaseInfo");
+                if (taskBaseInfo == null) {
+                    continue;
+                }
+                JSONObject bizInfo = TaskRewardPolicy.parseObject(taskBaseInfo.optString("bizInfo", "{}"));
+                String taskType = taskBaseInfo.optString("taskType", "");
+                String sceneCode = taskBaseInfo.optString("sceneCode", "");
+                String taskStatus = taskBaseInfo.optString("taskStatus", "");
+                if (bizInfo == null || taskType.isEmpty() || sceneCode.isEmpty()) {
+                    continue;
+                }
                 String taskTitle = bizInfo.optString("taskTitle", title);
-                String sceneCode = taskBaseInfo.getString("sceneCode");
-                String taskStatus = taskBaseInfo.getString("taskStatus");
                 if (TaskStatus.TODO.name().equals(taskStatus)) {
                     if (bizInfo.optBoolean("autoCompleteTask")) {
                         // 走统一策略：400000040 时由 TaskAttemptPolicy 代为 doFarmTask 伪申报，
@@ -934,6 +1033,9 @@ final class AntForestTask {
                                         .withScene("ANTFOREST"));
                         changed = true;
                     }
+                }
+                } catch (Throwable itemErr) {
+                    Log.i(TAG, "doChildTask item err: " + itemErr.getMessage());
                 }
             }
         } catch (Throwable th) {
