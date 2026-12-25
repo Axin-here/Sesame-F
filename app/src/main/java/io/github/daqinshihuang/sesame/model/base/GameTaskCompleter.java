@@ -6,7 +6,6 @@ import java.net.URLDecoder;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -34,6 +33,13 @@ public final class GameTaskCompleter {
         String name = title + (StringUtil.isEmpty(desc) ? "" : "[" + desc + "]");
         if (StringUtil.isEmpty(url) && knownAppId(title).isEmpty()) {
             return false;
+        }
+        // 补做请求统一走闸门：循环里多条黑名单任务共用一个轮次，60 秒无请求自动开新一轮
+        GameTaskCompleterRequestGate.beginRoundIfIdle();
+        if (GameTaskCompleterRequestGate.isStopped()) {
+            Log.i("游戏任务⏭️[" + name + "]#请求闸门已熔断，跳过补做（"
+                    + GameTaskCompleterRequestGate.stopDetail() + "）");
+            return true;
         }
         try {
             if (BaseModel.isMiniGameTaskDisallowed(title, desc, listTitle)) {
@@ -96,6 +102,9 @@ public final class GameTaskCompleter {
             query.put("scene", scene);
             query.put("closeAd", false);
             String component = request("com.alipay.gamecenteruprod.biz.rpc.queryGameComponent", "[" + query + "]");
+            if (GameTaskCompleterRequestGate.isStopped()) {
+                return false;
+            }
 
             JSONObject enter = new JSONObject();
             enter.put("actionCode", "enterGame");
@@ -103,6 +112,9 @@ public final class GameTaskCompleter {
             enter.put("paladinxVersion", "10.5.0");
             enter.put("source", "gameFramework");
             String enterResp = request("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserAction", "[" + enter + "]");
+            if (GameTaskCompleterRequestGate.isStopped()) {
+                return false;
+            }
 
             JSONObject attr = new JSONObject();
             attr.put("ALIVE_ENTER", "0");
@@ -118,6 +130,9 @@ public final class GameTaskCompleter {
             event.put("idempotentNo", "platform_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 100000) + "_0");
             event.put("source", "paladinx_auto");
             String eventResp = request("com.alipay.gameevent.biz.rpc.submitEvent", "[" + event + "]");
+            if (GameTaskCompleterRequestGate.isStopped()) {
+                return false;
+            }
             // GR2 静态游戏表 + 厂商行为上报：表里有的游戏才按厂商协议上报进度
             boolean vendorSupported = io.github.daqinshihuang.sesame.model.task.antGame
                     .MiniGameVendorReporter.supports(appId);
@@ -126,6 +141,9 @@ public final class GameTaskCompleter {
                 java.util.List<String> actions = io.github.daqinshihuang.sesame.model.task.antGame
                         .MiniGameVendorReporter.resolveActions(appId, name);
                 for (String action : actions) {
+                    if (GameTaskCompleterRequestGate.isStopped()) {
+                        break;
+                    }
                     vendorOk |= io.github.daqinshihuang.sesame.model.task.antGame
                             .MiniGameVendorReporter.report(appId, name, "", action, 1, "GameTask");
                 }
@@ -172,6 +190,9 @@ public final class GameTaskCompleter {
             data.put("ttid", TB_TTID);
             String resp = request("mtop.aplatform.taobaolife.get", data.toString());
             Log.farm("跳转任务↗️[" + name + "]#" + brief(resp));
+            if (GameTaskCompleterRequestGate.isStopped() || resp.isEmpty()) {
+                return false;
+            }
             return true;
         } catch (Throwable t) {
             Log.i(TAG, "completeThirdParty err: " + t.getMessage());
@@ -191,13 +212,9 @@ public final class GameTaskCompleter {
         }
     }
 
+    /** 唯一请求入口：统一闸门（预算/节拍/熔断/结果分级），拒绝或异常返回空串。 */
     private static String request(String api, String data) {
-        try {
-            String s = ApplicationHook.requestString(api, data);
-            return s == null ? "" : s;
-        } catch (Throwable t) {
-            return "";
-        }
+        return GameTaskCompleterRpcCall.call(api, data);
     }
 
     private static boolean isThirdParty(String url) {

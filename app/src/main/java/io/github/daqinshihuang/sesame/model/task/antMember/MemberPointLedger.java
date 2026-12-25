@@ -14,7 +14,6 @@ import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
@@ -89,6 +88,7 @@ public final class MemberPointLedger {
     public static void sync(boolean force) {
         if (!RUNNING.compareAndSet(false, true)) return;
         try {
+            MemberPointLedgerRequestGate.beginDay();
             String userId = UserIdMap.getCurrentUid();
             if (userId == null || userId.isEmpty()) return;
             if (!force && isCoolingDown(userId)) return;
@@ -110,11 +110,12 @@ public final class MemberPointLedger {
     }
 
     private static boolean syncBalance(String userId, JSONObject root, long now) {
+        if (MemberPointLedgerRequestGate.isStopped()) return false;
         try {
-            String raw = ApplicationHook.requestString(RPC_POINT_INFO,
+            String raw = MemberPointLedgerRpcCall.call(RPC_POINT_INFO,
                     "[{\"needExpirePoint\":false,\"needGrade\":false,\"needPoint\":true,"
                             + "\"sourcePassMap\":{\"innerSource\":\"\",\"source\":\"ch_appcenter__chsub_9patch\",\"unid\":\"\"}}]",
-                    1, 0);
+                    "pointInfo", 2);
             if (raw == null || raw.trim().isEmpty()) return false;
             JSONObject resp = new JSONObject(raw);
             if (!resp.optBoolean("success", true)) return false;
@@ -134,6 +135,7 @@ public final class MemberPointLedger {
     }
 
     private static boolean syncLedger(String userId, JSONObject root, long now) {
+        if (MemberPointLedgerRequestGate.isStopped()) return false;
         try {
             String today = dateKey(now);
             String start = dateKey(now - 6L * 24L * 60L * 60L * 1000L);
@@ -174,12 +176,7 @@ public final class MemberPointLedger {
             long sinceId = 0L;
             HashSet<Long> seen = new HashSet<>();
             for (int page = 1; page <= MAX_PAGES; page++) {
-                if (page > 1) {
-                    try { Thread.sleep(250L); } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return false;
-                    }
-                }
+                if (MemberPointLedgerRequestGate.isStopped()) return false;
                 JSONObject body = new JSONObject();
                 body.put("type", type);
                 body.put("init", sinceId == 0L);
@@ -190,8 +187,8 @@ public final class MemberPointLedger {
                 pass.put("source", "ch_appcenter__chsub_9patch");
                 pass.put("unid", "");
                 body.put("sourcePassMap", pass);
-                String raw = ApplicationHook.requestString(RPC_POINT_RECORD,
-                        new JSONArray().put(body).toString(), 1, 0);
+                String raw = MemberPointLedgerRpcCall.call(RPC_POINT_RECORD,
+                        new JSONArray().put(body).toString(), "pointRecord|" + type + "|" + page, 2);
                 if (raw == null || raw.trim().isEmpty()) return false;
                 JSONObject resp = new JSONObject(raw);
                 if (!resp.optBoolean("success", true)) return false;

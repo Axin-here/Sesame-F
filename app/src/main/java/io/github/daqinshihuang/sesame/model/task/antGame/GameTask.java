@@ -1687,6 +1687,40 @@ public final class GameTask {
         return acquireReportSlot(appId, title);
     }
 
+    /**
+     * 第三方厂商上报（MiniGameVendorReporter）共用同一份上报预算与熔断，
+     * 避免厂商协议路径绕过 game_report_budget.json。
+     */
+    static boolean beforeVendorReport(String appId) {
+        String key = appId == null ? "" : appId.trim();
+        if (key.isEmpty()) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (!PACER.allows(key, now)) {
+            return false;
+        }
+        if (!budget().tryConsume(key, now)) {
+            return false;
+        }
+        long wait = budget().delayBefore(key, now);
+        if (wait > 0) {
+            TimeUtil.sleep(wait);
+        }
+        budget().markRequest(key, System.currentTimeMillis());
+        return true;
+    }
+
+    /** 登记一次厂商上报结果：成功解除熔断，失败累计（达到阈值后冷却）。 */
+    static void afterVendorReport(String appId, boolean ok) {
+        String key = appId == null ? "" : appId.trim();
+        if (key.isEmpty()) {
+            return;
+        }
+        PACER.record(key, ok ? GameReportResultPolicy.Outcome.SUCCESS
+                : GameReportResultPolicy.Outcome.UNKNOWN, System.currentTimeMillis());
+    }
+
     /** 游戏中心行为事件复用同一 appId 预算与熔断；失败时由调用方终止后续事件序列。 */
     public static GameReportResultPolicy.Outcome reportGameEventRpc(String appId, String method, String data) {
         if (!acquireReportSlot(appId, appId)) {

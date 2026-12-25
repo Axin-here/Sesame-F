@@ -2735,11 +2735,21 @@ public class AntMember extends BaseAntMember {
      */
     public static void queryPointBallList() {
         try {
-            String response = ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.v3.queryPointBallList", "[{}]");
-            JSONObject jsonObject = new JSONObject(response);
-            if (MemberResultPolicy.isSuccessLike(MemberResultPolicy.classify(jsonObject))) {
-                JSONArray pointBallList = jsonObject.optJSONObject("data") == null
-                        ? null : jsonObject.getJSONObject("data").optJSONArray("pointBallList");
+            if (!consumeBudget(MemberActionBudget.CAT_GAME_POINT_BALL)) {
+                return;
+            }
+            JSONObject jsonObject = parseQuiet(AntMemberRpcCall.queryPointBallList());
+            if (jsonObject == null) {
+                recordOutcome(MemberResultPolicy.Outcome.RETRYABLE);
+                paceSleep();
+                return;
+            }
+            MemberResultPolicy.Outcome outcome = MemberResultPolicy.classify(jsonObject);
+            recordOutcome(outcome);
+            paceSleep();
+            if (MemberResultPolicy.isSuccessLike(outcome)) {
+                JSONObject data = jsonObject.optJSONObject("data");
+                JSONArray pointBallList = data == null ? null : data.optJSONArray("pointBallList");
                 if (pointBallList != null && pointBallList.length() > 0) {
                     batchReceivePointBall();
                 }

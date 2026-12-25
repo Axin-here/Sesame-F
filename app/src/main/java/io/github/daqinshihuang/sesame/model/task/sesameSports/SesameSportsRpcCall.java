@@ -7,6 +7,7 @@
  */
 package io.github.daqinshihuang.sesame.model.task.sesameSports;
 
+import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.MtopSender;
 import io.github.daqinshihuang.sesame.hook.SesameDogAuth;
 import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
@@ -1208,6 +1209,51 @@ public class SesameSportsRpcCall {
         SesameSportsRequestGate.record(r);
         SesameSportsRequestGate.sleep();
         return r;
+    }
+
+    /**
+     * WebView native 桥接用：保留原始 JSON 文本，仍走统一闸门（预算/节拍/熔断/结果分级）。
+     *
+     * <p>SesameSportsNative 的 JS 页面需要解析 MTOP 原始 {@code ret/data} 结构，
+     * 不能改走 MtopSender.Result 的重组结构；这里仍把直连收口在统一入口内，
+     * 并按 {@link SesameSportsRequestGate#classify(String, String, String, String)} 分级登记。
+     */
+    public static String rawJsonCall(String api, String dataText) {
+        String name = api == null ? "" : api.trim();
+        if (name.isEmpty()) {
+            return null;
+        }
+        String category = categoryOf(name);
+        if (!SesameSportsRequestGate.allow(requestKey(name, ""), category)) {
+            return null;
+        }
+        String raw;
+        try {
+            raw = ApplicationHook.requestString(name, dataText == null ? "{}" : dataText);
+        } catch (Throwable t) {
+            SesameSportsRequestGate.recordFailure();
+            Log.record("体育乐游记 native RPC异常：" + name + "[" + t.getClass().getSimpleName() + "]");
+            SesameSportsRequestGate.sleep();
+            return null;
+        }
+        if (raw == null) {
+            SesameSportsRequestGate.recordFailure();
+            SesameSportsRequestGate.sleep();
+            return null;
+        }
+        String retCode = "";
+        String retMsg = "";
+        try {
+            JSONObject jo = new JSONObject(raw);
+            JSONArray ret = jo.optJSONArray("ret");
+            retCode = ret != null && ret.length() > 0
+                    ? ret.optString(0, "") : jo.optString("resultCode", "");
+            retMsg = jo.optString("message", jo.optString("resultDesc", ""));
+        } catch (Throwable ignore) {
+        }
+        SesameSportsRequestGate.record(SesameSportsRequestGate.classify(retCode, retMsg, raw, ""));
+        SesameSportsRequestGate.sleep();
+        return raw;
     }
 
     /** 按接口族归类到 {@code MemberActionBudget.CAT_DOGSPORT_*}。 */

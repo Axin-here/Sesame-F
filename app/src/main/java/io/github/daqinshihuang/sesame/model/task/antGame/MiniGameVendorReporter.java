@@ -577,6 +577,23 @@ public final class MiniGameVendorReporter {
      */
     public static boolean report(String appId, String title, String channel, String action, int times,
                                  String listTitle) {
+        // 第三方上报复用 GameTask 的 game_report_budget.json 与 PACER：
+        // 按 appId 限额 + 最小间隔，连续失败冷却，避免任务循环反复登录/上报
+        if (!GameTask.beforeVendorReport(appId)) {
+            Log.i("游戏任务⏭️厂商上报[" + title + "]#今日预算已用尽或熔断中，跳过");
+            return false;
+        }
+        boolean ok = false;
+        try {
+            ok = reportInternal(appId, title, channel, action, times, listTitle);
+        } finally {
+            GameTask.afterVendorReport(appId, ok);
+        }
+        return ok;
+    }
+
+    private static boolean reportInternal(String appId, String title, String channel, String action, int times,
+                                          String listTitle) {
         Meta meta = metaOf(appId);
         if (meta == null) {
             // 未适配游戏进入学习模式：探活已知族端点，日志用于补充适配

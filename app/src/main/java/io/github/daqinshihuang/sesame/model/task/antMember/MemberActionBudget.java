@@ -515,6 +515,15 @@ public final class MemberActionBudget {
     /** 种花大作战-口令池等其它请求。 */
     public static final String CAT_PLANTING_OTHER = "planting.other";
 
+    /** 游戏任务补做-查询类（queryGameComponent 等）。 */
+    public static final String CAT_GAMECOMPLETE_QUERY = "gamecomplete.query";
+    /** 游戏任务补做-动作类（submitUserAction / submitEvent / 游玩时长上报）。 */
+    public static final String CAT_GAMECOMPLETE_ACTION = "gamecomplete.action";
+    /** 跳转任务补做（淘宝生活 mtop.aplatform.taobaolife.get）。 */
+    public static final String CAT_GAMECOMPLETE_THIRD = "gamecomplete.third";
+    /** 会员积分流水同步（queryMemberInfo / queryPointRecordV2 翻页）。 */
+    public static final String CAT_POINT_LEDGER = "point.ledger";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -750,6 +759,10 @@ public final class MemberActionBudget {
         m.put(CAT_PLANTING_QUERY, 60);
         m.put(CAT_PLANTING_ACTION, 100);
         m.put(CAT_PLANTING_OTHER, 40);
+        m.put(CAT_GAMECOMPLETE_QUERY, 30);
+        m.put(CAT_GAMECOMPLETE_ACTION, 60);
+        m.put(CAT_GAMECOMPLETE_THIRD, 20);
+        m.put(CAT_POINT_LEDGER, 80);
         return m;
     }
 
@@ -1451,6 +1464,18 @@ public final class MemberActionBudget {
         }
         if (CAT_PLANTING_OTHER.equals(cat)) {
             return "种花大作战其它";
+        }
+        if (CAT_GAMECOMPLETE_QUERY.equals(cat)) {
+            return "游戏补做查询";
+        }
+        if (CAT_GAMECOMPLETE_ACTION.equals(cat)) {
+            return "游戏补做动作";
+        }
+        if (CAT_GAMECOMPLETE_THIRD.equals(cat)) {
+            return "跳转任务补做";
+        }
+        if (CAT_POINT_LEDGER.equals(cat)) {
+            return "会员积分流水";
         }
         return cat;
     }
