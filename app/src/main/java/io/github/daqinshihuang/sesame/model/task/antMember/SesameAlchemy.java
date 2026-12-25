@@ -8,6 +8,7 @@ import java.util.Set;
 
 import io.github.daqinshihuang.sesame.model.task.antGame.TaskAlternative;
 import io.github.daqinshihuang.sesame.model.task.antOrchard.GoldenBeanRpcCall;
+import io.github.daqinshihuang.sesame.model.task.goldenbeans.GoldenBeansRequestGate;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.TaskIconUtil;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -63,6 +64,8 @@ public class SesameAlchemy {
         try {
             // 每轮重置节拍/守卫，避免上一轮的熔断或计数残留
             GATE.beginRound();
+            // 金豆 RPC 已统一走金豆闸门，这里同步开启金豆轮次，避免只跑炼金时单轮请求数跨轮累计后误熔断
+            GoldenBeansRequestGate.beginRound();
             if (doAlchemy || doSign) {
                 alchemy(doSign, doAlchemy);
             }
@@ -507,6 +510,7 @@ public class SesameAlchemy {
     public static void runGoldenBeanOnly() {
         try {
             GATE.beginRound();
+            GoldenBeansRequestGate.beginRound();
             // 渠道留空：上报时会优先用任务卡片 targetUrl 里的 channel（真实客户端就是这么发的），
             // 取不到才回落到默认值 GOLDENBEAN_ZHIMA。
             goldenBean(true, null, false, 0, 0);

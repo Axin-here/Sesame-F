@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestRpcCall;
+import io.github.daqinshihuang.sesame.model.task.goldenbeans.GoldenBeansRequestGate;
 import io.github.daqinshihuang.sesame.model.task.antGame.GameTask;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.MessageUtil;
@@ -142,6 +143,7 @@ public class GoldenBean {
      */
     public void run(boolean goldenBeansTask, Set<String> GoldenBeansTaskList, boolean GoldenBeansGameCenter, boolean doExchange, int reserveManure, int dailyManureLimit) {
 
+        GoldenBeansRequestGate.beginRound();
         try {
             String indexStr = GoldenBeanRpcCall.index();
             JSONObject index = new JSONObject(indexStr);
@@ -1058,7 +1060,7 @@ public class GoldenBean {
         Status.flagToday("GoldenBean::chouchoule_game_" + taskType);
         // d3games 系 S2S 即时落账；轮询 4 轮，FINISHED 即领奖
         for (int round = 1; round <= 4; round++) {
-            TimeUtil.sleep(3000);
+            GoldenBeansRequestGate.pause(3000);
             String status = queryChouchouleStatus(taskType);
             Log.farm("抽抽乐🔄[" + title + "]回查第" + round + "轮 状态=" + status);
             if ("FINISHED".equals(status) || "TO_RECEIVE".equals(status) || "COMPLETED".equals(status)) {
@@ -1146,7 +1148,7 @@ public class GoldenBean {
                     } else {
                         Log.farm("抽抽乐🎁领取[" + title + "]失败：" + award.optString("desc", brief(award.toString())));
                     }
-                    TimeUtil.sleep(500);
+                    GoldenBeansRequestGate.pause(500);
                 }
             }
         } catch (Throwable t) {
@@ -1470,7 +1472,7 @@ public class GoldenBean {
     }
 
     private static void sleep(long millis) {
-        TimeUtil.sleep(millis);
+        GoldenBeansRequestGate.pause((int) millis);
     }
 
     /**

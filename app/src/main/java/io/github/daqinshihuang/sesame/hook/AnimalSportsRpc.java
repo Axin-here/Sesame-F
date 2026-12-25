@@ -3,6 +3,7 @@ package io.github.daqinshihuang.sesame.hook;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import io.github.daqinshihuang.sesame.model.task.antAnimalGuess.AnimalGuessRequestGate;
 import io.github.daqinshihuang.sesame.mtop.bridge.MtopCaller;
 import io.github.daqinshihuang.sesame.util.Log;
 
@@ -44,6 +45,11 @@ public final class AnimalSportsRpc {
     }
 
     public static JSONObject call(String api, JSONObject data) {
+        // 统一闸门：每日预算、最小间隔、同 key 尝试上限与连续失败熔断。
+        if (!AnimalGuessRequestGate.allow("animalguess|" + api)) {
+            Log.record(TAG + " " + api + " 预算/节拍/熔断跳过");
+            return null;
+        }
         try {
             JSONObject headers = buildHeaders();
             // 动物运动会只使用支付宝宿主 MTOP 登录态。额外携带芝麻粒保存的 alty_sso_token
@@ -54,11 +60,17 @@ public final class AnimalSportsRpc {
                     data == null ? "{}" : data.toString(), headers.toString(), true, false, 15000);
             if (resp == null || resp.isEmpty()) {
                 Log.record(TAG + " " + api + " 无响应");
+                AnimalGuessRequestGate.recordFailure();
+                AnimalGuessRequestGate.sleep();
                 return null;
             }
+            AnimalGuessRequestGate.record(resp);
+            AnimalGuessRequestGate.sleep();
             return new JSONObject(resp);
         } catch (Throwable t) {
             Log.err(TAG, api + " 调用异常:", t);
+            AnimalGuessRequestGate.recordFailure();
+            AnimalGuessRequestGate.sleep();
             return null;
         }
     }
