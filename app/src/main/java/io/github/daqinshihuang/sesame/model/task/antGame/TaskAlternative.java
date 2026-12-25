@@ -741,6 +741,10 @@ public final class TaskAlternative {
     private static final java.util.Set<String> DONE_RECOMMEND_APPS = new java.util.HashSet<>();
     private static String extraSceneDay = "";
 
+    /** 当日已确认抽奖活动未开放的场景：不再逐轮探 drawGameCenterAward。 */
+    private static final java.util.Set<String> DRAW_MISSING_SCENES = new java.util.HashSet<>();
+    private static String drawMissingDay = "";
+
     /**
      * 游戏中心补量：
      * <ol>
@@ -787,6 +791,17 @@ public final class TaskAlternative {
         if (TaskAlternativeRequestGate.isStopped()) {
             return;
         }
+        String today = TimeUtil.getDateStr();
+        synchronized (DRAW_MISSING_SCENES) {
+            if (!today.equals(drawMissingDay)) {
+                drawMissingDay = today;
+                DRAW_MISSING_SCENES.clear();
+            }
+            // 当日已确认活动未开放：不再逐轮探接口，避免无效请求
+            if (DRAW_MISSING_SCENES.contains(sceneId)) {
+                return;
+            }
+        }
         try {
             JSONObject body = new JSONObject();
             body.put("batchDrawCount", 10);
@@ -801,6 +816,13 @@ public final class TaskAlternative {
                 return;
             }
             JSONObject jo = new JSONObject(response);
+            if (isDrawActivityMissing(jo)) {
+                synchronized (DRAW_MISSING_SCENES) {
+                    DRAW_MISSING_SCENES.add(sceneId);
+                }
+                Log.i("游戏任务🎁领奖[" + sceneId + "]#抽奖活动未开放，今日跳过");
+                return;
+            }
             JSONArray awards = jo.optJSONArray("gameCenterDrawAwardList");
             if (awards != null && awards.length() > 0) {
                 MessageUtil.logByTaskList(listTitle, "游戏任务🎁领奖[" + sceneId + "]#共 " + awards.length()
@@ -812,6 +834,16 @@ public final class TaskAlternative {
         } catch (Throwable t) {
             Log.i(TAG, "drawGameCenterAward err: " + t.getMessage());
         }
+    }
+
+    /** 抽奖活动未开放 / 不存在：当日不再请求。 */
+    private static boolean isDrawActivityMissing(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        return "2600000010".equals(jo.optString("code"))
+                || jo.optString("desc").contains("抽奖活动不存在")
+                || jo.optString("resultMessage").contains("抽奖活动不存在");
     }
 
     /** 场景码首段作为 bizType：{@code ANTFOREST_ENERGY_RAIN_TASK → ANTFOREST}。 */

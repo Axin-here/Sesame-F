@@ -131,6 +131,7 @@ public final class MemberResultPolicy {
         if ("1004".equals(code) || "INVALID_PARAM".equals(code) || "PARAM_ERROR".equals(code)
                 || "UNREGISTER".equals(code) || "UNREGISTERED".equals(code)
                 || "CLOSED".equals(code) || "OFFLINE".equals(code)
+                || "ZM_ACCOUNT_NOT_EXISTED".equals(code)
                 || desc.contains("参数非法") || desc.contains("参数错误")
                 || desc.contains("未开通") || desc.contains("未注册")
                 || desc.contains("已下架") || desc.contains("活动结束")

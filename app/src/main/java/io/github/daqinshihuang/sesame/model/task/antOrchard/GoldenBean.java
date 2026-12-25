@@ -1295,12 +1295,24 @@ public class GoldenBean {
     /**
      * 按给定机会数循环砸蛋，日志口径与 gameCenter(index) 保持一致。
      */
+    /** 当日已确认砸蛋活动未开放（服务端 2600000010）：不再逐轮请求。 */
+    private static volatile String drawMissingDay = "";
+
     private static void smashGameCenter(int rights) throws Exception {
+        // 当日已确认砸蛋活动未开放：不再逐轮请求
+        if (TimeUtil.getDateStr().equals(drawMissingDay)) {
+            return;
+        }
         // 轮次上限保护：服务端quotaCanUse不递减时避免死循环
         int guard = rights + 5;
         while (rights > 0 && guard-- > 0) {
             String resp = GoldenBeanRpcCall.drawGameCenterAward(1);
             JSONObject jo = new JSONObject(resp);
+            if (isDrawActivityMissing(jo)) {
+                drawMissingDay = TimeUtil.getDateStr();
+                Log.farm("砸蛋活动未开放，今日跳过");
+                return;
+            }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 int drawGot = 0;
                 JSONArray awardList = jo.optJSONArray("gameCenterDrawAwardList");
@@ -1321,6 +1333,16 @@ public class GoldenBean {
                 rights--;
             }
         }
+    }
+
+    /** 抽奖活动未开放 / 不存在：当日不再请求。 */
+    private static boolean isDrawActivityMissing(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        return "2600000010".equals(jo.optString("code"))
+                || jo.optString("desc").contains("抽奖活动不存在")
+                || jo.optString("resultMessage").contains("抽奖活动不存在");
     }
 
     /**
