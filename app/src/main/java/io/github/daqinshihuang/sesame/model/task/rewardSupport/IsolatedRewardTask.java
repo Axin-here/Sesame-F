@@ -67,6 +67,8 @@ public abstract class IsolatedRewardTask extends ModelTask {
     @Override
     public final void run() {
         String currentUid = UserIdMap.getCurrentUid();
+        // 每轮重置统一节拍与守卫，并校验业务日预算
+        RewardSupportRequestGate.beginRound();
         boolean z = false;
         try {
             try {
@@ -153,13 +155,13 @@ public abstract class IsolatedRewardTask extends ModelTask {
             if (!allowed.isAllowed()) {
                 throw new Stopped();
             }
-            if (this.requests >= 6) {
+            if (this.requests >= 6 || RewardSupportRequestGate.isStopped()) {
                 throw new Stopped();
             }
             if (this.lastCallNanos != 0) {
                 long jNanoTime = 1500 - ((System.nanoTime() - this.lastCallNanos) / 1000000);
                 if (jNanoTime > 0) {
-                    Thread.sleep(jNanoTime);
+                    RewardSupportRequestGate.pause(jNanoTime);
                 }
             }
             requireCurrent();
@@ -168,7 +170,7 @@ public abstract class IsolatedRewardTask extends ModelTask {
             }
             this.requests++;
             try {
-                String strRequestString = ApplicationHook.requestString(str, str2, 1, -1);
+                String strRequestString = RewardSupportRpcCall.call(str, str2, 1, -1);
                 this.lastCallNanos = System.nanoTime();
                 requireCurrent();
                 if (strRequestString == null || strRequestString.isEmpty()) {

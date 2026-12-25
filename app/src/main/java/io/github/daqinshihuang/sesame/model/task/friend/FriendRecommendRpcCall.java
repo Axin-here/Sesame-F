@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import io.github.daqinshihuang.sesame.hook.ApplicationHook;
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.util.StringUtil;
 import io.github.daqinshihuang.sesame.util.XHelpers;
@@ -84,12 +85,28 @@ public final class FriendRecommendRpcCall {
             XHelpers.setObjectField(req, "sceneId", "");
             XHelpers.setObjectField(req, "allowQueryContact", "");
 
-            Object result = XHelpers.callMethod(proxy, "getRecommendList", req);
+            if (!FriendAddRequestGate.allow("getRecommendList",
+                    MemberActionBudget.CAT_FRIEND_RECOMMEND)) {
+                Log.i(TAG, "getRecommendList 被请求闸门拦截（熔断/预算/同 key 上限）");
+                return users;
+            }
+            Object result;
+            try {
+                result = XHelpers.callMethod(proxy, "getRecommendList", req);
+            } catch (Throwable t) {
+                FriendAddRequestGate.recordFailure();
+                FriendAddRequestGate.sleep();
+                throw t;
+            }
             if (result == null) {
+                FriendAddRequestGate.recordFailure();
+                FriendAddRequestGate.sleep();
                 return users;
             }
             Object code = XHelpers.getObjectField(result, "resultCode");
             Object desc = XHelpers.getObjectField(result, "resultDesc");
+            FriendAddRequestGate.recordCode(code, desc == null ? "" : String.valueOf(desc));
+            FriendAddRequestGate.sleep();
             List<Object> list = (List<Object>) XHelpers.getObjectField(result, "recommendUserInfoList");
             if (list != null) {
                 for (Object item : list) {

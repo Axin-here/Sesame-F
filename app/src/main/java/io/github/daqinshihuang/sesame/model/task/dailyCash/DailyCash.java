@@ -10,6 +10,8 @@ package io.github.daqinshihuang.sesame.model.task.dailyCash;
 import io.github.daqinshihuang.sesame.data.ModelFields;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.daqinshihuang.sesame.model.task.rewardSupport.IsolatedRewardTask;
+import io.github.daqinshihuang.sesame.model.task.rewardSupport.RewardSupportRpcCall;
+import io.github.daqinshihuang.sesame.model.task.rewardSupport.RewardSupportRequestGate;
 import io.github.daqinshihuang.sesame.util.Log;
 import io.github.daqinshihuang.sesame.ui.settings.WriteResultPolicy;
 import java.math.BigDecimal;
@@ -109,6 +111,9 @@ public final class DailyCash extends IsolatedRewardTask {
      * 这里只发查询类方法，不发任何领取/提交类方法，避免误领。
      */
     private void probe(IsolatedRewardTask.Run run) {
+        if (RewardSupportRequestGate.isStopped()) {
+            return;
+        }
         try {
             if (!Boolean.TRUE.equals(io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getEnableDebugLog())) {
                 return;
@@ -128,9 +133,11 @@ public final class DailyCash extends IsolatedRewardTask {
         String taskCode = null;
         String signature = null;
         for (String method : methods) {
+            if (RewardSupportRequestGate.isStopped()) {
+                break;
+            }
             try {
-                String raw = io.github.daqinshihuang.sesame.hook.ApplicationHook.requestString(
-                        PREFIX + method, QUERY, 1, -1);
+                String raw = RewardSupportRpcCall.call(PREFIX + method, QUERY, 1, -1);
                 Log.detail("[CASH-PROBE] " + method + " => " + cut(raw));
                 // 任务列表响应体太大，日志会截断，单独落一份原文件供分析
                 if ("queryTaskList".equals(method) && raw != null && raw.length() > 0) {
@@ -170,11 +177,13 @@ public final class DailyCash extends IsolatedRewardTask {
                 "receiveAward", "receivePrize", "taskAwardReceive"
         };
         for (String method : receiveMethods) {
+            if (RewardSupportRequestGate.isStopped()) {
+                break;
+            }
             try {
                 JSONObject body = args();
                 body.put("taskCode", taskCode).put("signature", signature).put("taskAction", "SIGNUP");
-                String raw = io.github.daqinshihuang.sesame.hook.ApplicationHook.requestString(
-                        PREFIX + method, new JSONArray().put(body).toString(), 1, -1);
+                String raw = RewardSupportRpcCall.call(PREFIX + method, new JSONArray().put(body).toString(), 1, -1);
                 Log.detail("[CASH-PROBE] " + method + " => " + cut(raw));
             } catch (Throwable t) {
                 Log.detail("[CASH-PROBE] " + method + " 异常 " + t);
@@ -203,7 +212,7 @@ public final class DailyCash extends IsolatedRewardTask {
             return;
         }
         try {
-            String raw = io.github.daqinshihuang.sesame.hook.ApplicationHook.requestString(
+            String raw = RewardSupportRpcCall.call(
                     PREFIX + "doSign", new JSONArray().put(body).toString(), 1, -1);
             JSONObject resp = raw == null || raw.isEmpty() ? null : new JSONObject(raw);
             Log.i(TAG, "doSign 响应=" + cut(raw));
@@ -226,6 +235,10 @@ public final class DailyCash extends IsolatedRewardTask {
 
     @Override
     protected void execute(IsolatedRewardTask.Run run) throws Exception {
+        if (RewardSupportRequestGate.isStopped()) {
+            Log.record(getName() + "：本轮已熔断，跳过");
+            return;
+        }
         probe(run);
         JSONObject signStatus = run.query(PREFIX + "signStatusQuery", QUERY);
         JSONObject signInfo = child(signStatus, "signInfo");
@@ -274,6 +287,10 @@ public final class DailyCash extends IsolatedRewardTask {
             doSign(run, today);
         }
 
+        if (RewardSupportRequestGate.isStopped()) {
+            Log.record(getName() + "：本轮已熔断，跳过收益查询");
+            return;
+        }
         JSONObject benefit = run.query(PREFIX + "benefitInfosQuery", QUERY);
         String total = text(benefit, "signTotalAmount");
         if (!total.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")) {

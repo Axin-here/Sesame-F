@@ -13,7 +13,6 @@ import io.github.daqinshihuang.sesame.data.modelFieldExt.SelectModelField;
 import io.github.daqinshihuang.sesame.entity.AlipayAntMemberAdTaskList;
 import io.github.daqinshihuang.sesame.entity.AlipayAntMemberTaskList;
 import io.github.daqinshihuang.sesame.entity.AlipayrpcRequest;
-import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.hook.CaptchaHook;
 import lombok.Getter;
 
@@ -139,7 +138,7 @@ public class BaseModel extends Model {
     public static void initData() {
         new Thread(() -> {
             try {
-                TimeUtil.sleep(5000);
+                BaseModelRequestGate.pause(5000);
                 ProtectEcology.initForest();
                 ProtectEcology.initOcean();
                 // 合种条目列表：这是「合种 | 日浇水量列表」勾选项的唯一数据来源，
@@ -221,7 +220,14 @@ public class BaseModel extends Model {
         }
         // 2. 遍历Map的键值对
         rpcRequestMap.load();
+        BaseModelRequestGate.beginRoundIfIdle();
         for (Map.Entry<String, Integer> taskRpc : taskRpcList.entrySet()) {
+            // 本轮已熔断（风控/繁忙/连续失败/预算耗尽）：停止后续自主 RPC
+            if (BaseModelRequestGate.isStopped()) {
+                Log.record("自主调用⏹请求闸门已熔断，停止后续自主 RPC（"
+                        + BaseModelRequestGate.stopDetail() + "）");
+                break;
+            }
             // 获取键（待解析的JSON字符串）和值（计数）
             String taskRpcRequestMethodAndData = taskRpc.getKey();
             Integer taskRpcCount = taskRpc.getValue();
@@ -244,8 +250,12 @@ public class BaseModel extends Model {
                 String methodName = taskRpcJo.getString("methodName"); // 假设JSON中有method字段
                 String requestData = taskRpcJo.getString("requestData");     // 假设JSON中有data字段
                 Log.debug("自主调用🈸RPC["+taskRpcName+"]第" + (taskRpcNameTodayCount+1)+"["+taskRpcCount+"]次\n方法：" + methodName + "\n参数：" + StringUtil.truncate(requestData, 200));
-                //调用接口执行请求
-                String taskRpcResult = ApplicationHook.requestString(methodName, requestData);
+                //调用接口执行请求（统一闸门：预算/节拍/熔断/结果分级）
+                String taskRpcResult = BaseModelRpcCall.call(methodName, requestData);
+                if (taskRpcResult == null || taskRpcResult.isEmpty()) {
+                    Log.debug("自主调用⏹RPC[" + taskRpcName + "]被闸门拒绝或空响应");
+                    continue;
+                }
                 Log.debug("自主调用🈸RPC["+taskRpcName+"]返回\n数据：" + StringUtil.truncate(taskRpcResult, 200));
             }
             catch (JSONException e) {

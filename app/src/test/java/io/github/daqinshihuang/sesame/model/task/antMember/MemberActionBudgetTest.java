@@ -36,7 +36,7 @@ public class MemberActionBudgetTest {
     @Test
     public void defaultLimitsCoverAllCategories() {
         Map<String, Integer> m = MemberActionBudget.defaultLimits();
-        assertEquals(192, m.size());
+        assertEquals(232, m.size());
         String[] added = {
                 MemberActionBudget.CAT_ALCHEMY_SIGN, MemberActionBudget.CAT_ALCHEMY_QUERY,
                 MemberActionBudget.CAT_ALCHEMY_ACTION, MemberActionBudget.CAT_POINT_BOX,
@@ -129,7 +129,30 @@ public class MemberActionBudgetTest {
                 MemberActionBudget.CAT_CG_ADS, MemberActionBudget.CAT_CG_OTHER,
                 MemberActionBudget.CAT_TREE_HOME, MemberActionBudget.CAT_TREE_DISTRICT,
                 MemberActionBudget.CAT_TREE_PROJECT, MemberActionBudget.CAT_TREE_PROTECT,
-                MemberActionBudget.CAT_TREE_EXCHANGE, MemberActionBudget.CAT_TREE_OTHER};
+                MemberActionBudget.CAT_TREE_EXCHANGE, MemberActionBudget.CAT_TREE_OTHER,
+                MemberActionBudget.CAT_TASKALT_COMPONENT, MemberActionBudget.CAT_TASKALT_ENTER,
+                MemberActionBudget.CAT_TASKALT_AWARD, MemberActionBudget.CAT_TASKALT_BROWSE,
+                MemberActionBudget.CAT_TASKALT_FLOATING, MemberActionBudget.CAT_TASKALT_SCHEMA,
+                MemberActionBudget.CAT_TASKALT_PRIZE, MemberActionBudget.CAT_TASKALT_TAOBAO,
+                MemberActionBudget.CAT_TASKALT_TAOLIFE, MemberActionBudget.CAT_TASKALT_OTHER,
+                MemberActionBudget.CAT_REWARD_QUERY, MemberActionBudget.CAT_REWARD_CASH_STATUS,
+                MemberActionBudget.CAT_REWARD_CASH_BENEFIT, MemberActionBudget.CAT_REWARD_CASH_SIGN,
+                MemberActionBudget.CAT_REWARD_CASH_RECEIVE, MemberActionBudget.CAT_REWARD_CASH_PROBE,
+                MemberActionBudget.CAT_REWARD_OTHER,
+                MemberActionBudget.CAT_OTHER_HAOJIA_SIGN_QUERY, MemberActionBudget.CAT_OTHER_HAOJIA_SIGN,
+                MemberActionBudget.CAT_OTHER_HAOJIA_TASK_QUERY, MemberActionBudget.CAT_OTHER_HAOJIA_TASK_APPLY,
+                MemberActionBudget.CAT_OTHER_OTHER,
+                MemberActionBudget.CAT_FM_DELETE, MemberActionBudget.CAT_FM_REMARK,
+                MemberActionBudget.CAT_FM_OTHER,
+                MemberActionBudget.CAT_VR_WALLET, MemberActionBudget.CAT_VR_RESERVE,
+                MemberActionBudget.CAT_VR_OTHER,
+                MemberActionBudget.CAT_RD_QUESTION, MemberActionBudget.CAT_RD_ANSWER,
+                MemberActionBudget.CAT_RD_OTHER,
+                MemberActionBudget.CAT_FRIEND_ADD, MemberActionBudget.CAT_FRIEND_RECOMMEND,
+                MemberActionBudget.CAT_FRIEND_RANK, MemberActionBudget.CAT_FRIEND_OTHER,
+                MemberActionBudget.CAT_BASE_RPC,
+                MemberActionBudget.CAT_PLANTING_AUTH, MemberActionBudget.CAT_PLANTING_QUERY,
+                MemberActionBudget.CAT_PLANTING_ACTION, MemberActionBudget.CAT_PLANTING_OTHER};
         for (String cat : added) {
             assertTrue(cat, m.containsKey(cat));
         }

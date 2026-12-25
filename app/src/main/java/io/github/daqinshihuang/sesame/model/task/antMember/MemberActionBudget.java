@@ -426,6 +426,95 @@ public final class MemberActionBudget {
     /** 古树其它（未归类）。 */
     public static final String CAT_TREE_OTHER = "tree.other";
 
+    /** 游戏任务组件查询（queryGameComponent 组件信息与进入前查询）。 */
+    public static final String CAT_TASKALT_COMPONENT = "taskalt.component";
+    /** 游戏任务进入与首帧上报（submitUserAction / submitEvent / submitUserPlayDurationAction）。 */
+    public static final String CAT_TASKALT_ENTER = "taskalt.enter";
+    /** 游戏中心奖励领取（drawGameCenterAward）。 */
+    public static final String CAT_TASKALT_AWARD = "taskalt.award";
+    /** 游戏中心补量（queryHomePage / completeBrowseTask / batchReceiveTaskPrize / queryRecommendGames）。 */
+    public static final String CAT_TASKALT_BROWSE = "taskalt.browse";
+    /** 频道浮动球（channeltask.floatingball.consult / complete）。 */
+    public static final String CAT_TASKALT_FLOATING = "taskalt.floating";
+    /** 流水任务落地链接查询（queryCallAppSchema 取 userToken）。 */
+    public static final String CAT_TASKALT_SCHEMA = "taskalt.schema";
+    /** 游戏组件固定奖励领取（receiveLadderTaskPrize / walkgrid.receiveZlTaskPrize）。 */
+    public static final String CAT_TASKALT_PRIZE = "taskalt.prize";
+    /** 淘宝任务上报（notifyAlipayTaskFinish）。 */
+    public static final String CAT_TASKALT_TAOBAO = "taskalt.taobao";
+    /** 淘宝人生任务上报（taobaolife antFinishTask）。 */
+    public static final String CAT_TASKALT_TAOLIFE = "taskalt.taolife";
+    /** 游戏任务其它（未归类）。 */
+    public static final String CAT_TASKALT_OTHER = "taskalt.other";
+
+    /** 奖励任务通用查询（IsolatedRewardTask.Run.query / onceToday）。 */
+    public static final String CAT_REWARD_QUERY = "reward.query";
+    /** 天天赚现金签到日历查询（signStatusQuery）。 */
+    public static final String CAT_REWARD_CASH_STATUS = "reward.cash.status";
+    /** 天天赚现金累计收益查询（benefitInfosQuery）。 */
+    public static final String CAT_REWARD_CASH_BENEFIT = "reward.cash.benefit";
+    /** 天天赚现金签到（doSign）。 */
+    public static final String CAT_REWARD_CASH_SIGN = "reward.cash.sign";
+    /** 天天赚现金满额领取（receiveCash）。 */
+    public static final String CAT_REWARD_CASH_RECEIVE = "reward.cash.receive";
+    /** 天天赚现金任务列表探针（调试日志开启时的查询/领取探测）。 */
+    public static final String CAT_REWARD_CASH_PROBE = "reward.cash.probe";
+    /** 奖励任务其它（未归类）。 */
+    public static final String CAT_REWARD_OTHER = "reward.other";
+
+    /** 其他任务-好家无忧卡签到日历查询。 */
+    public static final String CAT_OTHER_HAOJIA_SIGN_QUERY = "other.haojia.sign.query";
+    /** 其他任务-好家无忧卡签到。 */
+    public static final String CAT_OTHER_HAOJIA_SIGN = "other.haojia.sign";
+    /** 其他任务-好家无忧卡任务列表查询。 */
+    public static final String CAT_OTHER_HAOJIA_TASK_QUERY = "other.haojia.task.query";
+    /** 其他任务-好家无忧卡任务提交。 */
+    public static final String CAT_OTHER_HAOJIA_TASK_APPLY = "other.haojia.task.apply";
+    /** 其他任务-未归类。 */
+    public static final String CAT_OTHER_OTHER = "other.other";
+
+    /** 好友管理-删除单向好友。 */
+    public static final String CAT_FM_DELETE = "friendmanage.delete";
+    /** 好友管理-设置好友备注。 */
+    public static final String CAT_FM_REMARK = "friendmanage.remark";
+    /** 好友管理-未归类。 */
+    public static final String CAT_FM_OTHER = "friendmanage.other";
+
+    /** 视频红包-钱包查询（wallet.v2）。 */
+    public static final String CAT_VR_WALLET = "video.wallet";
+    /** 视频红包-预约可用任务（reserve）。 */
+    public static final String CAT_VR_RESERVE = "video.reserve";
+    /** 视频红包-未归类。 */
+    public static final String CAT_VR_OTHER = "video.other";
+
+    /** 新村答题-获取问题（getQuestion）。 */
+    public static final String CAT_RD_QUESTION = "reading.question";
+    /** 新村答题-提交答案（submitAnswer）。 */
+    public static final String CAT_RD_ANSWER = "reading.answer";
+    /** 新村答题-未归类。 */
+    public static final String CAT_RD_OTHER = "reading.other";
+
+    /** 自动加好友-发送好友申请（addFriendRequest）。 */
+    public static final String CAT_FRIEND_ADD = "friend.add";
+    /** 自动加好友-推荐好友列表（getRecommendList）。 */
+    public static final String CAT_FRIEND_RECOMMEND = "friend.recommend";
+    /** 自动加好友-甜品大战排行（queryDessertBattleRankInfo）。 */
+    public static final String CAT_FRIEND_RANK = "friend.rank";
+    /** 自动加好友-未归类。 */
+    public static final String CAT_FRIEND_OTHER = "friend.other";
+
+    /** 基础配置-自主调用 RPC 列表（rpcRequestList）。 */
+    public static final String CAT_BASE_RPC = "base.rpc";
+
+    /** 种花大作战-登录/会话（apiLogin）。 */
+    public static final String CAT_PLANTING_AUTH = "planting.auth";
+    /** 种花大作战-查询类（任务/活动/配置/状态，多为 GET）。 */
+    public static final String CAT_PLANTING_QUERY = "planting.query";
+    /** 种花大作战-动作类（签到/领奖/使用/浇水/助力/抽奖/上报）。 */
+    public static final String CAT_PLANTING_ACTION = "planting.action";
+    /** 种花大作战-口令池等其它请求。 */
+    public static final String CAT_PLANTING_OTHER = "planting.other";
+
     /** 默认各分类每日上限（保守值；按真机实测可调）。 */
     public static Map<String, Integer> defaultLimits() {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -621,6 +710,46 @@ public final class MemberActionBudget {
         m.put(CAT_TREE_PROTECT, 120);
         m.put(CAT_TREE_EXCHANGE, 60);
         m.put(CAT_TREE_OTHER, 30);
+        m.put(CAT_TASKALT_COMPONENT, 300);
+        m.put(CAT_TASKALT_ENTER, 200);
+        m.put(CAT_TASKALT_AWARD, 120);
+        m.put(CAT_TASKALT_BROWSE, 240);
+        m.put(CAT_TASKALT_FLOATING, 120);
+        m.put(CAT_TASKALT_SCHEMA, 80);
+        m.put(CAT_TASKALT_PRIZE, 200);
+        m.put(CAT_TASKALT_TAOBAO, 80);
+        m.put(CAT_TASKALT_TAOLIFE, 80);
+        m.put(CAT_TASKALT_OTHER, 30);
+        m.put(CAT_REWARD_QUERY, 120);
+        m.put(CAT_REWARD_CASH_STATUS, 20);
+        m.put(CAT_REWARD_CASH_BENEFIT, 20);
+        m.put(CAT_REWARD_CASH_SIGN, 10);
+        m.put(CAT_REWARD_CASH_RECEIVE, 10);
+        m.put(CAT_REWARD_CASH_PROBE, 40);
+        m.put(CAT_REWARD_OTHER, 20);
+        m.put(CAT_OTHER_HAOJIA_SIGN_QUERY, 20);
+        m.put(CAT_OTHER_HAOJIA_SIGN, 10);
+        m.put(CAT_OTHER_HAOJIA_TASK_QUERY, 30);
+        m.put(CAT_OTHER_HAOJIA_TASK_APPLY, 60);
+        m.put(CAT_OTHER_OTHER, 20);
+        m.put(CAT_FM_DELETE, 60);
+        m.put(CAT_FM_REMARK, 30);
+        m.put(CAT_FM_OTHER, 20);
+        m.put(CAT_VR_WALLET, 30);
+        m.put(CAT_VR_RESERVE, 20);
+        m.put(CAT_VR_OTHER, 20);
+        m.put(CAT_RD_QUESTION, 30);
+        m.put(CAT_RD_ANSWER, 30);
+        m.put(CAT_RD_OTHER, 20);
+        m.put(CAT_FRIEND_ADD, 100);
+        m.put(CAT_FRIEND_RECOMMEND, 30);
+        m.put(CAT_FRIEND_RANK, 30);
+        m.put(CAT_FRIEND_OTHER, 20);
+        m.put(CAT_BASE_RPC, 100);
+        m.put(CAT_PLANTING_AUTH, 10);
+        m.put(CAT_PLANTING_QUERY, 60);
+        m.put(CAT_PLANTING_ACTION, 100);
+        m.put(CAT_PLANTING_OTHER, 40);
         return m;
     }
 
@@ -1202,6 +1331,126 @@ public final class MemberActionBudget {
         }
         if (CAT_TREE_OTHER.equals(cat)) {
             return "古树其它";
+        }
+        if (CAT_TASKALT_COMPONENT.equals(cat)) {
+            return "游戏任务组件查询";
+        }
+        if (CAT_TASKALT_ENTER.equals(cat)) {
+            return "游戏任务进入与首帧";
+        }
+        if (CAT_TASKALT_AWARD.equals(cat)) {
+            return "游戏中心奖励领取";
+        }
+        if (CAT_TASKALT_BROWSE.equals(cat)) {
+            return "游戏中心补量";
+        }
+        if (CAT_TASKALT_FLOATING.equals(cat)) {
+            return "频道浮动球";
+        }
+        if (CAT_TASKALT_SCHEMA.equals(cat)) {
+            return "跳转落地链接查询";
+        }
+        if (CAT_TASKALT_PRIZE.equals(cat)) {
+            return "游戏组件领奖";
+        }
+        if (CAT_TASKALT_TAOBAO.equals(cat)) {
+            return "淘宝任务上报";
+        }
+        if (CAT_TASKALT_TAOLIFE.equals(cat)) {
+            return "淘宝人生任务上报";
+        }
+        if (CAT_TASKALT_OTHER.equals(cat)) {
+            return "游戏任务其它";
+        }
+        if (CAT_REWARD_QUERY.equals(cat)) {
+            return "奖励任务查询";
+        }
+        if (CAT_REWARD_CASH_STATUS.equals(cat)) {
+            return "天天赚现金签到日历";
+        }
+        if (CAT_REWARD_CASH_BENEFIT.equals(cat)) {
+            return "天天赚现金累计收益";
+        }
+        if (CAT_REWARD_CASH_SIGN.equals(cat)) {
+            return "天天赚现金签到";
+        }
+        if (CAT_REWARD_CASH_RECEIVE.equals(cat)) {
+            return "天天赚现金领取";
+        }
+        if (CAT_REWARD_CASH_PROBE.equals(cat)) {
+            return "天天赚现金任务探测";
+        }
+        if (CAT_REWARD_OTHER.equals(cat)) {
+            return "奖励任务其它";
+        }
+        if (CAT_OTHER_HAOJIA_SIGN_QUERY.equals(cat)) {
+            return "好家无忧卡签到查询";
+        }
+        if (CAT_OTHER_HAOJIA_SIGN.equals(cat)) {
+            return "好家无忧卡签到";
+        }
+        if (CAT_OTHER_HAOJIA_TASK_QUERY.equals(cat)) {
+            return "好家无忧卡任务查询";
+        }
+        if (CAT_OTHER_HAOJIA_TASK_APPLY.equals(cat)) {
+            return "好家无忧卡任务提交";
+        }
+        if (CAT_OTHER_OTHER.equals(cat)) {
+            return "其他任务其它";
+        }
+        if (CAT_FM_DELETE.equals(cat)) {
+            return "删除好友";
+        }
+        if (CAT_FM_REMARK.equals(cat)) {
+            return "设置好友备注";
+        }
+        if (CAT_FM_OTHER.equals(cat)) {
+            return "好友管理其它";
+        }
+        if (CAT_VR_WALLET.equals(cat)) {
+            return "视频红包钱包查询";
+        }
+        if (CAT_VR_RESERVE.equals(cat)) {
+            return "视频红包预约";
+        }
+        if (CAT_VR_OTHER.equals(cat)) {
+            return "视频红包其它";
+        }
+        if (CAT_RD_QUESTION.equals(cat)) {
+            return "新村答题获取问题";
+        }
+        if (CAT_RD_ANSWER.equals(cat)) {
+            return "新村答题提交答案";
+        }
+        if (CAT_RD_OTHER.equals(cat)) {
+            return "新村答题其它";
+        }
+        if (CAT_FRIEND_ADD.equals(cat)) {
+            return "发送好友申请";
+        }
+        if (CAT_FRIEND_RECOMMEND.equals(cat)) {
+            return "推荐好友列表";
+        }
+        if (CAT_FRIEND_RANK.equals(cat)) {
+            return "甜品大战排行";
+        }
+        if (CAT_FRIEND_OTHER.equals(cat)) {
+            return "自动加好友其它";
+        }
+        if (CAT_BASE_RPC.equals(cat)) {
+            return "自主调用RPC";
+        }
+        if (CAT_PLANTING_AUTH.equals(cat)) {
+            return "种花大作战登录";
+        }
+        if (CAT_PLANTING_QUERY.equals(cat)) {
+            return "种花大作战查询";
+        }
+        if (CAT_PLANTING_ACTION.equals(cat)) {
+            return "种花大作战动作";
+        }
+        if (CAT_PLANTING_OTHER.equals(cat)) {
+            return "种花大作战其它";
         }
         return cat;
     }

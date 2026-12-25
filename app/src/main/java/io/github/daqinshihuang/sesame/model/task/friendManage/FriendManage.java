@@ -116,6 +116,8 @@ public class FriendManage extends ModelTask {
 
     @Override
     public void run() {
+        // 每轮重置统一节拍与守卫，并校验业务日预算
+        FriendManageRequestGate.beginRound();
         // ---------- 0. 读本地好友列表 + friendStatus（每轮都读） ----------
         // 删除决策每轮都做：用户在配置页勾选后，下一轮（或手动触发）就能立即删除，
         // 不必等到第二天。探测日志则每日只写一次，避免刷屏。
@@ -356,9 +358,17 @@ public class FriendManage extends ModelTask {
         int successCount = 0;
         int failCount = 0;
         for (UserEntity ue : toDelete) {
+            if (FriendManageRequestGate.isStopped()) {
+                Log.record(TAG + "：本轮已熔断，停止继续删除（已处理 " + (successCount + failCount) + "/" + toDelete.size() + "）");
+                break;
+            }
             try {
                 String account = ue.getAccount() != null ? ue.getAccount() : "";
                 String res = FriendManageRpcCall.handleFriendship(ue.getUserId(), account);
+                if (res == null || res.isEmpty()) {
+                    Log.record(TAG + "：删除请求被闸门拒绝或空响应，停止本轮");
+                    break;
+                }
                 JSONObject jo = new JSONObject(res);
                 String time = timePrefix();
 
@@ -400,7 +410,7 @@ public class FriendManage extends ModelTask {
                             + " | userId=" + ue.getUserId() + " | err=" + err + " | msg=" + msg + " | 自动\n", DELETE_LOG_FILE);
                     Log.record(TAG + ".删除单向好友失败[" + ue.getShowName() + "]#" + err + " " + msg);
                 }
-                Thread.sleep(500 + (long) (Math.random() * 500));
+                FriendManageRequestGate.pause(500 + (long) (Math.random() * 500));
             } catch (Throwable t) {
                 failCount++;
                 Log.printStackTrace(TAG + ".doDelete." + ue.getShowName(), t);

@@ -580,6 +580,8 @@ public final class FriendAddRunner {
             return;
         }
         ensureCaptureHook();
+        // 每轮重置统一节拍与守卫，并校验业务日预算
+        FriendAddRequestGate.beginRound();
         try {
             String selfId = options.selfId;
             int pauseMin = Math.max(1, Math.min(10, options.failPauseMin));
@@ -732,6 +734,11 @@ public final class FriendAddRunner {
             int filteredThisRun = 0;
 
             for (Candidate c : queue) {
+                // 本轮已熔断（风控/繁忙/连续失败/预算耗尽）：停止后续好友申请
+                if (FriendAddRequestGate.isStopped()) {
+                    Log.record("自动加好友⏹请求闸门已熔断，停止后续申请（" + FriendAddRequestGate.stopDetail() + "）");
+                    break;
+                }
                 // 发送前复查：本轮进行中若好友清理/单删刚执行了真实删除，立即停发后续申请
                 if (FriendOperationBus.hasDeletionSince(roundStartId)) {
                     Log.record("自动加好友⏸本轮检测到好友删除操作，停止后续申请（避免边加边删）");
@@ -796,7 +803,7 @@ public final class FriendAddRunner {
                         break;
                     }
                     Log.record("自动加好友⏳暂停" + pauseMin + "分钟后继续");
-                    TimeUtil.sleep(pauseMin * 60_000L);
+                    FriendAddRequestGate.pause(pauseMin * 60_000L);
                 }
 
                 // 一个申请发完：先看还该不该继续，再原地等「固定间隔」后加下一个人。
@@ -811,7 +818,7 @@ public final class FriendAddRunner {
                     state.put(STATE_NEXT_AT, System.currentTimeMillis() + wait);
                     saveState(state);
                     Log.record("自动加好友⏱等 " + (wait / 60_000) + " 分钟后加下一个");
-                    TimeUtil.sleep(wait);
+                    FriendAddRequestGate.pause(wait);
                     state.put(STATE_NEXT_AT, 0L);
                     saveState(state);
                 }
@@ -1587,7 +1594,7 @@ public final class FriendAddRunner {
                         }
                     }
                 }
-                TimeUtil.sleep(CONTACT_SEARCH_GAP_MS);
+                FriendAddRequestGate.pause(CONTACT_SEARCH_GAP_MS);
             }
             Log.record("自动加好友📇通讯录：号码 " + numbers.size() + " 个（导入 " + importedCount
                     + "、生成 " + genCount + "），本轮搜索 " + searched + "，命中 " + hit + "，未命中 " + miss
@@ -2034,9 +2041,13 @@ public final class FriendAddRunner {
     private static void collectDessertRank(Map<String, Candidate> map, String selfId) {
         try {
             int before = map.size();
-            JSONObject jo = new JSONObject(ApplicationHook.requestString(
+            String raw = FriendAddRpcCall.call(
                     "alipay.antforest.forest.h5.queryDessertBattleRankInfo",
-                    "[{\"source\":\"chInfo_ch_appcenter__chsub_9patch\"}]"));
+                    "[{\"source\":\"chInfo_ch_appcenter__chsub_9patch\"}]");
+            if (raw == null || raw.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(raw);
             if (!isOk(jo)) {
                 Log.record("自动加好友⚠️甜品大战排行返回异常: " + jo.optString("resultDesc"));
                 return;
@@ -2221,12 +2232,18 @@ public final class FriendAddRunner {
                     + " message=" + greeting
                     + " extInfo=" + (extInfo != null) + " source=" + SOURCE_ANTFOREST_STRANGER);
 
+            if (!FriendAddRequestGate.allow("friend.add|" + c.userId,
+                    io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget.CAT_FRIEND_ADD)) {
+                return AddResult.fail("请求闸门已停");
+            }
             Object result = XHelpers.callMethod(service, "addFriendRequest", req);
             if (result == null) {
+                FriendAddRequestGate.recordFailure();
                 return AddResult.fail("返回为空");
             }
             int code = intField(result, "resultCode", -1);
             String desc = stringField(result, "resultDesc");
+            FriendAddRequestGate.recordCode(code, desc);
             Boolean success = boolField(result, "success");
             // 完整响应转储到模块日志，便于真机核对"请求是否真的发到了服务端"
             Log.debug("addFriendRequest resp: code=" + code + " success=" + success
