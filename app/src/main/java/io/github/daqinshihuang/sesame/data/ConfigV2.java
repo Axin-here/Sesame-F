@@ -405,13 +405,20 @@ public class ConfigV2 {
                 // 否则每次加载都会反复打印“格式化配置”，但用户数据其实完全没有变化。
                 if (!globalOverlay && formatted != null && !formatted.equals(json)
                         && !JsonUtil.isSameData(json, formatted)) {
-                    // 回写允许改格式、也允许清掉代码里已删除的废弃键；其余数据差异一律保留磁盘原文
-                    Set<String> knownPaths = INSTANCE.collectKnownFieldPaths();
+                    // 只允许改格式，不允许任何键消失：
+                    // 旧逻辑把「当前进程不认识的键」当成废弃键清掉再回写磁盘，
+                    // 结果是把新版才有的开关（如助农刮刮卡、游戏中心兑换10元、读书听书）
+                    // 直接从配置里删除，用户开过一段时间后又被复位成关闭。
                     // 字段上下限等元数据由代码决定，恢复别版本配置后天然不同，不能据此永久拒绝回写
+                    Set<String> knownPaths = null;
                     Set<String> codeOwnedPaths = collectCodeOwnedDiffPaths(json);
                     if (!JsonUtil.isRewriteLossless(json, formatted, knownPaths, codeOwnedPaths)) {
                         Log.record("配置加载结果与磁盘数据不一致，已跳过格式化回写以免覆盖丢失: " + userName
                                 + "（" + JsonUtil.describeRewriteDiff(json, formatted, knownPaths, codeOwnedPaths) + "）");
+                        List<String> keptKeys = JsonUtil.removedKeys(json, formatted);
+                        if (!keptKeys.isEmpty()) {
+                            Log.record("以下键当前代码未识别，已原样保留不清理: " + userName + " " + keptKeys);
+                        }
                     } else {
                         Log.i(TAG, "格式化配置: " + userName);
                         FileUtil.backupConfigV2WithRolling(userId);
