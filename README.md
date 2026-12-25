@@ -148,6 +148,8 @@ pansong291/XQuickEnergy  ┴→ 各分支的早期实现
 
 | 日期 | 版本 | 内容 | 下载 |
 | --- | --- | --- | --- |
+| 2026-12-25 | v3.9.0 | 资料包（技能原文 / 文档 / 脚本 / 全部更新说明）、v3.9.0 签名 APK | https://37rjmojsmme5aq9fy57.traesite.cn |
+| 2026-12-25 | v3.9.0 | main 源码快照（提交 `ea09bb9f`，仅 tracked 文件，不含 `app/src/test`） | https://37rn0dh5jmpikppd6fm.traesite.cn |
 | 2026-12-24 | v3.8.1.2 | 资料包（技能原文 / 文档 / 脚本 / 全部更新说明）、v3.8.1.2 签名 APK | https://37rjmojsmme5aq9fy57.traesite.cn |
 | 2026-12-24 | v3.8.1.2 | main 源码快照（提交 `dc0cfc29`，仅 tracked 文件） | https://37rn0dh5jmpikppd6fm.traesite.cn |
 
