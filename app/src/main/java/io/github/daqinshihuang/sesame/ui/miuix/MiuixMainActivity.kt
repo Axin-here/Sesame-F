@@ -26,6 +26,7 @@ import io.github.daqinshihuang.sesame.ui.theme.BINDING_FLOATING_NAV
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_LEVEL
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_GLASS_REFRACTION
 import io.github.daqinshihuang.sesame.ui.theme.BINDING_MONET
+import io.github.daqinshihuang.sesame.ui.theme.BackdropStyle
 import io.github.daqinshihuang.sesame.ui.settings.AppearanceBindingPolicy
 import io.github.daqinshihuang.sesame.ui.settings.LiquidGlassPolicy
 import io.github.daqinshihuang.sesame.ui.settings.MainSavePolicy
@@ -682,6 +683,8 @@ fun MainScreen(activity: MiuixMainActivity) {
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pageBackground = MiuixTheme.colorScheme.surface
     val pageAccent = MiuixTheme.colorScheme.primary
+    // 内置主题选了背景色时，每个 tab 都铺光带，玻璃卡片与底栏在任何页面都有东西可透
+    val backdropActive = ThemePrefs.backdropStyle != BackdropStyle.NONE
     // 底栏采样真实滚动内容（官方 layerBackdrop 录制）；底栏是内容层的兄弟节点，不会录进快照。
     val contentBackdrop = rememberLayerBackdrop(backgroundColor = pageBackground)
     // 卡片不能消费自己所在的 LayerBackdrop（自采样会被官方跳过）；
@@ -781,7 +784,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                             .layerBackdrop(cardBackdrop)
                             .drawBehind {
                                 drawGlassBackdropBands(
-                                    active = selectedTab == 0,
+                                    active = backdropActive || selectedTab == 0,
                                     pageBackground = pageBackground,
                                     accent = pageAccent
                                 )
@@ -796,7 +799,7 @@ fun MainScreen(activity: MiuixMainActivity) {
                             else Modifier.background(pageBackground)
                         )
                 ) {
-                    if (useGlassBackdrop && selectedTab == 0) {
+                    if (useGlassBackdrop && (backdropActive || selectedTab == 0)) {
                         // 与卡片采样层同款光带：让首页真正「有东西可透」，否则透明玻璃在纯色底上等于白块
                         Box(
                             Modifier

@@ -88,7 +88,8 @@ open class MiuixBaseActivity : AppCompatActivity() {
             MiuixTheme(controller) {
                 val darkTheme = isDarkTheme()
             val colors = controller.currentColors()
-                val adaptedColors = if (isThreeButtonNavigation()) {
+                val threeButtonNav = isThreeButtonNavigation()
+                val adaptedColors = if (threeButtonNav) {
                     // 三键导航：部分 ROM 会为系统导航栏强制加一层不透明底色/遮罩，
                     // 页面与其之间就会出现一条明显的分界线，悬浮感被破坏。
                     // 把页面底色对齐到系统栏的纯黑 / 纯白，导航栏保持透明，
@@ -144,8 +145,17 @@ open class MiuixBaseActivity : AppCompatActivity() {
                 } else {
                     adaptedColors
                 }
+                // 内置主题选的背景色：只替换页面底色，卡片仍用 surfaceContainer，
+                // 页面有了带色调的底，液态玻璃的磨砂/折射才有可衬托的背景。
+                // 三键导航下页面底色必须对齐系统栏纯黑/纯白，否则又会出现分界线，故不叠加。
+                val backdropColor = if (threeButtonNav) null else ThemePrefs.backdropStyle.color(darkTheme)
+                val themedColors = if (backdropColor != null && hostStyle == null) {
+                    finalColors.copy(background = backdropColor, surface = backdropColor)
+                } else {
+                    finalColors
+                }
                 // 外层保留 controller 提供的 ColorSchemeMode，避免 Monet 等组件失去主题模式。
-                MiuixTheme(finalColors) {
+                MiuixTheme(themedColors) {
                     val systemBarColor = (hostStyle?.palette?.background ?: MiuixTheme.colorScheme.surface).toArgb()
                     LaunchedEffect(systemBarColor, darkTheme) {
                         // 状态栏保持与页面同色；三键导航栏改为透明悬浮，

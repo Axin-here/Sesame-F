@@ -232,6 +232,21 @@ object ThemePrefs {
             return (settingValues[def.key] ?: def.defaultValue) == "true"
         }
 
+    /**
+     * 当前生效的页面背景色。
+     * 只有内置主题声明了这项设置；导入主题一律「无」，保持主题包自带的背景与配色。
+     * 「仅替换首页」时取内置经典主题的值，与底栏/取色等绑定的来源保持一致。
+     */
+    val backdropStyle: BackdropStyle
+        get() {
+            val source = if (replaceHomeOnly) BuiltInClassicTheme else activeTheme
+            if (source.isDeclarative) return BackdropStyle.NONE
+            val def = source.effectiveSettings().firstOrNull { it.binding == BINDING_BACKDROP_STYLE }
+                ?: return BackdropStyle.NONE
+            val current = if (source.prefId == activeTheme.prefId) settingValues[def.key] else null
+            return BackdropStyle.fromValue(current ?: settingValueFor(source, def.key))
+        }
+
     fun logCategoryDropdown(defaultValue: Boolean): Boolean {
         val pkg = activeTheme
         if (!pkg.isDeclarative) return defaultValue

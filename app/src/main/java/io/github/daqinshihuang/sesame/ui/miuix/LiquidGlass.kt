@@ -797,6 +797,37 @@ fun FloatingGlassNavBar(
             )
         }
 
+        // 增强档：整栏叠一层顶部柔光与底部内阴影，让磨砂玻璃有厚度而不只是平面着色。
+        // 反过来压在下方的文字、图标仍按原位置绘制，不参与这层光泽。
+        if (realGlass && canRefract) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (darkGlass) 0.12f else 0.30f),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = size.height * 0.55f
+                            )
+                        )
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = if (darkGlass) 0.18f else 0.06f)
+                                ),
+                                startY = size.height * 0.70f,
+                                endY = size.height
+                            )
+                        )
+                    }
+            )
+        }
+
         // 选中项在整条胶囊之上再叠一颗更亮的凸起液玻。
         var rowSize by remember { mutableStateOf(IntSize.Zero) }
         var rowPosInBar by remember { mutableStateOf(Offset.Zero) }
