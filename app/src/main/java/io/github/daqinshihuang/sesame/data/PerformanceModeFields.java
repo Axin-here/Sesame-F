@@ -2,6 +2,7 @@ package io.github.daqinshihuang.sesame.data;
 
 import io.github.daqinshihuang.sesame.data.modelFieldExt.PerformanceModeBooleanModelField;
 import io.github.daqinshihuang.sesame.data.modelFieldExt.PerformanceModeChoiceModelField;
+import io.github.daqinshihuang.sesame.data.modelFieldExt.PerformanceModeThreadModelField;
 
 /** 执行强度页的全局字段，顺序即界面顺序。 */
 public final class PerformanceModeFields {
@@ -14,6 +15,13 @@ public final class PerformanceModeFields {
     private static final PerformanceModeChoiceModelField LEVEL =
             new PerformanceModeChoiceModelField("performanceModeLevel", "执行档位", 0,
                     labels(), descriptions());
+
+    /** 并发线程数：与执行强度正交，可填 2-8，保存后立即生效。 */
+    private static final PerformanceModeThreadModelField THREADS =
+            new PerformanceModeThreadModelField("threadConcurrency", "并发线程数", 2)
+                    .setDescription("同时运行的模型数，可填 2-8，默认 2。与上面的执行档位相互独立："
+                            + "强度管间隔/重试/预算/熔断，本项只管同时跑几个模型。"
+                            + "调高会明显加快整轮，但宿主出故障时会被同时放大——主号建议 2-4。");
 
     private PerformanceModeFields() {
     }
@@ -40,6 +48,7 @@ public final class PerformanceModeFields {
         ModelFields fields = new ModelFields();
         fields.addField(ENABLED);
         fields.addField(LEVEL);
+        fields.addField(THREADS);
         return fields;
     }
 }

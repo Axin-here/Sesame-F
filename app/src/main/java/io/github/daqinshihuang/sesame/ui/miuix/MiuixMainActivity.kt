@@ -2194,6 +2194,15 @@ fun SettingsTab(activity: MiuixMainActivity) {
                 AppConfig.INSTANCE.logViewByRun = !it
             }
         }
+        var logVerboseDetail by remember { mutableStateOf(AppConfig.INSTANCE.logVerboseDetail ?: true) }
+        BooleanSwitch("日志详略", logVerboseDetail, summary = "打开为详细日志：术语后补一句白话说明；关闭为简略日志") {
+            AppConfig.INSTANCE.logVerboseDetail = it
+            if (saveAppConfigOrToast(context)) {
+                logVerboseDetail = it
+            } else {
+                AppConfig.INSTANCE.logVerboseDetail = !it
+            }
+        }
         BooleanSwitch("跟随系统设置", followSystem) {
             val saved = saveUiMode(context, followSystem = it)
             if (!saved) ToastUtil.show(context, SystemSettingsPolicy.uiModeSaveFailedText())

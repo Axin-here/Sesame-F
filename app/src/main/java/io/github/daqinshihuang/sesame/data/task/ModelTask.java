@@ -112,16 +112,12 @@ public abstract class ModelTask extends Model {
     }
 
     /**
-     * 异步模型任务的同时运行上限（排查报告 P1-5：限制启动期并发 ≤2）。
-     * <p>3.9.0 曾把森林/庄园/农场/芝麻粒/会员/金豆六路同时拉起，基座单点故障
-     * 被放大成全进程卡死 → ANR → 被杀 → 重启风暴。闸门把并行请求数压到 2，
-     * 即使再出故障也只有 2 路挂起，其余模块排队等待而非陪葬。
-     * <p>若个别机型觉得整轮变慢，把这个常量调大即可（建议不超过 4）。
+     * 异步模型任务的同时运行上限改由 {@link ConcurrencyGate} 管理：
+     * 默认 2，可在「配置-功能-线程数」里填 2-8，改完立即生效（下一轮派发按新值放行）。
+     * <p>仍保留 2 这个保守默认值：3.9.0 曾把六路同时拉起，基座单点故障被放大成
+     * 全进程卡死 → ANR → 被杀 → 重启风暴。
      */
-    private static final int MAX_CONCURRENT_TASKS = 2;
-
-    /** 并发闸门：派发方在提交前获取，任务收尾（mainRunnable finally）或派发失败时归还 */
-    private static final Semaphore TASK_CONCURRENCY = new Semaphore(MAX_CONCURRENT_TASKS);
+    private static final int DEFAULT_CONCURRENT_TASKS = ConcurrencyGate.DEFAULT;
 
     /**
      * 获取一个并发槽位。代际作废立即放弃（避免停止后派发线程还被闸门挂着）。
@@ -130,8 +126,10 @@ public abstract class ModelTask extends Model {
      */
     private static boolean acquireTaskSlot() {
         while (!RunGeneration.isStale()) {
+            // 每秒最多读一次公共配置，线程数改完最多 1 秒后对派发生效
+            ConcurrencyGate.refreshFromConfig();
             try {
-                if (TASK_CONCURRENCY.tryAcquire(500L, TimeUnit.MILLISECONDS)) {
+                if (ConcurrencyGate.tryAcquire(500L)) {
                     return true;
                 }
             } catch (InterruptedException e) {
@@ -267,7 +265,7 @@ public abstract class ModelTask extends Model {
                 // 归还全局并发闸门槽位：本任务已结束，下一个排队的模型可以起跑（排查报告 P1-5）
                 if (run != null && run.holdSlot) {
                     run.holdSlot = false;
-                    TASK_CONCURRENCY.release();
+                    ConcurrencyGate.release();
                 }
                 NotificationUtil.trackTaskEnd(task.getName());
                 // 云备份：本轮任务全部跑完后自动补一次备份（内部会再等 90 秒确认真的空闲）
@@ -578,6 +576,8 @@ public abstract class ModelTask extends Model {
         taskRpcRequest();
         // 本轮开始：派发期间一律视为「本轮未完成」，直到最后一个模型起跑完
         roundDispatching.incrementAndGet();
+        // 每轮把当前执行强度与并发线程留档：出问题时能对上当时的设置
+        Log.record("本轮设置｜" + io.github.daqinshihuang.sesame.data.StressHint.current());
         try {
             for (Model model : getModelArray()) {
                 // 已停止就不再启动后续模型，否则 MAIN_TASK 会把整轮跑完
@@ -616,7 +616,7 @@ public abstract class ModelTask extends Model {
                             // startTask 返回 false（任务未启动，槽未被接管）时由派发方归还；
                             // 启动成功时归还需要责任随 TaskRun.holdSlot 交给 mainRunnable 的 finally
                             if (slotHeld && !started) {
-                                TASK_CONCURRENCY.release();
+                                ConcurrencyGate.release();
                             }
                         }
                     }

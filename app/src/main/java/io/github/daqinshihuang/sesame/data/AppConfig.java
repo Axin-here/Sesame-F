@@ -57,6 +57,8 @@ public class AppConfig {
     private Boolean enableViewErrorLog = true;
     private Boolean enableViewRuntimeLog = true;
     private Boolean logViewByRun = false;
+    /** 日志详略：true=详细（术语后补白话说明），false=简略（保持原始短句） */
+    private Boolean logVerboseDetail = true;
     /** 日志查看器：新日志到达时是否自动滚动到最新（默认开）。关闭后完全手动滚动。 */
     private Boolean logAutoFollow = true;
     /**
@@ -219,6 +221,15 @@ public class AppConfig {
 
     public void setLogViewByRun(Boolean value) {
         logViewByRun = value;
+    }
+
+    /** 日志详略：默认详细（给术语加上白话说明），关闭后只显示原始短句。 */
+    public Boolean getLogVerboseDetail() {
+        return logVerboseDetail;
+    }
+
+    public void setLogVerboseDetail(Boolean value) {
+        logVerboseDetail = value;
     }
 
     public Boolean getLogAutoFollow() { return logAutoFollow; }
