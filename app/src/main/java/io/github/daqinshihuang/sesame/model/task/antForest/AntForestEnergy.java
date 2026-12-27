@@ -1214,6 +1214,8 @@ final class AntForestEnergy {
                     Log.forest("[" + username + "]收取回包缺少气泡列表，跳过本次结果");
                     return;
                 }
+                // 干净回包：降档后的恢复按实际正常请求累计，不必干等 10 分钟衰减
+                ForestCollectThrottle.onCleanCollect(host.selfId);
 
                 int jaBubbleLength = jaBubbles.length();
                 if (jaBubbleLength > 1) {
