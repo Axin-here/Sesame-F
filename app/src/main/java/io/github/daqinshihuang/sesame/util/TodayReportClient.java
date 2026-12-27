@@ -42,7 +42,7 @@ public final class TodayReportClient {
     public static final class Report {
         public long generatedAt;
         public String version = "";
-        /** 应答方包名：回环端口被同源模块占用时靠它识别，空串表示旧版宿主没上报 */
+        /** 应答方包名：用于确认应答来自本应用，空串表示旧版宿主未上报 */
         public String app = "";
         public String uid = "";
         public boolean online = true;
@@ -123,9 +123,9 @@ public final class TodayReportClient {
                 }
                 String body = new String(FileUtil.readAllBytes(connection.getInputStream(), MAX_BODY), "UTF-8");
                 Report report = parse(body);
-                // 端口上应答的是别的模块（同源模块监听同一批回环端口）：不能用它的数据，换下一个
+                // 端口上应答的不是本应用（同一端口可能被其它服务占用）：丢弃这份数据，换下一个
                 if (!report.app.isEmpty() && !report.app.equals(BuildConfig.APPLICATION_ID)) {
-                    last = new IllegalStateException("端口 " + port + " 上是其它模块：" + report.app);
+                    last = new IllegalStateException("端口 " + port + " 的应答不是本应用：" + report.app);
                     continue;
                 }
                 return report;

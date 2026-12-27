@@ -17,11 +17,11 @@ public class ModuleHttpServerManager {
     private static final ModuleHttpServerManager INSTANCE = new ModuleHttpServerManager();
     /**
      * 首选端口被占用时依次尝试的备用端口：模块 App 会按这几个候选探测。
-     * <p>留足备用位：同源模块（芝麻粒-GR / -M / -XU 等）注入同一进程时都用回环端口，
-     * 我们不能因为被抢了一个端口就失去与 App 的通道，所以一路往后找，总能拿到一个自己的。
+     * <p>回环端口可能被其它应用或本地调试服务占用，多留几个备用位，
+     * 避免一次占用就让 App 与宿主失去联系。
      */
     private static final int[] FALLBACK_PORTS = {18081, 18082, 18083, 18084, 18085};
-    /** 端口被占时的重试次数与间隔：和同源模块抢启动顺序，短暂重试能明显提高抢到的概率 */
+    /** 端口刚被释放时能立刻接上：重试几次再判定不可用，减少偶发失败 */
     private static final int PORT_BIND_ATTEMPTS = 3;
     private static final long PORT_BIND_RETRY_MS = 120L;
     // 持有HTTP服务器实例（对应Kotlin的var server: ModuleHttpServer?）
@@ -57,7 +57,7 @@ public class ModuleHttpServerManager {
      */
     public synchronized int startIfNeeded(int port, String secretToken,
                                           String currentProcessName, String mainProcessName) {
-        // 1. 安全检查：仅主进程允许启动，避免多进程抢占端口
+        // 1. 安全检查：仅主进程允许启动，避免多进程重复监听同一端口
         if (currentProcessName == null || mainProcessName == null ||
             !currentProcessName.equals(mainProcessName)) {
             return 0;
@@ -90,7 +90,7 @@ public class ModuleHttpServerManager {
                     }
                     return candidate;
                 } catch (BindException e) {
-                    // 该端口被其它应用/同源模块占用：稍等再抢一次，仍失败就换下一个候选
+                    // 该端口已被占用：稍等重试一次，仍失败就换下一个候选
                     if (attempt + 1 >= PORT_BIND_ATTEMPTS) {
                         break;
                     }
