@@ -2195,7 +2195,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
             }
         }
         var logVerboseDetail by remember { mutableStateOf(AppConfig.INSTANCE.logVerboseDetail ?: true) }
-        BooleanSwitch("日志详略", logVerboseDetail, summary = "打开为详细日志：术语后补一句白话说明；关闭为简略日志") {
+        BooleanSwitch("日志详略切换", logVerboseDetail, summary = "打开为详细日志：术语后补一句白话说明；关闭为简略日志") {
             AppConfig.INSTANCE.logVerboseDetail = it
             if (saveAppConfigOrToast(context)) {
                 logVerboseDetail = it
