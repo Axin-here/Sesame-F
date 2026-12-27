@@ -154,10 +154,7 @@ public class AntForestV2 extends ModelTask {
     private SelectAndCountModelField wateredFriendList;
 
     private BooleanModelField doubleWaterFriendEnergy;
-    private BooleanModelField vitalityExchangeBenefit;
-    private SelectAndCountModelField vitality_ExchangeBenefitList;
     private BooleanModelField vitalitySecKill;
-    private SelectModelField vitality_SecKillList;
     BooleanModelField collectGiftBox;
     private BooleanModelField medicalHealth;
     private BooleanModelField greenLife;
@@ -306,12 +303,9 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(helpFriendCollectType = new ChoiceModelField("helpFriendCollectType", "复活能量 | 动作", HelpFriendCollectType.NONE, HelpFriendCollectType.nickNames));
         modelFields.addField(helpFriendCollectList = new SelectModelField("helpFriendCollectList", "复活能量 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("helpFriendCollectType"));
         modelFields.addField(helpFriendCollectListLimit = new IntegerModelField("helpFriendCollectListLimit", "复活好友能量下限(大于该值复活,0不限制)", 0, 0, 100000).setDependsOn("helpFriendCollectType"));
-        modelFields.addField(vitalityExchangeBenefit = new BooleanModelField("vitalityExchangeBenefit", "活力值 | 兑换权益", false));
-        modelFields.addField(vitality_ExchangeBenefitList = new SelectAndCountModelField("vitality_ExchangeBenefitList", "活力值 | 权益列表", new LinkedHashMap<>(), VitalityBenefit::getList, "请填写兑换次数(每日)", 1, 100).setDependsOn("vitalityExchangeBenefit"));
-        modelFields.addField(vitalitySecKill = new BooleanModelField("vitalitySecKill", "活力值丨12点秒杀", false).setDescription("每天中午 12:00 活力值商店限量秒杀：整点前校时/预热，整点毫秒级连打，过点 5 分钟内补抢"));
-        modelFields.addField(vitality_SecKillList = new SelectModelField("vitality_SecKillList", "活力值丨秒杀列表", new LinkedHashSet<>(), VitalityBenefit::getList,
-                "只勾选带「秒杀」标记的限量商品，勾选顺序即开抢顺序；清单为空时先开「活力值 | 兑换权益」刷新一次")
-                .setDependsOn("vitalitySecKill"));
+        modelFields.addField(vitalitySecKill = new BooleanModelField("vitalitySecKill", "活力值丨12点秒杀", false)
+                .setDescription("每天中午 12:00 活力值商店限量秒杀：只抢带折扣（秒杀价/划线价/限时）的皮肤或挂件，"
+                        + "原价商品一律不兑；整点前校时预热，整点毫秒级连打，过点 5 分钟内补抢"));
         AntForestGame.addWhackMoleFields(modelFields);
         modelFields.addField(collectProp = new BooleanModelField("collectProp", "收集道具", false));
         modelFields.addField(whoYouWantToGiveTo = new SelectModelField("whoYouWantToGiveTo", "赠送道具好友列表", new LinkedHashSet<>(), AlipayUser::getList, "会赠送所有可送道具都给已选择的好友"));
@@ -805,9 +799,6 @@ public class AntForestV2 extends ModelTask {
                 }
 
                 prop.giveProp();
-                if (vitalityExchangeBenefit.getValue()) {
-                    vitalityExchangeBenefit();
-                }
                 if (checkStopped("道具领取与兑换")) {
                     return;
                 }
@@ -1112,41 +1103,6 @@ public class AntForestV2 extends ModelTask {
         }
     }
 
-    private void vitalityExchangeBenefit() {
-        try {
-            // 清单当日拉一次即可：单轮最多 5 个分类共 20 多次请求，且它同时是配置页兑换选项的来源，
-            // 不能完全不拉；当日标记与重试逻辑都在 AntForestMall.getAllSkuInfo() 内部
-            AntForestMall.getAllSkuInfo();
-            Map<String, Integer> exchangeList = vitality_ExchangeBenefitList.getValue();
-            for (Map.Entry<String, Integer> entry : exchangeList.entrySet()) {
-                if (ForestRequestGate.isStopped()) {
-                    break;
-                }
-                String skuId = entry.getKey();
-                Integer count = entry.getValue();
-                if (count == null || count < 0) {
-                    continue;
-                }
-                // 失效 skuId（权益下架/换号/服务端改 ID）当日已判过就跳过，避免每轮刷屏并拖累后续任务
-                if (Status.hasFlagToday("forest::exchangeSkuMissing::" + skuId)) {
-                    continue;
-                }
-                // 每日次数之外再加硬循环上限：即便出现意外也不会空转
-                int loopCount = 0;
-                while (loopCount++ < count
-                        && Status.canVitalityExchangeBenefitToday(skuId, count)
-                        && AntForestMall.exchangeBenefit(skuId)) {
-                            if (ForestRequestGate.isStopped()) {
-                                break;
-                            }
-                    ForestRequestGate.pause(3000);
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "vitalityExchangeBenefit err:", t);
-        }
-    }
-
     public enum CollectStatus {
         AVAILABLE, WAITING, INSUFFICIENT, ROBBED
     }
@@ -1212,10 +1168,6 @@ public class AntForestV2 extends ModelTask {
     // ===== Sesame-F 融合补回（GR 能力，byff 未包含） =====
     public BooleanModelField getVitalitySecKill() {
         return vitalitySecKill;
-    }
-
-    public SelectModelField getVitality_SecKillList() {
-        return vitality_SecKillList;
     }
 
     public static JSONArray getForestPropVOList() {

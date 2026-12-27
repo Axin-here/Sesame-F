@@ -1034,11 +1034,20 @@ public class ApplicationHook {
                                             Log.record("执行已中断：结束本轮检查，不触发重登");
                                             return;
                                         }
+                                        if (isServerGuardSuspension(e)) {
+                                            // 风控暂停是计划内行为：不能触发重登，也不必刷整段堆栈
+                                            Log.record("服务端要求验证/限流，已按计划暂停，本轮不再重登");
+                                            return;
+                                        }
                                         Log.record("执行失败：检查异常");
                                         reLogin();
                                         Log.printStackTrace(TAG, e);
                                         return;
                                     } catch (Exception e) {
+                                        if (isServerGuardSuspension(e)) {
+                                            Log.record("服务端要求验证/限流，已按计划暂停，本轮不再重登");
+                                            return;
+                                        }
                                         Log.record("执行失败：检查异常");
                                         reLogin();
                                         Log.printStackTrace(TAG, e);
@@ -2470,6 +2479,18 @@ public class ApplicationHook {
      *
      * @return OK=登录态正常；NETWORK_UNAVAILABLE=网络不通，别动登录态；NEEDS_LOGIN=网络已就绪仍失败
      */
+    /** 异常链里是否是 ServerGuard 的风控暂停（要求验证 / 限流），这类情况不应触发重登。 */
+    private static boolean isServerGuardSuspension(Throwable t) {
+        while (t != null) {
+            String msg = t.getMessage();
+            if (msg != null && (msg.contains("服务端要求验证") || msg.contains("服务端限流"))) {
+                return true;
+            }
+            t = t.getCause();
+        }
+        return false;
+    }
+
     private static AntMemberRpcCall.CheckResult probeLoginState(long checkStartTimestamp)
             throws InterruptedException, ExecutionException {
         AntMemberRpcCall.CheckResult result = runCheckOnce(checkStartTimestamp);

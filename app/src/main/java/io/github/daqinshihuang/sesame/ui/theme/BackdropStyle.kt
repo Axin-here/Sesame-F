@@ -119,11 +119,11 @@ enum class BackdropStyle(
          */
         fun lightSettingOptions(): List<ThemeSettingOption> =
             listOf(ThemeSettingOption(NONE.value, "无", "浅色模式不铺壁纸")) +
-                entries.filter { !it.darkImage }.map { ThemeSettingOption(it.value, it.label, it.summary) }
+                entries.filter { it != NONE && !it.darkImage }.map { ThemeSettingOption(it.value, it.label, it.summary) }
 
         /** 「深色背景」设置的可选项：只列偏暗的几张。 */
         fun darkSettingOptions(): List<ThemeSettingOption> =
             listOf(ThemeSettingOption(NONE.value, "无", "深色模式沿用浅色背景")) +
-                entries.filter { it.darkImage }.map { ThemeSettingOption(it.value, it.label, it.summary) }
+                entries.filter { it != NONE && it.darkImage }.map { ThemeSettingOption(it.value, it.label, it.summary) }
     }
 }

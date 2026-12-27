@@ -6,6 +6,8 @@ import org.json.JSONObject;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,6 +61,43 @@ final class AntForestMall {
             return null;
         }
         return skuInfo.get(skuId);
+    }
+
+    /**
+     * 商店里「限时折扣」商品的 skuId 列表，按名称排序保证开抢顺序稳定。
+     * <p>不再让用户手勾秒杀清单：勾选 12 点秒杀即表示只抢折扣款，原价商品一律不碰。
+     */
+    static List<String> discountedSkuIds() {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> entry : skuInfo.entrySet()) {
+            JSONObject sku = entry.getValue();
+            if (sku != null && isLimitedDiscount(sku)) {
+                out.add(entry.getKey());
+            }
+        }
+        out.sort((a, b) -> {
+            JSONObject sa = skuInfo.get(a);
+            JSONObject sb = skuInfo.get(b);
+            String na = sa == null ? a : sa.optString("skuName", a);
+            String nb = sb == null ? b : sb.optString("skuName", b);
+            return na.compareTo(nb);
+        });
+        return out;
+    }
+
+    /**
+     * 是否限时折扣商品：认秒杀价标签（msPrice / 秒杀价）、划线价（underlinePrice），
+     * 以及名称里的「秒杀 / 限时 / 折扣 / N 折」字样。识别不到折扣信号就一律不抢。
+     */
+    private static boolean isLimitedDiscount(JSONObject sku) {
+        String text = sku.toString();
+        if (text.contains("msPrice") || text.contains("秒杀价") || text.contains("underlinePrice")
+                || text.contains("discountPrice") || text.contains("discountRate")) {
+            return true;
+        }
+        String name = sku.optString("skuName");
+        return name.contains("秒杀") || name.contains("限时") || name.contains("折扣")
+                || name.contains("折购") || name.contains("折");
     }
 
     /**

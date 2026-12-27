@@ -82,7 +82,7 @@ public final class ForestRequestAudit {
             {"AntForestTask.java", "20"}, {"AntForestGame.java", "12"},
             {"AntForestEnergyLog.java", "9"}, {"AntForestPatrol.java", "12"},
             {"AntForestProp.java", "10"}, {"MultiplierCardPlanner.java", "20"},
-            {"AntForestV2.java", "12"}, {"FriendCleanup.java", "10"},
+            {"AntForestV2.java", "11"}, {"FriendCleanup.java", "10"},
             {"AntForestEnergy.java", "15"}, {"AntForestDress.java", "3"}};
 
     public static List<Check> run(String repoRoot) {
@@ -317,7 +317,7 @@ public final class ForestRequestAudit {
                         && gameFlat.contains("if(ForestRequestGate.isStopped()){break;}")
                         && taskFlat.contains("if(ForestRequestGate.isStopped()){break;}")
                         && count(stripComments(read(repoRoot, F + "MultiplierCardPlanner.java")), "if (ForestRequestGate.isStopped()) {") >= 20,
-                "循环守卫数量不足（应 >=186，实际应为 188），或关键循环未在熔断后退出"));
+                "循环守卫数量不足（应 >=186，实际 186：活力值普通兑换下线后减少 2 处），或关键循环未在熔断后退出"));
 
         boolean hasTests = new File(repoRoot, BUDGET_TEST).isFile()
                 && new File(repoRoot, AUDIT_TEST).isFile()

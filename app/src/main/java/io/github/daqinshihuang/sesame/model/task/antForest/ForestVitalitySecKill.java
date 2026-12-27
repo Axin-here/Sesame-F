@@ -38,15 +38,15 @@ import io.github.daqinshihuang.sesame.util.Status;
  *   <li>调度：整点前 60 秒校时（{@code queryHomePage.now}），整点前 20 秒预热并强刷商品清单，
  *       整点前 5 秒焐热通道，整点起按 0/150/300/500/800/1200/1800/2500/4000/7000ms 连打，
  *       之后 30/60/120/180/300 秒补抢，窗口 5 分钟；</li>
- *   <li>候选：只来自「活力值 | 秒杀列表」勾选项，勾选顺序即开抢顺序；未勾选时不发起任何兑换；</li>
+ *   <li>候选：自动取商店里带折扣信号的商品（秒杀价/划线价/名称含秒杀·限时·折扣），
+ *       原价商品一律不抢；识别不到折扣商品时整点不发起任何兑换；</li>
  *   <li>门控：零等待节拍（{@code sleep()} 不等待）、单轮 250 次、同 SKU 最多 20 枪、
  *       每日预算占用 {@code forest.mall}（活力值商店分类）、风控立即停本整点；</li>
  *   <li>结果：成功写当日已兑次数；已抢光/已下架/达上限/活力值不足当日不再抢；
  *       「秒杀未开始」等下一枪；风控/繁忙按分级收敛，不误伤森林主流程。</li>
  * </ul>
  *
- * <p>配置项在 {@link AntForestV2}：{@code vitalitySecKill}（活力值丨12点秒杀）、
- * {@code vitality_SecKillList}（活力值 | 秒杀列表）。
+ * <p>配置项在 {@link AntForestV2}：{@code vitalitySecKill}（活力值丨12点秒杀），勾选即生效，无需再选商品。
  */
 public final class ForestVitalitySecKill {
 
@@ -323,13 +323,10 @@ public final class ForestVitalitySecKill {
         return list;
     }
 
+    /** 候选不再读用户勾选清单，直接取商店里带折扣信号的商品。 */
     private static List<String> selectedSkus() {
         try {
-            AntForestV2 model = Model.getModel(AntForestV2.class);
-            if (model == null || model.getVitality_SecKillList() == null) {
-                return new ArrayList<>();
-            }
-            return orderedSkus(model.getVitality_SecKillList().getValue());
+            return AntForestMall.discountedSkuIds();
         } catch (Throwable t) {
             return new ArrayList<>();
         }
@@ -342,16 +339,17 @@ public final class ForestVitalitySecKill {
                 return;
             }
             beginSecKillRound(target);
-            List<String> selected = selectedSkus();
-            if (selected.isEmpty()) {
-                emptyLogged = true;
-                Log.record("活力值秒杀[12点]预热：未勾选商品（配置-森林-「活力值 | 秒杀列表」），整点不发起兑换");
-                return;
-            }
             if (!serverOffsetKnown || ServerClockSync.expired(serverOffsetSyncedAt, System.currentTimeMillis())) {
                 calibrateClock();
             }
             boolean refreshed = AntForestMall.refreshSkuInfoForSecKill();
+            List<String> selected = selectedSkus();
+            if (selected.isEmpty()) {
+                emptyLogged = true;
+                Log.record("活力值秒杀[12点]预热：未发现限时折扣商品，整点不发起兑换"
+                        + (refreshed ? "" : "（商品清单刷新失败，沿用旧缓存）"));
+                return;
+            }
             buildCandidates(selected, true);
             Log.record("活力值秒杀[12点]预热完成#候选" + candidates.size() + "件"
                     + (refreshed ? "" : "#商品清单刷新失败，沿用旧缓存")
@@ -391,7 +389,7 @@ public final class ForestVitalitySecKill {
             JSONObject sku = AntForestMall.getSkuInfo(skuId);
             if (sku == null || sku.optString("spuId").isEmpty()) {
                 if (missingLogged.add(skuId)) {
-                    Log.i(TAG, "活力值秒杀：找不到商品[" + skuId + "]的 spuId，已跳过（可到「活力值 | 兑换权益」刷新清单）");
+                    Log.i(TAG, "活力值秒杀：商品[" + skuId + "]缺少 spuId，已跳过");
                 }
                 continue;
             }

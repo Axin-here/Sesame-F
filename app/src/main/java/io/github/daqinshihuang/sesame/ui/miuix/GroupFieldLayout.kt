@@ -36,7 +36,7 @@ private val fieldCardSpecs: Map<String, List<FieldCardSpec>> = mapOf(
         card("森林乐园与道具", "drawGameCenterAward", "fetchEnergyDynamic"),
         card("返水与浇水", "returnWater", "doubleWaterFriendEnergy"),
         card("复活能量", "helpFriendCollectType", "helpFriendCollectListLimit"),
-        card("活力值", "receiveForestTaskAward", "vitality_SecKillList"),
+        card("活力值", "receiveForestTaskAward", "vitalitySecKill"),
         card("6秒拼手速", "whackModeName", "earliestwhackMoleTime"),
         card("道具与能量雨", "collectProp", "useEnergyRainLimit"),
         card("保护地", "protectionGroup", "monopolyExchangeCert"),
@@ -176,7 +176,7 @@ private fun orderedFields(modelCode: String, fields: List<ModelField<*>>): List<
         "AntForestV2" -> moveBefore(
             visibleFields,
             listOf("receiveForestTaskAward", "AutoAntForestVitalityTaskList", "AntForestVitalityTaskList"),
-            "vitalityExchangeBenefit"
+            "vitalitySecKill"
         )
         "AntSports" -> moveBefore(visibleFields, listOf("threeHourDonate"), "neverLand")
         else -> visibleFields
