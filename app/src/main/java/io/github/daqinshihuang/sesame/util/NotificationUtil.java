@@ -516,6 +516,14 @@ public class NotificationUtil {
         try {
             long now = System.currentTimeMillis();
             long interval = nextExecTime;
+            if (interval <= 0) {
+                /*
+                 * 兜底：排期值没写入、或已被别处消费过时，沿用通知上正在显示且尚未到期的终点。
+                 * 典型场景是手动跑完一个分组（issue #44）：排期早已排好，但上一次空闲刷新
+                 * 把时刻显示掉之后这里读不到，只剩「等待执行」。只认还没到期的时刻，不写回过期值。
+                 */
+                interval = intervalEndTime > now ? intervalEndTime : 0;
+            }
             nextExecTime = 0;
             // 区间：起点 = 本轮结束时刻，终点 = 执行间隔排出来的那一跳
             intervalStartTime = now;
@@ -765,8 +773,14 @@ public class NotificationUtil {
                 }
                 intervalStartTime = roundWaitStartTime;
             } else {
-                end = nextExecTime;
-                nextExecTime = 0;
+                /*
+                 * 不清零 nextExecTime：它是下一跳真正会执行的时刻，这里只是把它显示出来。
+                 * 显示一次就消费掉的话，紧接着手动跑一个分组，跑完 updateLastExecText 再读就是 0，
+                 * 通知只剩「等待执行」（issue #44）。与 refreshNextExecTime 的口径保持一致：
+                 * 显示不动排期值，真正的消费方只有 updateLastExecText。
+                 * 已经过期的时刻不显示（定时链被拖慢时不至于挂着上一跳的旧时间）。
+                 */
+                end = nextExecTime > now ? nextExecTime : 0;
                 // 非轮次等待：区间起点 = 此刻（本轮已不再有动作）
                 roundWaitStartTime = 0;
                 intervalStartTime = now;
