@@ -17,7 +17,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import lombok.Getter;
 import io.github.daqinshihuang.sesame.data.RuntimeInfo;
+import io.github.daqinshihuang.sesame.hook.ApplicationHook;
 import io.github.daqinshihuang.sesame.util.compat.XC_MethodHook;
+import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 public class NotificationUtil {
     private static Context context;
@@ -630,27 +632,80 @@ public class NotificationUtil {
     }
 
     /**
-     * 标题行：{@code 芝麻粒-F·账号1·收1234g}。
-     * <p>账号取当前登录账号简称（与日志/配置页一致），未登录或取不到时省略该段。
+     * 标题行：{@code 芝麻粒-F·执行中·1·收1000}。
+     * <p>状态词固定四个字以内、不加括号，按「需登录 &gt; 任务暂停 &gt; 风控降速 &gt; 接口冷却 &gt; 收取中/执行中 &gt; 等待中」
+     * 只取一个，避免标题过长被系统截断。
+     * <p>账号只显示序号（账号1 → 1，取自 {@link UserIdMap#getAccountIndex(String)}），未登录或取不到时省略该段。
      * <p>「收」后紧跟今日已收取能量（日收，随收取刷新）；今日为 0 时只显示「收」。
-     * 折叠与展开都只保持「标题 + 正文」两行。
      */
     private static String buildTitle() {
         StringBuilder sb = new StringBuilder(titleText);
-        String label = Log.currentAccountLabel();
-        if (!StringUtil.isEmpty(label)) {
-            sb.append("·").append(label);
+        String status = statusWord();
+        if (!StringUtil.isEmpty(status)) {
+            sb.append("·").append(status);
+        }
+        String index = accountIndexText();
+        if (!StringUtil.isEmpty(index)) {
+            sb.append("·").append(index);
         }
         sb.append("·收");
         try {
             int todayCollected = Statistics.getData(Statistics.TimeType.DAY, Statistics.DataType.COLLECTED);
             if (todayCollected > 0) {
-                sb.append(todayCollected).append("g");
+                sb.append(todayCollected);
             }
         } catch (Throwable ignored) {
             // 统计未就绪（未登录/切号瞬间）时只显示「收」，不能让取数异常把标题打空
         }
         return sb.toString();
+    }
+
+    /**
+     * 通知标题里的状态词：最多四个字，只取优先级最高的一个。
+     * <p>离线时先提示需登录；全局限停是任务暂停；验证类接口冷却算风控降速；其余接口冷却单列；
+     * 有任务在跑时按是否在收能量区分「收取中 / 执行中」，空闲统一「等待中」。
+     */
+    private static String statusWord() {
+        try {
+            if (ApplicationHook.isOffline()) {
+                return "需登录";
+            }
+            if (ServerGuard.isSuspended()) {
+                return "任务暂停";
+            }
+            if (ServerGuard.hasVerifyCooldown()) {
+                return "风控降速";
+            }
+            if (ServerGuard.hasInterfaceCooldown()) {
+                return "接口冷却";
+            }
+            if (runningCount.get() > 0) {
+                return isCollectingEnergy() ? "收取中" : "执行中";
+            }
+        } catch (Throwable ignored) {
+            // 状态取不到时退回「等待中」，不因为一个异常把标题打成空白
+        }
+        return "等待中";
+    }
+
+    /** 正在跑的任务里是否包含森林/能量相关模块：用于区分「收取中」与「执行中」。 */
+    private static boolean isCollectingEnergy() {
+        for (String name : runningTasks) {
+            if (name != null && (name.contains("森林") || name.contains("能量"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 标题里的账号序号：账号1 显示 1；未登录或序号未知时返回空串（整段省略）。 */
+    private static String accountIndexText() {
+        try {
+            int index = UserIdMap.getAccountIndex(UserIdMap.getCurrentUserId());
+            return index > 0 ? String.valueOf(index) : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     /** 把标题/正文/展开区样式应用到 builder（不发通知） */

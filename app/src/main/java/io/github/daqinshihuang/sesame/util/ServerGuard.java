@@ -425,6 +425,35 @@ public final class ServerGuard {
     }
 
     /**
+     * 是否有验证类接口冷却在生效：通知标题据此显示「风控降速」。
+     * <p>只读，不改冷却状态、不再写盘。
+     */
+    public static boolean hasVerifyCooldown() {
+        loadPersistedInterfaces();
+        long now = System.currentTimeMillis();
+        for (Map.Entry<String, Long> entry : INTERFACE_UNTIL.entrySet()) {
+            Long until = entry.getValue();
+            if (until != null && until > now
+                    && classify(INTERFACE_BODY.get(entry.getKey())) == Kind.VERIFY) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 是否有任意接口冷却在生效：通知标题据此显示「接口冷却」。 */
+    public static boolean hasInterfaceCooldown() {
+        loadPersistedInterfaces();
+        long now = System.currentTimeMillis();
+        for (Long until : INTERFACE_UNTIL.values()) {
+            if (until != null && until > now) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 当前仍在冷却的接口快照，供「今日概览」展示。
      * <p>只读：不改冷却状态、不再写盘；按剩余时间升序，最多返回 20 条。
      */
