@@ -90,27 +90,27 @@ private val DISCLAIMER_SECTIONS = listOf(
     ),
 )
 
-/** 隐私政策：说明本机存储与网络请求的实际路径 */
+/** 隐私政策：只写「存了什么、走哪条路、怎么删」这类事实，责任约定留给用户协议 */
 private val PRIVACY_SECTIONS = listOf(
     InfoSection(
-        "总述",
-        "本模块不收集、不存储、不上传你的个人数据，作者也不运营任何接收用户数据的服务器。"
+        "适用范围",
+        "本节只说明模块在你的设备上写入什么、请求经由哪条路径发出、你可以怎样清除；与风险和责任相关的约定见用户协议。"
     ),
     InfoSection(
         "本机数据",
-        "配置、运行日志、统计信息、上次检查更新的时间与协议同意时间只保存在设备本地（应用私有目录与 Android/media/com.eg.android.AlipayGphone/sesame-F/），不会离开设备；卸载应用或在模块内清空即删除。"
+        "配置、运行日志、统计信息、上次检查更新的时间与协议同意时间只写到设备本地：应用私有目录，以及 Android/media/com.eg.android.AlipayGphone/sesame-F/。这些文件不参与上传，卸载应用或在模块内清空即删除。"
     ),
     InfoSection(
         "网络行为",
-        "模块应用自身未申请网络权限。注入后代码运行在支付宝进程内，请求经由支付宝的网络权限发出，仅用于完成你在模块中开启的操作（收取能量、签到、执行任务等）。检查更新会访问 GitHub Releases 接口获取版本信息，不携带账号数据。"
+        "模块应用自身未申请网络权限。注入后代码运行在支付宝进程内，请求经由支付宝的网络权限发出，仅用于完成你在模块中开启的操作（收取能量、签到、执行任务等）。检查更新只访问 GitHub Releases 接口读取版本号与安装包地址，不携带账号数据。"
     ),
     InfoSection(
         "AI 答题",
         "启用该功能后，答题所需的题目文本会发送至你自行填写的第三方接口。该接口的服务商、数据留存与使用规则由你与服务商之间的条款约束，作者不参与、不控制、不代收。"
     ),
     InfoSection(
-        "剪贴板与权限",
-        "仅在「QQ 交流群」跳转失败时向剪贴板写入群号，不会读取剪贴板内容。文件访问权限只用于读写本机配置与日志，不扫描其他目录。"
+        "剪贴板与文件权限",
+        "仅在「QQ 交流群」跳转失败时向剪贴板写入群号，不读取剪贴板内容。文件访问权限只用于读写上面提到的本机配置与日志，不扫描其他目录。"
     ),
     InfoSection(
         "日志提醒",
@@ -118,35 +118,35 @@ private val PRIVACY_SECTIONS = listOf(
     ),
 )
 
-/** 同类模块：上游开源项目的入口，均为独立项目，与本项目无隶属关系 */
+/** 同类模块：按用户习惯的模块简称列出入口，点击直接跳对应仓库 */
 private val SIBLING_LINKS = listOf(
     InfoLink(
-        "aw1y2z/Sesame-M",
+        "芝麻粒-M",
         "主体骨架、任务体系、界面与 RPC 基础",
         "https://github.com/aw1y2z/Sesame-M"
     ),
     InfoLink(
-        "byff/Sesame-M",
-        "自动切号体系、滑块拼图验证、解除账号限制与各任务增强",
-        "https://github.com/byff/Sesame-M"
+        "芝麻粒-GR",
+        "拼图与账号限制处理、金豆夺宝、包裹游历、芝麻炼金",
+        "https://github.com/Dragon813/Sesame-GR"
     ),
     InfoLink(
-        "yu1989324402/Xu",
+        "芝麻粒-XU",
         "独立任务模块、MTOP 实例捕获、自动切号",
         "https://github.com/yu1989324402/Xu"
     ),
     InfoLink(
-        "Dragon813/Sesame-GR",
-        "拼图处理、账号限制处理、金豆夺宝、包裹游历、芝麻炼金",
-        "https://github.com/Dragon813/Sesame-GR"
+        "芝麻粒-AG",
+        "青春特权、会员游戏中心与小游戏上报",
+        "https://github.com/Sesame-AG/Sesame-AG"
     ),
     InfoLink(
-        "Loveskyfullmoon/Sesame-Lovesky",
+        "芝麻粒-Lovesky",
         "游乐记自动完成、加好友增强、好友清理避让与限流修复",
         "https://github.com/Loveskyfullmoon/Sesame-Lovesky"
     ),
     InfoLink(
-        "aakk007/VoltX-Next",
+        "VoltX-Next",
         "接口级限流与风控处置（集中限流闸 + 退避重试）",
         "https://github.com/aakk007/VoltX-Next"
     ),
@@ -155,7 +155,7 @@ private val SIBLING_LINKS = listOf(
 private val SIBLING_SECTIONS = listOf(
     InfoSection(
         "说明",
-        "以上都是独立的开源项目，与本项目没有隶属、合作或授权关系。本项目只合并了其中部分实现，并按要求保留各自的版权与许可证信息。使用这些项目时，请遵守其各自的许可证与使用条款。"
+        "点击任意一项可跳转对应仓库。这些都是独立的开源项目，与本项目没有隶属、合作或授权关系；本项目只合并了其中部分实现，并按要求保留各自的版权与许可证信息。"
     ),
 )
 

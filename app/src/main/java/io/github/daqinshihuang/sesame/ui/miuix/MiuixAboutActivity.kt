@@ -134,18 +134,21 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                 color = MiuixTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                // 版本号带构建号，便于用户反馈时定位到具体一次构建
-                text = "版本：${ViewAppInfo.getAppVersion()}(${BuildConfig.VERSION_CODE})",
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "更新：${buildTimeText()}",
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
+            // 两行左对齐成一列：外层 Column 是居中对齐，这里靠内层 Start 保证「版本：」「更新：」上下对齐
+            Column(horizontalAlignment = Alignment.Start) {
+                Text(
+                    // 版本号带构建号，便于用户反馈时定位到具体一次构建
+                    text = "版本：${ViewAppInfo.getAppVersion()}(${BuildConfig.VERSION_CODE})",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "更新：${buildTimeText()}",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
             Spacer(Modifier.height(24.dp))
             CardColumn {
                 ArrowPreference(
@@ -182,13 +185,6 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                     onClick = { showChannelDialog = true }
                 )
                 ArrowPreference(
-                    title = "用户协议",
-                    // 同意时间只落在本机，这里回读展示，顺带说明「同意的是哪一版」
-                    summary = "条款版本 ${Agreement.VERSION} · " +
-                            (acceptedAt?.let { "同意于 $it" } ?: "未记录同意时间"),
-                    onClick = { showAgreement = true }
-                )
-                ArrowPreference(
                     title = InfoDoc.AUTHORIZATION.title,
                     summary = "开源许可证、上游来源与再分发义务",
                     onClick = { infoDoc = InfoDoc.AUTHORIZATION }
@@ -205,8 +201,15 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                 )
                 ArrowPreference(
                     title = InfoDoc.SIBLINGS.title,
-                    summary = "本项目借鉴与合并的上游开源项目",
+                    summary = "芝麻粒-M / GR / XU / AG / Lovesky、VoltX-Next",
                     onClick = { infoDoc = InfoDoc.SIBLINGS }
+                )
+                ArrowPreference(
+                    title = "用户协议",
+                    // 同意时间只落在本机，这里回读展示，顺带说明「同意的是哪一版」
+                    summary = "条款版本 ${Agreement.VERSION} · " +
+                            (acceptedAt?.let { "同意于 $it" } ?: "未记录同意时间"),
+                    onClick = { showAgreement = true }
                 )
             }
             if (showChannelDialog) {
