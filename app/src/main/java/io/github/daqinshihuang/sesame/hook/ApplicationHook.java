@@ -176,6 +176,8 @@ public class ApplicationHook {
     public static final String ACTION_STATUS_REPLY = MODULE_PACKAGE_NAME + ".status";
     /** 宿主 → App：账号列表同步结果回包，必须 setPackage 定向 */
     public static final String ACTION_ACCOUNT_SYNC_REPLY = MODULE_PACKAGE_NAME + ".accountsync";
+    /** 宿主 → App：「获取最新版本号」回包（newestVersion / newestVersionCode / phase） */
+    public static final String ACTION_UPDATE_VERSION_REPLY = MODULE_PACKAGE_NAME + ".updateversion";
 
     /**
      * control 通道接受的 op。{@code rpctest} 绝不入内：那是「任意 method + data 打进 RPC 层」，
@@ -185,7 +187,7 @@ public class ApplicationHook {
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "restart", "reloadConfig", "execute", "manualTask", "status", "openProfile", "forestQuery", "walkPath",
             "syncAccounts", "refreshNotice", "switchExecute", "refreshCooperateList", "deleteFriend", "pushConfig",
-            "forestThrottle", "memberExchange"));
+            "forestThrottle", "memberExchange", "queryUpdateVersion"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1204,6 +1206,18 @@ public class ApplicationHook {
         } catch (Throwable t) {
             // 版本读取失败不应阻断与版本无关的核心 Hook；需要旧版分支的功能仍按默认新版处理。
             Log.err(TAG, "read host version err:", t);
+        }
+        // 自定义版本号：必须在本模块读完真实 alipayVersion 之后再挂，否则 AlipayVersionProfile 的
+        // 版本适配会跟着伪造成旧版规则。下载拦截（只记更新包地址、不实际下载）一起在此装配。
+        try {
+            FakeVersionHook.install(classLoader);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + " FakeVersionHook.install", t);
+        }
+        try {
+            UpdateDownloadHook.install(classLoader);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + " UpdateDownloadHook.install", t);
         }
         try {
             AlipayMiniMarkHelper.init(classLoader);
@@ -3283,6 +3297,8 @@ public class ApplicationHook {
                 return CONTROL_MIN_INTERVAL_FOREST_THROTTLE;
             case "pushConfig":
                 return CONTROL_MIN_INTERVAL_PUSH_CONFIG;
+            case "queryUpdateVersion":
+                return 3_000L;
             case "restart":
             case "reloadConfig":
             default:
@@ -3405,6 +3421,11 @@ public class ApplicationHook {
                 // 界面点「刷新账号列表」：让宿主进程重新读取支付宝登录账号并写回公共配置。
                 // 反射调用较重，必须丢到后台线程，不能在广播接收的主线程上跑。
                 AccountSwitchController.requestAccountSyncNow();
+                return null;
+            case "queryUpdateVersion":
+                // 「自定义版本号 → 获取最新版本号」：调支付宝检查更新 RPC 取服务端最新版本号，
+                // 结果走 ACTION_UPDATE_VERSION_REPLY 广播回 App（后台线程，不占广播主线程）
+                queryUpdateVersionAsync();
                 return null;
             case "refreshNotice":
                 /*
@@ -4039,6 +4060,334 @@ public class ApplicationHook {
      * 激活/探活的统一回包：定向到模块包 + 带令牌，App 侧据此确认这是宿主发的而不是第三方伪造的。
      * <p>静态是因为现代框架的模块加载早于 Service.onCreate，那时还拿不到当前实例上的 {@code context}。
      */
+
+    // ===== 自定义版本号：获取支付宝「检查更新」最新版本（RPC + 版本码来自 APK manifest）=====
+
+    private static void queryUpdateVersionAsync() {
+        new Thread(() -> {
+            try {
+                String curVersion = alipayVersion == null ? "" : String.valueOf(alipayVersion);
+                org.json.JSONObject item = new org.json.JSONObject();
+                item.put("scene", "manual");
+                item.put("productId", "ALIPAY_ANDROID");
+                item.put("productVersion", curVersion);
+                item.put("osType", "android");
+                item.put("netType", "WIFI");
+                item.put("clientPostion", "");
+                // 官方 buildClientUpgradeReq 还会带这几个：did/clientId/channel。
+                // 服务端会按 productId+productVersion+channel 判渠道/灰度，缺 channel 时直接回 201
+                // （无更新数据）→ newestVersion 为空（分身 999 就是这样取不到）。
+                StringBuilder extraLog = new StringBuilder();
+                try {
+                    Object devInfo = hostSingleton("com.alipay.berserker.util.DeviceInfo");
+                    String did = devInfo == null ? null : invokeGetter(devInfo, "getmDid");
+                    if (did != null && !did.isEmpty()) {
+                        item.put("did", did);
+                        extraLog.append(" didLen=").append(did.length());
+                    } else {
+                        extraLog.append(" did=NONE");
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    Object appInfo = hostSingleton("com.alipay.berserker.util.AppInfo");
+                    String ch = appInfo == null ? null : invokeGetter(appInfo, "getmChannels");
+                    if (ch != null && !ch.isEmpty()) {
+                        item.put("channel", ch);
+                        extraLog.append(" channel=").append(ch);
+                    } else {
+                        extraLog.append(" channel=NONE");
+                    }
+                } catch (Throwable ignored) {
+                }
+                Log.i(TAG, "queryUpdateVersion req extra:" + extraLog);
+                try {
+                    item.put("mobileBrand", android.os.Build.BRAND == null ? "" : android.os.Build.BRAND);
+                    item.put("mobileModel", android.os.Build.MODEL == null ? "" : android.os.Build.MODEL);
+                    item.put("osVersion", android.os.Build.VERSION.RELEASE == null ? "" : android.os.Build.VERSION.RELEASE);
+                } catch (Throwable ignored) {
+                }
+                org.json.JSONObject ext = new org.json.JSONObject();
+                try {
+                    String[] abis = android.os.Build.SUPPORTED_ABIS;
+                    if (abis != null && abis.length > 0) {
+                        ext.put("runtimeAbi", abis[0]);
+                        org.json.JSONArray arr = new org.json.JSONArray();
+                        for (String abi : abis) {
+                            arr.put(abi);
+                        }
+                        ext.put("supportedAbis", arr);
+                    }
+                    ext.put("osBrand", android.os.Build.BRAND == null ? "" : android.os.Build.BRAND);
+                    ext.put("manufacturer", android.os.Build.MANUFACTURER == null ? "" : android.os.Build.MANUFACTURER);
+                } catch (Throwable ignored) {
+                }
+                item.put("extInfos", ext);
+                String requestData = "[" + item + "]";
+
+                String newest = "";
+                String upgradeVersion = "";
+                String downloadURL = "";
+                String resultStatus = "";
+                String raw = "";
+                try {
+                    raw = requestString("alipay.client.updateVersion", requestData);
+                    if (raw == null) {
+                        raw = "";
+                    }
+                    org.json.JSONObject jo = new org.json.JSONObject(raw);
+                    newest = jo.optString("newestVersion", "");
+                    upgradeVersion = jo.optString("upgradeVersion", "");
+                    downloadURL = jo.optString("downloadURL", "");
+                    resultStatus = jo.optString("resultStatus", "");
+                    // 有的响应把业务体嵌在 data / resultData 里
+                    if (newest.isEmpty()) {
+                        org.json.JSONObject inner = jo.optJSONObject("data");
+                        if (inner == null) {
+                            inner = jo.optJSONObject("resultData");
+                        }
+                        if (inner != null) {
+                            newest = inner.optString("newestVersion", "");
+                            if (upgradeVersion.isEmpty()) {
+                                upgradeVersion = inner.optString("upgradeVersion", "");
+                            }
+                            if (downloadURL.isEmpty()) {
+                                downloadURL = inner.optString("downloadURL", "");
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.err(TAG, "queryUpdateVersion parse err:", t);
+                }
+                if (newest.isEmpty()) {
+                    newest = upgradeVersion;
+                }
+                if (newest.isEmpty()) {
+                    newest = readUpgradeVersionFromPrefs();
+                }
+                // 先回一包 VN（秒回）：读 VC 要走几次 HTTPS Range，网络挤时可能十几秒，
+                // 不该让 UI 一直停在「正在查询…」；VC 读完再补一包 phase=all。
+                sendUpdateVersionReply(newest, upgradeVersion, resultStatus, downloadURL, curVersion, 0L, "vn");
+                // versionCode：updateVersion 响应里没有这个字段（ClientUpgradeRes 只有 newestVersion 等）。
+                // 新版 APK 的 AndroidManifest 里有，而下载链接支持 Range → 只取几百 KB 读 versionCode。
+                long newestCode = 0L;
+                // 响应里没给 downloadURL 时（例如 status=201 已是最新），依次找：
+                // 1) 我们 UpdateDownloadHook 拦下来的下载地址（检测更新/点更新时记录，存在共享目录）
+                // 2) 支付宝进程内存里的最近一次检查结果（UpdateUtils.getUpdateRes）
+                // 3) 支付宝磁盘升级缓存（antsp/ALU_REVISIT_UPGRADE）
+                String url = downloadURL;
+                if (url.isEmpty()) {
+                    url = UpdateDownloadHook.readUrlCache();
+                }
+                if (url.isEmpty()) {
+                    url = readDownloadUrlFromMemory();
+                }
+                if (url.isEmpty() && !newest.isEmpty()) {
+                    url = findUpgradeDownloadUrl(newest);
+                }
+                if (!url.isEmpty()) {
+                    try {
+                        newestCode = io.github.daqinshihuang.sesame.hook.ApkManifestReader.readVersionCode(url);
+                    } catch (Throwable t) {
+                        Log.err(TAG, "readVersionCode via manifest err:", t);
+                    }
+                }
+                Log.record("查最新版本: newest=" + newest + " code=" + newestCode + " upgrade=" + upgradeVersion
+                        + " status=" + resultStatus + " cur=" + curVersion);
+                sendUpdateVersionReply(newest, upgradeVersion, resultStatus, downloadURL, curVersion, newestCode, "all");
+            } catch (Throwable t) {
+                Log.err(TAG, "queryUpdateVersion err:", t);
+                sendUpdateVersionReply("", "", "", "", "", 0L);
+            }
+        }, "Sesame-QueryUpdateVersion").start();
+    }
+
+    private static String readUpgradeVersionFromPrefs() {
+        try {
+            if (context == null) {
+                return "";
+            }
+            android.content.SharedPreferences sp = context.getSharedPreferences(
+                    "com.alipay.android.phone.wallet.accountauth", Context.MODE_PRIVATE);
+            String target = sp.getString("upgrade_target_version", "");
+            if (target != null && !target.isEmpty()) {
+                return target;
+            }
+            String concrete = sp.getString("upgrade_concrete_version", "");
+            return concrete == null ? "" : concrete;
+        } catch (Throwable t) {
+            Log.err(TAG, "readUpgradeVersionFromPrefs err:", t);
+            return "";
+        }
+    }
+
+    private static Object hostSingleton(String className) {
+        Class<?> c = loadHostClass(className);
+        if (c == null) {
+            Log.i(TAG, "hostSingleton: 类找不到 " + className);
+            return null;
+        }
+        try {
+            java.lang.reflect.Method create = null;
+            try {
+                create = c.getMethod("createInstance", Context.class);
+            } catch (Throwable ignored) {
+            }
+            if (create != null && context != null) {
+                try {
+                    Object v = create.invoke(null, context);
+                    if (v != null) {
+                        return v;
+                    }
+                } catch (Throwable t) {
+                    Log.i(TAG, "hostSingleton createInstance fail " + className + " cause=" + causeOf(t));
+                }
+            }
+            Object v = c.getMethod("getInstance").invoke(null);
+            return v;
+        } catch (Throwable t) {
+            Log.i(TAG, "hostSingleton fail " + className + " cause=" + causeOf(t));
+            return null;
+        }
+    }
+
+    private static String readDownloadUrlFromMemory() {
+        try {
+            Class<?> c = loadHostClass("com.alipay.mobile.about.service.UpdateUtils");
+            if (c == null) {
+                Log.i(TAG, "readDownloadUrlFromMemory: 找不到 UpdateUtils");
+                return "";
+            }
+            Object res = c.getMethod("getUpdateRes").invoke(null);
+            if (res == null) {
+                Log.i(TAG, "readDownloadUrlFromMemory: getUpdateRes()=null");
+                return "";
+            }
+            String url = invokeGetter(res, "getDownloadURL");
+            if (url == null || url.isEmpty()) {
+                // 有的字段是直接字段而非 getter：退回反射取字段
+                url = readStringField(res, "downloadURL");
+            }
+            Log.i(TAG, "readDownloadUrlFromMemory: " + (url == null || url.isEmpty() ? "无 downloadURL" : "取到 downloadURL"));
+            return url == null ? "" : url;
+        } catch (Throwable t) {
+            Log.i(TAG, "readDownloadUrlFromMemory fail cause=" + causeOf(t));
+            return "";
+        }
+    }
+
+    private static Class<?> loadHostClass(String className) {
+        try {
+            // 必须用宿主的 classLoader 载入：Class.forName(className) 走的是模块自己的
+            // PathClassLoader，找不到支付宝里的类（第一次就是这么空的 did/channel）
+            ClassLoader cl = classLoader != null ? classLoader : ClassLoader.getSystemClassLoader();
+            return cl.loadClass(className);
+        } catch (Throwable e) {
+            try {
+                return Class.forName(className);
+            } catch (Throwable e2) {
+                return null;
+            }
+        }
+    }
+
+    private static String causeOf(Throwable t) {
+        Throwable c = t;
+        int depth = 0;
+        while (c.getCause() != null && depth < 5) {
+            c = c.getCause();
+            depth++;
+        }
+        return c.getClass().getSimpleName() + ": " + c.getMessage();
+    }
+
+    private static String invokeGetter(Object target, String method) {
+        try {
+            java.lang.reflect.Method m = target.getClass().getMethod(method);
+            Object v = m.invoke(target);
+            return v == null ? null : String.valueOf(v);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String readStringField(Object obj, String name) {
+        try {
+            java.lang.reflect.Field f = obj.getClass().getField(name);
+            Object v = f.get(obj);
+            return v == null ? null : String.valueOf(v);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void sendUpdateVersionReply(String newest, String upgradeVersion,
+                                              String resultStatus, String downloadURL, String curVersion,
+                                              long newestCode) {
+        sendUpdateVersionReply(newest, upgradeVersion, resultStatus, downloadURL, curVersion, newestCode, "all");
+    }
+
+    private static void sendUpdateVersionReply(String newest, String upgradeVersion,
+                                              String resultStatus, String downloadURL, String curVersion,
+                                              long newestCode, String phase) {
+        try {
+            Context ctx = context;
+            if (ctx == null) {
+                Log.record("版本查询回包未发送#context 为空");
+                return;
+            }
+            if (httpToken == null) {
+                resolveHttpToken();
+            }
+            String token = httpToken;
+            if (token == null || token.isEmpty()) {
+                Log.record("版本查询回包未发送#令牌不可用");
+                return;
+            }
+            Intent reply = new Intent(ACTION_UPDATE_VERSION_REPLY);
+            reply.setPackage(MODULE_PACKAGE_NAME);
+            reply.putExtra("token", token);
+            reply.putExtra("newestVersion", newest == null ? "" : newest);
+            reply.putExtra("upgradeVersion", upgradeVersion == null ? "" : upgradeVersion);
+            reply.putExtra("resultStatus", resultStatus == null ? "" : resultStatus);
+            reply.putExtra("downloadURL", downloadURL == null ? "" : downloadURL);
+            reply.putExtra("currentVersion", curVersion == null ? "" : curVersion);
+            reply.putExtra("newestVersionCode", newestCode);
+            reply.putExtra("phase", phase == null ? "all" : phase);
+            ctx.sendBroadcast(reply);
+        } catch (Throwable th) {
+            Log.err(TAG, "sendUpdateVersionReply err:", th);
+        }
+    }
+
+    private static String findUpgradeDownloadUrl(String version) {
+        try {
+            Context ctx = context;
+            if (ctx == null || version == null || version.isEmpty()) {
+                return "";
+            }
+            java.io.File f = new java.io.File(new java.io.File(ctx.getFilesDir(), "antsp"), "ALU_REVISIT_UPGRADE");
+            if (!f.exists() || f.length() <= 0 || f.length() > 1024 * 1024) {
+                Log.i(TAG, "findUpgradeDownloadUrl: 缓存文件不存在或过大 " + (f == null ? "" : f.length()));
+                return "";
+            }
+            byte[] data = java.nio.file.Files.readAllBytes(f.toPath());
+            String text = new String(data, java.nio.charset.StandardCharsets.ISO_8859_1);
+            java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                    "\"upgradeVersion\":\"" + java.util.regex.Pattern.quote(version)
+                            + "\",\"downloadURL\":\"([^\"]+)\"");
+            java.util.regex.Matcher m = p.matcher(text);
+            if (m.find()) {
+                String url = m.group(1).replace("\\/", "/");
+                return url;
+            }
+            return "";
+        } catch (Throwable t) {
+            Log.err(TAG, "findUpgradeDownloadUrl err:", t);
+            return "";
+        }
+    }
+
     private static void sendStatusBroadcast(Context ctx) {
         if (ctx == null) {
             return;
@@ -4369,6 +4718,10 @@ public class ApplicationHook {
                     // 探活不会挤掉动作，动作之间也互不影响
                     if (controlRateLimited(op)) {
                         Log.record("受控通道触发过于频繁，已忽略#" + op);
+                        // queryUpdateVersion 被频控时也要回包，否则 App 一直停在「正在查询…」
+                        if ("queryUpdateVersion".equals(op)) {
+                            sendUpdateVersionReply("", "", "rate_limited", "", "", 0L, "vn");
+                        }
                         return;
                     }
                     if ("pushConfig".equals(op) && isOrderedBroadcast() && !intent.getBooleanExtra("exec", false)) {
