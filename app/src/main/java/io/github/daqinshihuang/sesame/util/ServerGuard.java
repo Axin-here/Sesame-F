@@ -81,8 +81,8 @@ public final class ServerGuard {
      * 同一接口被反复重试（两分钟内二十多次），既浪费请求也在抬高风控概率。
      */
     private static final long UNSUPPORTED_UNSCOPED_COOLDOWN_MS = INTERFACE_COOLDOWN_MAX_MS;
-    /** 验证态连续命中逐级翻倍，同样封顶 60 分钟（验证只能人工过，重试只会继续被拦） */
-    private static final long VERIFY_COOLDOWN_MAX_MS = INTERFACE_COOLDOWN_MAX_MS;
+    /** 验证态连续命中逐级翻倍，封顶 120 分钟（验证只能人工过，比其它接口多留一倍余量） */
+    private static final long VERIFY_COOLDOWN_MAX_MS = 120 * 60_000L;
     /** error 48 / 当前网络不可用：只停该接口 1 分钟，不参与升级，避免真断网被当成风控 */
     private static final long NETWORK_COOLDOWN_MS = 60_000L;
     private static final int INTERFACE_MAP_LIMIT = 200;
@@ -254,7 +254,7 @@ public final class ServerGuard {
                 int level = incStreak(name);
                 // 只停这一个接口，不动全局：收能量、好友主页等主链路继续跑
                 long cool = escalate(VERIFY_INTERFACE_MS, level, VERIFY_COOLDOWN_MAX_MS);
-                coolInterface(name, now + cool, body);
+                coolInterface(name, now + cool, body, Kind.VERIFY);
                 VERIFY_KEYS.add(name);
                 if (shouldLog("verify:" + name, VERIFY_LOG_GAP_MS)) {
                     String tip = "⛔风控验证：" + name + " 需要二次验证，该接口自动降频 "
@@ -269,7 +269,7 @@ public final class ServerGuard {
             case THROTTLE: {
                 int level = incStreak(name);
                 long cool = escalate(THROTTLE_COOLDOWN_MS, level, THROTTLE_COOLDOWN_MAX_MS);
-                coolInterface(name, now + cool, body);
+                coolInterface(name, now + cool, body, Kind.THROTTLE);
                 int hits;
                 synchronized (THROTTLE_HITS) {
                     THROTTLE_HITS.addLast(now);
@@ -293,7 +293,7 @@ public final class ServerGuard {
             }
             case BUSY: {
                 String key = busyKey(name, requestData);
-                coolInterface(key, now + BUSY_COOLDOWN_MS, body);
+                coolInterface(key, now + BUSY_COOLDOWN_MS, body, Kind.BUSY);
                 if (shouldLog("busy:" + key, BUSY_LOG_GAP_MS)) {
                     Log.record("🌧️系统繁忙：" + pretty(key) + "（接口冷却 "
                             + BUSY_COOLDOWN_MS / 60_000 + " 分钟，仅当前账号与调用类型）");
@@ -303,11 +303,11 @@ public final class ServerGuard {
             case UNSUPPORTED: {
                 String scope = unsupportedScope(name, requestData);
                 if (scope != null) {
-                    coolInterface(scope, now + UNSUPPORTED_COOLDOWN_MS, body);
+                    coolInterface(scope, now + UNSUPPORTED_COOLDOWN_MS, body, Kind.UNSUPPORTED);
                 } else {
-                    // 没有 source 就无法细分调用方，退化成接口级 2 小时冷却；
+                    // 没有 source 就无法细分调用方，退化成接口级冷却（同样按 60 分钟上限）；
                     // 不冷却的话同一接口会在同一轮里被反复重试，日志与请求量都会爆掉。
-                    coolInterface(name, now + UNSUPPORTED_UNSCOPED_COOLDOWN_MS, body);
+                    coolInterface(name, now + UNSUPPORTED_UNSCOPED_COOLDOWN_MS, body, Kind.UNSUPPORTED);
                 }
                 if (shouldLog("unsupported:" + name, UNSUPPORTED_LOG_GAP_MS)) {
                     Log.record("🚫不支持 rpc 调用：" + name
@@ -318,7 +318,7 @@ public final class ServerGuard {
                 break;
             }
             case NETWORK:
-                coolInterface(name, now + NETWORK_COOLDOWN_MS, body);
+                coolInterface(name, now + NETWORK_COOLDOWN_MS, body, Kind.NETWORK);
                 if (shouldLog("network:" + name, NETWORK_LOG_GAP_MS)) {
                     Log.record("📴网络不可用（error 48）：" + name + "（该接口停 1 分钟，不影响其它接口）");
                 }
@@ -584,11 +584,11 @@ public final class ServerGuard {
     }
 
     /** 设置接口冷却；只延长、不缩短。 */
-    private static void coolInterface(String method, long until, String body) {
+    private static void coolInterface(String method, long until, String body, Kind kind) {
         String name = normalize(method);
         synchronized (ServerGuard.class) {
-            // 统一上限：任何来源的接口冷却都不允许超过 60 分钟，几百分钟的冷却等于当天不再重试
-            long cap = System.currentTimeMillis() + INTERFACE_COOLDOWN_MAX_MS;
+            // 按类别封顶：验证 120 分钟，其余 60 分钟；几百分钟的冷却在多号轮转下等于当天不再重试
+            long cap = System.currentTimeMillis() + maxCooldownFor(kind);
             if (until > cap) {
                 until = cap;
             }
@@ -602,6 +602,11 @@ public final class ServerGuard {
             pruneInterfaces();
             persistInterfaces();
         }
+    }
+
+    /** 接口冷却上限：验证类留 120 分钟，其余统一 60 分钟。 */
+    private static long maxCooldownFor(Kind kind) {
+        return kind == Kind.VERIFY ? VERIFY_COOLDOWN_MAX_MS : INTERFACE_COOLDOWN_MAX_MS;
     }
 
     /** 应答是否成功：三套字段任一声明成功即可。 */
@@ -751,8 +756,7 @@ public final class ServerGuard {
                     String key = it.next();
                     long until = jo.optLong(key, 0L);
                     if (until > now) {
-                        // 旧版本可能已经落盘了 12 小时这类超长冷却：读取时一并截到 60 分钟上限
-                        INTERFACE_UNTIL.put(key, Math.min(until, now + INTERFACE_COOLDOWN_MAX_MS));
+                        INTERFACE_UNTIL.put(key, until);
                     }
                 }
                 String rawBodies = RuntimeInfo.getInstance().getString(KEY_BODIES);
@@ -767,6 +771,16 @@ public final class ServerGuard {
                                 INTERFACE_BODY.put(key, body);
                             }
                         }
+                    }
+                }
+                /*
+                 * 旧版本可能已经落盘了 12 小时这类超长冷却：读取时按类别截到现行上限
+                 * （验证 120 分钟，其余 60 分钟），不必等旧记录自然过期。
+                 */
+                for (Map.Entry<String, Long> entry : INTERFACE_UNTIL.entrySet()) {
+                    long cap = now + maxCooldownFor(classify(INTERFACE_BODY.get(entry.getKey())));
+                    if (entry.getValue() != null && entry.getValue() > cap) {
+                        entry.setValue(cap);
                     }
                 }
                 String rawStreak = RuntimeInfo.getInstance().getString(KEY_STREAK);
