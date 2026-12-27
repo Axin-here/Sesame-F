@@ -796,7 +796,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                         if (account != null && account != previous) {
                                             AccountHeader(item.accountTitle ?: account, showDivider = index + 1 < displayList.size)
                                         }
-                                        LogEntryCard(item, showIcon = currentTab == LogTab.RUNTIME)
+                                        LogEntryCard(item, showIcon = !compactLog)
                                     }
                                 }
                                 is LogRunEntry -> RunEntryCard(
@@ -805,6 +805,7 @@ fun LogScreen(activity: ComponentActivity, initialLogType: LogType, onBack: (() 
                                     searchQuery = searchQuery,
                                     collapseAll = collapseAll,
                                     itemIndex = index,
+                                    showIcon = !compactLog,
                                     onExpand = { idx ->
                                         // 记录展开前的收起高度,供定位时判断"高度已测量完成"
                                         revealBaseline = listState.layoutInfo.visibleItemsInfo
@@ -1684,6 +1685,7 @@ fun RunEntryCard(
     searchQuery: String = "",
     collapseAll: Boolean = false,
     itemIndex: Int = -1,
+    showIcon: Boolean = true,
     onExpand: (Int) -> Unit = {}
 ) {
     val shown = when {
@@ -1742,7 +1744,7 @@ fun RunEntryCard(
                     if (account != null) {
                         lastAccount = account
                     }
-                    LogTimelineRow(entry)
+                    LogTimelineRow(entry, showIcon)
                 }
             }
         }
