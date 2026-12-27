@@ -184,13 +184,15 @@ public final class ConsumeGoldRequestAudit {
                         && mainFlat.contains("for(intj=0;j<loop;j++){if(ConsumeGoldRequestGate.isStopped()){break;}"),
                 "循环守卫数量不足，或任务列表/投币抽奖循环未在熔断后退出"));
 
-        out.add(new Check("既有风控拦截与节流语义保留：riskBlocked 提前结束、1009 提示、6 小时/1 小时重试、投币与复核上限不变",
+        out.add(new Check("既有风控拦截与节流语义保留：riskBlocked 提前结束、1009 提示、跑完才按 6 小时节流、熔断/异常缩短到 1 小时、投币与复核上限不变",
                 main.contains("private boolean checkRiskBlocked(JSONObject jo, String scene)")
                         && main.contains("消费金⛔需要二次验证/被风控拦截（")
                         && main.contains("MAX_PROMO_LOOP = 20")
                         && main.contains("MAX_TASK_PASS = 2")
                         && main.contains("RISK_RETRY_DELAY_MS = 3600000L")
-                        && main.contains("long delay = riskBlocked ? RISK_RETRY_DELAY_MS : RUN_INTERVAL_MS;")
+                        && main.contains("boolean finished = false;")
+                        && main.contains("finished = true;")
+                        && main.contains("long delay = (riskBlocked || !finished) ? RISK_RETRY_DELAY_MS : RUN_INTERVAL_MS;")
                         && mainCode.contains("checkStopped(")
                         && count(main, "ConsumeGoldRpcCall.") == 9,
                 "既有风控拦截/重试节流/投币与复核上限被破坏"));
