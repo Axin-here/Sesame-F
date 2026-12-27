@@ -8,7 +8,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.Inflater;
 
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberActionBudget;
+import io.github.daqinshihuang.sesame.model.task.antMember.MemberClock;
+import io.github.daqinshihuang.sesame.util.FileUtil;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.Status;
+import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
 
 /**
  * 只下载 APK 的一小部分（EOCD + 中央目录 + AndroidManifest.xml），读出里面的 versionCode。
@@ -21,6 +26,18 @@ import io.github.daqinshihuang.sesame.util.Log;
 public final class ApkManifestReader {
 
     private static final String TAG = "ApkManifestReader";
+
+    /** 每账号每业务日的真实联网读取次数上限（缓存命中不计数） */
+    private static final int DAILY_NET_LIMIT = 8;
+    /** 预算分类与落盘文件：与其它模块预算分开，避免互相挤占 */
+    private static final String BUDGET_CATEGORY = "apk_manifest";
+    private static final String BUDGET_FILE = "apk_manifest_budget.json";
+    /** 联网节拍：同一账号 10 秒内不重复发 Range 请求 */
+    private static final long MIN_NET_INTERVAL_MS = 10_000L;
+
+    private static volatile MemberActionBudget budget;
+    private static volatile String budgetUid;
+    private static volatile long lastNetAt;
 
     private ApkManifestReader() {
     }
@@ -38,6 +55,9 @@ public final class ApkManifestReader {
             Log.i(TAG, "readVersionCode: 命中缓存 -> " + cached);
             return cached;
         }
+        if (!acquireNetSlot()) {
+            return 0L;
+        }
         // 网络挤的时候可能被掐断（SocketException），重试 2 次、间隔 1 秒
         for (int attempt = 1; attempt <= 3; attempt++) {
             long vc = readVersionCodeOnce(url);
@@ -54,6 +74,72 @@ public final class ApkManifestReader {
             }
         }
         return 0L;
+    }
+
+    /**
+     * 联网闸门：读 manifest 是本模块少见的「裸 HTTP」出口，不能绕过 RPC 那套节制——
+     * 宿主离线不发、同一账号 10 秒内不重复发、每业务日最多 {@link #DAILY_NET_LIMIT} 次；
+     * 预算口径复用 {@link MemberActionBudget}，「火力全开」的无限预算档仍按既有含义放行。
+     */
+    private static boolean acquireNetSlot() {
+        try {
+            if (ApplicationHook.isOffline()) {
+                Log.i(TAG, "宿主离线，跳过版本号读取");
+                return false;
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastNetAt < MIN_NET_INTERVAL_MS) {
+                Log.i(TAG, "版本号读取节拍未到（10 秒内已读过），跳过");
+                return false;
+            }
+            if (!currentBudget().tryConsume(BUDGET_CATEGORY, now)) {
+                String flag = MemberClock.dayScoped("apkmanifest::budget", now);
+                if (!Status.hasFlagToday(flag)) {
+                    Status.flagToday(flag);
+                    Log.record("版本号读取⏭️今日联网次数已达上限[" + DAILY_NET_LIMIT + "]，跳过");
+                }
+                return false;
+            }
+            lastNetAt = now;
+            return true;
+        } catch (Throwable t) {
+            // 闸门自身异常同样不放行，避免退化成无限请求
+            Log.err(TAG, "acquireNetSlot err:", t);
+            return false;
+        }
+    }
+
+    /** 当前账号的联网预算（按 uid 分目录落盘，切号自动重建） */
+    private static MemberActionBudget currentBudget() {
+        String uid = UserIdMap.getCurrentUid();
+        String key = uid == null ? "" : uid.trim();
+        MemberActionBudget b = budget;
+        if (b != null && key.equals(budgetUid)) {
+            return b;
+        }
+        synchronized (ApkManifestReader.class) {
+            if (budget == null || !key.equals(budgetUid)) {
+                budgetUid = key;
+                final File dir = key.isEmpty() ? null : FileUtil.getUserConfigDirectoryFile(key);
+                final File file = dir == null ? null : new File(dir, BUDGET_FILE);
+                java.util.Map<String, Integer> limits = new java.util.HashMap<>();
+                limits.put(BUDGET_CATEGORY, DAILY_NET_LIMIT);
+                budget = new MemberActionBudget(new MemberActionBudget.Store() {
+                    @Override
+                    public String read() {
+                        return file == null ? "" : FileUtil.readFromFile(file);
+                    }
+
+                    @Override
+                    public void write(String content) {
+                        if (file != null) {
+                            FileUtil.write2File(content, file);
+                        }
+                    }
+                }, key, limits, System.currentTimeMillis());
+            }
+            return budget;
+        }
     }
 
     private static long readVersionCodeOnce(String url) {
