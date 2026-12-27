@@ -15,8 +15,15 @@ public class ModuleHttpServerManager {
     private static final String TAG = "ModuleHttpServerManager";
     // 单例实例（Java饿汉式单例，保证线程安全）
     private static final ModuleHttpServerManager INSTANCE = new ModuleHttpServerManager();
-    /** 首选端口被占用时依次尝试的备用端口：模块 App 会按这三个候选探测 */
-    private static final int[] FALLBACK_PORTS = {18081, 18082};
+    /**
+     * 首选端口被占用时依次尝试的备用端口：模块 App 会按这几个候选探测。
+     * <p>留足备用位：同源模块（芝麻粒-GR / -M / -XU 等）注入同一进程时都用回环端口，
+     * 我们不能因为被抢了一个端口就失去与 App 的通道，所以一路往后找，总能拿到一个自己的。
+     */
+    private static final int[] FALLBACK_PORTS = {18081, 18082, 18083, 18084, 18085};
+    /** 端口被占时的重试次数与间隔：和同源模块抢启动顺序，短暂重试能明显提高抢到的概率 */
+    private static final int PORT_BIND_ATTEMPTS = 3;
+    private static final long PORT_BIND_RETRY_MS = 120L;
     // 持有HTTP服务器实例（对应Kotlin的var server: ModuleHttpServer?）
     private ModuleHttpServer server;
     /** 实际监听端口（0 表示未启动），供配对回包告诉模块 App */
@@ -70,30 +77,41 @@ public class ModuleHttpServerManager {
             if (candidate <= 0) {
                 continue;
             }
-            try {
-                ModuleHttpServer newServer = new ModuleHttpServer(candidate, secretToken);
-                // 启动NanoHTTPD：参数1=读取超时，参数2=是否异步启动（同步启动才能在这里捕获端口占用）
-                newServer.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false);
-                server = newServer;
-                listeningPort = candidate;
-                bindFailedLogged = false;
-                if (candidate != port) {
-                    Log.record("HTTP 服务改用端口 " + candidate + "#" + port + " 已被占用");
+            for (int attempt = 0; attempt < PORT_BIND_ATTEMPTS; attempt++) {
+                try {
+                    ModuleHttpServer newServer = new ModuleHttpServer(candidate, secretToken);
+                    // 启动NanoHTTPD：参数1=读取超时，参数2=是否异步启动（同步启动才能在这里捕获端口占用）
+                    newServer.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false);
+                    server = newServer;
+                    listeningPort = candidate;
+                    bindFailedLogged = false;
+                    if (candidate != port) {
+                        Log.record("HTTP 服务改用端口 " + candidate + "#" + port + " 已被占用");
+                    }
+                    return candidate;
+                } catch (BindException e) {
+                    // 该端口被其它应用/同源模块占用：稍等再抢一次，仍失败就换下一个候选
+                    if (attempt + 1 >= PORT_BIND_ATTEMPTS) {
+                        break;
+                    }
+                    try {
+                        Thread.sleep(PORT_BIND_RETRY_MS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                } catch (Exception e) {
+                    Log.printStackTrace("HTTP 服务启动失败", e);
+                    return 0;
                 }
-                return candidate;
-            } catch (BindException e) {
-                // 该端口被其它应用/残留实例占用：换下一个候选
-            } catch (Exception e) {
-                Log.printStackTrace("HTTP 服务启动失败", e);
-                return 0;
             }
         }
         // 所有候选都被占用：异常日志不刷栈，运行日志只提示一次
         if (!bindFailedLogged) {
             bindFailedLogged = true;
             // 用「未启动」而不是「失败」：本地调试服务属可选功能，端口被占用时功能不可用但不影响主流程
-            Log.record("HTTP 服务未启动#端口 " + port + " 与备用端口 " + FALLBACK_PORTS[0] + "/"
-                    + FALLBACK_PORTS[1] + " 均被占用，本地调试与日志拉取不可用（可检查其它应用是否占用这些端口）");
+            Log.record("HTTP 服务未启动#端口 " + port + " 与备用端口 18081-"
+                    + FALLBACK_PORTS[FALLBACK_PORTS.length - 1] + " 均被占用，本地调试与日志拉取不可用（可检查其它应用是否占用这些端口）");
         }
         return 0;
     }
