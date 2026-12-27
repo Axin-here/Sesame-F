@@ -26,6 +26,13 @@ public class FixedOrRangeIntervalLimit implements IntervalLimit {
      */
     private volatile double speedFactor = 1.0d;
 
+    /**
+     * 缩放后的间隔下限（毫秒）。
+     * <p>并发线程数可以开到 20，若按原样相除会把一次请求压到几毫秒，等于停止节流。
+     * 40 毫秒是「多线程还能抢到先手」与「不把接口打成洪水」之间的折中，再往上加线程也不会更快。
+     */
+    private static final int MIN_SCALED_INTERVAL_MS = 40;
+
     /** 设置间隔缩放倍数；小于等于 1 一律按 1（原速）处理。 */
     public void setSpeedFactor(double speedFactor) {
         this.speedFactor = speedFactor > 1.0d ? speedFactor : 1.0d;
@@ -89,8 +96,8 @@ public class FixedOrRangeIntervalLimit implements IntervalLimit {
         if (factor <= 1.0d) {
             return interval;
         }
-        // 缩放到毫秒级下限，避免倍数为线程数时算出 0ms 变成无限速
-        return Math.max(1, (int) (interval / factor));
+        // 缩放到毫秒级后仍要保留下限，避免线程数叠上去把间隔压成无限速
+        return Math.max(MIN_SCALED_INTERVAL_MS, (int) (interval / factor));
     }
 
 }

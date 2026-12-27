@@ -290,9 +290,10 @@ public class AntForestV2 extends ModelTask {
                 .setDescription("打开后只在基础设置「只收能量时间(范围)」内生效：多条线程分头去不同好友家，成熟的那一刻同时开抢，"
                         + "同一段窗口能跑完更多好友；窗口之外仍按原来的节奏单线程执行。"
                         + "中途连续出错或命中风控会立即退回单线程节拍，不会把一次异常放大成整轮失败。"));
-        modelFields.addField(parallelThreads = new IntegerModelField("parallelThreads", "并发线程", 5, 1, 10)
+        modelFields.addField(parallelThreads = new IntegerModelField("parallelThreads", "并发线程", 8, 1, 20)
                 .setDependsOn("parallelCollect")
-                .setDescription("同时开几条线程去收好友能量，1-10，默认 5。条数越多抢得越快，被风控盯上的概率也越高；"
+                .setDescription("同时开几条线程去收好友能量，1-20，默认 8。条数越多抢得越快，被风控盯上的概率也越高；"
+                        + "开太多会撞到节流下限（单次请求最快 40 毫秒一发），再加也不会更快，反而更容易被风控；"
                         + "只在「只收能量时间」内生效，风控档位不为 0 时自动按 1 条执行。"));
         AntForestGame.addGameCenterFields(modelFields);
         modelFields.addField(CollectBombEnergyLimit = new IntegerModelField("CollectBombEnergyLimit", "单个炸弹能量大于该值收取", 0, 0, 100000));
@@ -425,7 +426,7 @@ public class AntForestV2 extends ModelTask {
         }
         Integer configured = parallelThreads.getValue();
         int lines = configured == null ? 1 : configured;
-        return Math.max(1, Math.min(10, lines));
+        return Math.max(1, Math.min(20, lines));
     }
 
     /**
