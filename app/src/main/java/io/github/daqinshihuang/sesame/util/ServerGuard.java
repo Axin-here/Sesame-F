@@ -33,7 +33,7 @@ import io.github.daqinshihuang.sesame.util.idMap.UserIdMap;
  *       验证弹窗留给用户手动完成，冷却期间不再自动过验证。</li>
  *   <li>限流类（人气太旺 / 请稍后再试）：单次只停止重试；5 分钟内累计 3 次即全局限停 10 分钟。</li>
  *   <li>繁忙类（系统繁忙 / 102 / 服务器正在开小差）：按账号与 requestType 冷却 10 分钟，不做内部重试。</li>
- *   <li>不支持 rpc（400000040）：接口级 12 小时内只记一条日志，不做内部重试。</li>
+ *   <li>不支持 rpc（400000040）：接口级冷却（含调用方细分）最长 60 分钟，不做内部重试。</li>
  * </ul>
  *
  * <p>验证、限流与不支持 RPC 状态写入 runtimeInfo.json，进程重启后仍然有效；
@@ -62,19 +62,27 @@ public final class ServerGuard {
     private static final long THROTTLE_WINDOW_MS = 5 * 60_000L;
     private static final int THROTTLE_WINDOW_HITS = 3;
 
+    /**
+     * 接口级冷却统一上限 60 分钟。
+     * <p>多号轮转下一天可用的时间本来就少，几百分钟的冷却等于当天不再重试；
+     * 「不支持 rpc」原先 12 小时、验证逐级翻倍原先封顶 4 小时、限流翻倍原先封顶 2 小时，
+     * 现在一律收敛到 60 分钟。既有的超长冷却在读取时同样截到这个上限。
+     */
+    private static final long INTERFACE_COOLDOWN_MAX_MS = 60 * 60_000L;
+
     /** 接口级冷却：命中一次就停这个接口，其他接口照常，避免整轮任务被一个接口拖停 */
     private static final long THROTTLE_COOLDOWN_MS = 5 * 60_000L;
-    private static final long THROTTLE_COOLDOWN_MAX_MS = 120 * 60_000L;
+    private static final long THROTTLE_COOLDOWN_MAX_MS = INTERFACE_COOLDOWN_MAX_MS;
     private static final long BUSY_COOLDOWN_MS = 10 * 60_000L;
-    private static final long UNSUPPORTED_COOLDOWN_MS = 12 * 3600_000L;
+    private static final long UNSUPPORTED_COOLDOWN_MS = INTERFACE_COOLDOWN_MAX_MS;
     /**
      * 请求里没有 source 时（无法按「接口 + 调用方」细分）的 400000040 冷却。
      * <p>日志里 AntOrchard 的切场景就是这种形态：以前 scope 为 null 时只做分类、不冷却，
      * 同一接口被反复重试（两分钟内二十多次），既浪费请求也在抬高风控概率。
      */
-    private static final long UNSUPPORTED_UNSCOPED_COOLDOWN_MS = 2 * 3600_000L;
-    /** 验证态连续命中逐级翻倍，封顶 4 小时（验证只能人工过，重试只会继续被拦） */
-    private static final long VERIFY_COOLDOWN_MAX_MS = 4 * 3600_000L;
+    private static final long UNSUPPORTED_UNSCOPED_COOLDOWN_MS = INTERFACE_COOLDOWN_MAX_MS;
+    /** 验证态连续命中逐级翻倍，同样封顶 60 分钟（验证只能人工过，重试只会继续被拦） */
+    private static final long VERIFY_COOLDOWN_MAX_MS = INTERFACE_COOLDOWN_MAX_MS;
     /** error 48 / 当前网络不可用：只停该接口 1 分钟，不参与升级，避免真断网被当成风控 */
     private static final long NETWORK_COOLDOWN_MS = 60_000L;
     private static final int INTERFACE_MAP_LIMIT = 200;
@@ -304,8 +312,8 @@ public final class ServerGuard {
                 if (shouldLog("unsupported:" + name, UNSUPPORTED_LOG_GAP_MS)) {
                     Log.record("🚫不支持 rpc 调用：" + name
                             + (scope == null
-                            ? "（调用方未标识，2 小时内不再请求）"
-                            : "（" + scopeLabel(scope) + " 调用方，12 小时内不再请求）"));
+                            ? "（调用方未标识，60 分钟内不再请求）"
+                            : "（" + scopeLabel(scope) + " 调用方，60 分钟内不再请求）"));
                 }
                 break;
             }
@@ -579,6 +587,11 @@ public final class ServerGuard {
     private static void coolInterface(String method, long until, String body) {
         String name = normalize(method);
         synchronized (ServerGuard.class) {
+            // 统一上限：任何来源的接口冷却都不允许超过 60 分钟，几百分钟的冷却等于当天不再重试
+            long cap = System.currentTimeMillis() + INTERFACE_COOLDOWN_MAX_MS;
+            if (until > cap) {
+                until = cap;
+            }
             Long prev = INTERFACE_UNTIL.get(name);
             if (prev != null && prev >= until) {
                 return;
@@ -738,7 +751,8 @@ public final class ServerGuard {
                     String key = it.next();
                     long until = jo.optLong(key, 0L);
                     if (until > now) {
-                        INTERFACE_UNTIL.put(key, until);
+                        // 旧版本可能已经落盘了 12 小时这类超长冷却：读取时一并截到 60 分钟上限
+                        INTERFACE_UNTIL.put(key, Math.min(until, now + INTERFACE_COOLDOWN_MAX_MS));
                     }
                 }
                 String rawBodies = RuntimeInfo.getInstance().getString(KEY_BODIES);
