@@ -265,8 +265,8 @@ public final class ForestRequestGate {
             return MemberResultPolicy.Outcome.ALREADY_DONE;
         }
         if (all.contains("TIMEOUT") || all.contains("NETWORK") || all.contains("SYSTEM_ERROR")
-                || all.contains("3000") || all.contains("500") || all.contains("502")
-                || all.contains("503") || all.contains("504") || all.contains("网络")
+                || hasCode(jo, "3000") || hasCode(jo, "500") || hasCode(jo, "502")
+                || hasCode(jo, "503") || hasCode(jo, "504") || all.contains("网络")
                 || all.contains("超时") || all.contains("系统异常") || all.contains("系统出错")
                 || all.contains("并发") || all.contains("稍后再试") || all.contains("稍后重试")
                 || all.contains("请稍后")) {
