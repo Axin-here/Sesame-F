@@ -100,7 +100,7 @@ public final class OceanRequestAudit {
                 "闸门节拍/预算/尝试上限参数缺失、未按分类给同 key 上限（任务探针重拉、清理循环与摸鱼循环会被误熔断）"));
 
         out.add(new Check("门控语义：熔断优先、同 key 尝试上限、分类预算，结果按海洋分级登记",
-                gate.contains("return !GATE.isStopped()\n                && GATE.tryRequest(key, maxAttemptsFor(category))\n                && GATE.consumeBudget(category);")
+                gate.contains("return !GATE.isStopped()\n                && GATE.tryRequest(key, maxAttemptsFor(category))\n                && (GATE.isCore(key, category) || GATE.consumeBudget(category));")
                         && gate.contains("GATE.record(toMemberOutcome(OceanResultPolicy.classify(new JSONObject(raw))));")
                         && gate.contains("case ALREADY_DONE:\n                return MemberResultPolicy.Outcome.ALREADY_DONE;")
                         && gate.contains("public static void beginRound() {\n        GATE.beginRound();\n        OceanBudget.roll();\n    }"),

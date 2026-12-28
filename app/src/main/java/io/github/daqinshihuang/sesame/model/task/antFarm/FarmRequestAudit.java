@@ -113,7 +113,7 @@ public final class FarmRequestAudit {
                 "闸门节拍/预算/尝试上限参数缺失、未按分类给同 key 上限（乐园与投喂/好友循环会被误熔断）"));
 
         out.add(new Check("门控语义：熔断→同 key 尝试→分类预算；memo=SUCCESS 判成功，上限类按收尾不熔断整轮",
-                gate.contains("return !GATE.isStopped()\n                && GATE.tryRequest(key, maxAttemptsFor(category))\n                && GATE.consumeBudget(category);")
+                gate.contains("return !GATE.isStopped()\n                && GATE.tryRequest(key, maxAttemptsFor(category))\n                && (GATE.isCore(key, category) || GATE.consumeBudget(category));")
                         && gate.contains("if (\"SUCCESS\".equalsIgnoreCase(jo.optString(\"memo\", \"\").trim())) {\n            return true;\n        }")
                         && gate.contains("if (jo.optBoolean(\"serverGuardReplay\", false)) {\n            return MemberResultPolicy.Outcome.ALREADY_DONE;\n        }")
                         && gate.contains("if (all.contains(\"1009\")")

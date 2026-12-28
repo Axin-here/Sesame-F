@@ -938,7 +938,9 @@ public class ApplicationHook {
                                                 AccountSwitchController.getRoundResumeAt());
                                         return;
                                     }
-                                    Log.record("应用版本：" + alipayVersion.getVersionString());
+                                    AlipayVersionProfile versionProfile = AlipayVersionProfile.current();
+                                    Log.record("应用版本：" + alipayVersion.getVersionString()
+                                            + "，适配档位 " + versionProfile.accountSegment + " / " + versionProfile.captchaSegment);
                                     Log.record("模块版本：" + modelVersion);
                                     Log.record("开始执行");
                                     /*

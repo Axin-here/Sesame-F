@@ -696,6 +696,12 @@ public abstract class BaseAntMember extends ModelTask {
 
     /** 占用一次每日额度；超限按分类只记一次日志，返回是否允许本次请求。 */
     protected static boolean consumeBudget(String category) {
+        // 两类任务列表取数是会员所有步骤的入口：额度只有 20，打满后连任务列表都读不到，
+        // 整轮只剩「跳过#本轮无操作」；只读查询不占每日预算，仍受节拍、轮内尝试与风控熔断约束。
+        if (MemberActionBudget.CAT_TASK_FETCH.equals(category)
+                || MemberActionBudget.CAT_TASK_QUERY.equals(category)) {
+            return true;
+        }
         boolean ok = budget().tryConsume(category, System.currentTimeMillis());
         if (!ok && !hasFlag("antmember::budget::" + category)) {
             flagDay("antmember::budget::" + category);

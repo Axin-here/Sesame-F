@@ -107,7 +107,7 @@ public final class OtherTaskRequestAudit {
 
         out.add(new Check("门控语义：熔断→同 key 尝试→分类预算；委托共享分级、豁免回放、单点上限不熔断整轮",
                 gate.contains("if (GATE.isStopped()) {\n            return false;\n        }")
-                        && gate.contains("return GATE.tryRequest(key, maxAttemptsFor(category)) && GATE.consumeBudget(category);")
+                        && gate.contains("return GATE.tryRequest(key, maxAttemptsFor(category))\n                && (GATE.isCore(key, category) || GATE.consumeBudget(category));")
                         && gate.contains("if (jo.optBoolean(\"serverGuardReplay\", false)) {\n            return MemberResultPolicy.Outcome.ALREADY_DONE;\n        }")
                         && gate.contains("MemberResultPolicy.Outcome shared = MemberResultPolicy.classify(jo);")
                         && gate.contains("if (shared == MemberResultPolicy.Outcome.QUOTA_LIMIT) {\n            return MemberResultPolicy.Outcome.ALREADY_DONE;\n        }")
