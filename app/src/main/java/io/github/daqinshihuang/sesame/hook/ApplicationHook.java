@@ -436,8 +436,8 @@ public class ApplicationHook {
         }
         bootStormThreadDumped = true;
         try {
-            StringBuilder sb = new StringBuilder(4096);
-            sb.append("启动保护线程快照(启动风暴#每进程一次):\n");
+            StringBuilder sb = new StringBuilder(2048);
+            sb.append("启动保护线程快照(启动风暴#本进程一次):\n");
             int written = 0;
             for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
                 Thread th = e.getKey();
@@ -454,12 +454,20 @@ public class ApplicationHook {
                 if (!interesting) {
                     continue;
                 }
+                /*
+                 * 只留「线程名 + 状态 + 前 6 帧」：完整栈里大量 sleep/park/await 帧既没有信息量，
+                 * 又会把异常页刷成几十条 at xxx，真正的故障行被埋掉。每个线程 6 帧足够看出卡在哪个调用。
+                 */
                 sb.append('[').append(name).append("] ").append(th.getState()).append('\n');
-                for (StackTraceElement el : st) {
-                    sb.append("  at ").append(el).append('\n');
+                int frames = Math.min(st.length, 6);
+                for (int i = 0; i < frames; i++) {
+                    sb.append("  at ").append(st[i]).append('\n');
+                }
+                if (st.length > frames) {
+                    sb.append("  ...(").append(st.length - frames).append(" 帧略)\n");
                 }
                 written++;
-                if (sb.length() > 30_000) {
+                if (sb.length() > 6_000) {
                     sb.append("...(快照超长截断)\n");
                     break;
                 }
@@ -958,8 +966,8 @@ public class ApplicationHook {
                                      * 这时再叠加自动执行/保活唤醒只会让重启更快，先跳过一轮再恢复正常。
                                      */
                                     if (bootStormDetected) {
-                                        Log.record("启动保护：宿主 " + (BOOT_STORM_WINDOW_MS / 60_000)
-                                                + " 分钟内已启动 " + bootStormCount + " 次，本轮跳过自动执行（下一轮自动恢复）");
+                                        Log.record("启动保护：本进程 " + (BOOT_STORM_WINDOW_MS / 60_000)
+                                                + " 分钟内已重启 " + bootStormCount + " 次，本轮跳过自动执行（下一轮自动恢复）");
                                         // 可观测性: 启动风暴往往源自上一代进程被 ANR/崩溃杀死,
                                         // 落一次线程快照到错误日志, 下次排障可直接看到挂死/阻塞点
                                         dumpThreadsOnBootStorm();
@@ -3928,8 +3936,10 @@ public class ApplicationHook {
     private static volatile int bootStormCount;
 
     /**
-     * 每个进程只统计一次：把本次启动时间追加到 {@code boot_starts.txt}，
-     * 并只保留窗口内的记录。判定结果用于跳过一轮自动执行与保活唤醒，打断「越重启越忙」的循环。
+     * 每个进程只统计一次：把本次启动时间与 pid 追加到 {@code boot_starts.txt}，
+     * 并只保留窗口内、且 pid 与当前进程相同的记录——宿主多进程冷启动时各进程会各写一条，
+     * 不去重就会被误判成启动风暴，导致每轮都跳过执行。
+     * 判定结果用于跳过一轮自动执行与保活唤醒，打断「越重启越忙」的循环。
      */
     private static void checkBootStormOnce() {
         if (bootStormChecked) {
@@ -3939,6 +3949,13 @@ public class ApplicationHook {
         try {
             java.io.File file = new java.io.File(FileUtil.MAIN_DIRECTORY_FILE, "boot_starts.txt");
             long now = System.currentTimeMillis();
+            /*
+             * 按进程分开计数：宿主是典型的多进程应用（主进程、工具进程、push 进程各一份），
+             * 原先只记时间戳、冷启动一次就写 3~4 条，直接被判成「3 分钟内启动 3 次」的启动风暴，
+             * 于是每一轮都跳过自动执行 —— 表现就是「明明开着，却不偷能量、不做阅读、庄园不干活」。
+             * 现在每条记录带上自己的 pid，只统计同一进程的启动次数，多进程不再互相累加。
+             */
+            int selfPid = android.os.Process.myPid();
             java.util.List<Long> stamps = new java.util.ArrayList<>();
             if (file.exists()) {
                 String text = FileUtil.readFromFile(file);
@@ -3948,9 +3965,15 @@ public class ApplicationHook {
                         if (trimmed.isEmpty()) {
                             continue;
                         }
+                        int sep = trimmed.indexOf('#');
+                        if (sep <= 0) {
+                            // 旧格式（无 pid）无法归因到进程，直接丢弃，不参与判定
+                            continue;
+                        }
                         try {
-                            long stamp = Long.parseLong(trimmed);
-                            if (now - stamp <= BOOT_STORM_WINDOW_MS) {
+                            long stamp = Long.parseLong(trimmed.substring(0, sep));
+                            int recordPid = Integer.parseInt(trimmed.substring(sep + 1));
+                            if (recordPid == selfPid && now - stamp <= BOOT_STORM_WINDOW_MS) {
                                 stamps.add(stamp);
                             }
                         } catch (NumberFormatException ignored) {
@@ -3962,7 +3985,7 @@ public class ApplicationHook {
             stamps.add(now);
             StringBuilder builder = new StringBuilder();
             for (Long stamp : stamps) {
-                builder.append(stamp).append('\n');
+                builder.append(stamp).append('#').append(selfPid).append('\n');
             }
             if (!WriteResultPolicy.isSaved(FileUtil.write2File(builder.toString(), file))) {
                 Log.err(TAG, WriteResultPolicy.failedText("启动风暴记录"));
