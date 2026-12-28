@@ -117,7 +117,7 @@ public final class FarmRequestAudit {
                         && gate.contains("if (\"SUCCESS\".equalsIgnoreCase(jo.optString(\"memo\", \"\").trim())) {\n            return true;\n        }")
                         && gate.contains("if (jo.optBoolean(\"serverGuardReplay\", false)) {\n            return MemberResultPolicy.Outcome.ALREADY_DONE;\n        }")
                         && gate.contains("if (all.contains(\"1009\")")
-                        && gate.contains("if (all.contains(\"102\")")
+                        && gate.contains("if (MemberResultPolicy.codeEquals(jo, \"102\")")
                         && gate.contains("if (all.contains(\"400000040\")")
                         && gate.contains("if (all.contains(\"1004\")")
                         && gate.contains("all.contains(\"已领取\") || all.contains(\"已领完\")")

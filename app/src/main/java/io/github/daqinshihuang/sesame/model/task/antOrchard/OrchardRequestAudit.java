@@ -137,7 +137,7 @@ public final class OrchardRequestAudit {
                         && gate.contains("if (jo.optBoolean(\"serverGuardReplay\", false)) {\n            return MemberResultPolicy.Outcome.ALREADY_DONE;\n        }")
                         && gate.contains("all.contains(\"1009\")")
                         && gate.contains("all.contains(\"CHEATING TRAFFIC\")")
-                        && gate.contains("all.contains(\"102\")")
+                        && gate.contains("MemberResultPolicy.codeEquals(jo, \"102\")")
                         && gate.contains("all.contains(\"400000040\")")
                         && gate.contains("all.contains(\"1004\")")
                         && gate.contains("all.contains(\"已领取\") || all.contains(\"已领完\")")
