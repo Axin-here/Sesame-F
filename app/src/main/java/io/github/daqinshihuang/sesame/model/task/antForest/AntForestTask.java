@@ -576,7 +576,9 @@ final class AntForestTask {
                     if (taskInfoList == null) {
                         continue;
                     }
-                    doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy) || doubleCheck;
+                    // 只看本轮是否真的动了：把上一轮结果一起 OR 进来会永远为 true（初值 true），
+                    // 复核循环固定跑满 5 遍，每遍都重取任务列表并重走全部任务，白白烧掉每日预算。
+                    doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy);
                 }
             }
             doubleCheck = true;
@@ -599,7 +601,8 @@ final class AntForestTask {
                 if (taskInfoList == null || taskInfoList.length() == 0) {
                     return;
                 }
-                doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy) || doubleCheck;
+                // 同上：必须按本轮结果决定是否再核一遍，OR 累积会让复核固定跑满 5 遍
+                doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy);
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryTaskList err:", t);

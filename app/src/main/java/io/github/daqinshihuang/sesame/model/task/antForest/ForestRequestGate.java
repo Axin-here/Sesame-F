@@ -77,8 +77,13 @@ public final class ForestRequestGate {
     private static final Set<String> CORE_APIS = new HashSet<>(Arrays.asList(
             "alipay.antforest.forest.h5.queryHomePage",
             "alipay.antforest.forest.h5.queryFriendHomePage",
-            "alipay.antforest.forest.h5.queryEnergyRanking",
+            // 好友榜实际走 antmember 前缀（见 AntForestRpcCall#queryEnergyRanking），
+            // 写成 antforest 时白名单不命中，整条好友能量仍会被「主页与状态」的 320 次预算拦死。
+            "alipay.antmember.forest.h5.queryEnergyRanking",
             "alipay.antforest.forest.h5.fillUserRobFlag",
+            // 能量明细分页（pagingQueryEnergyRecord）只做当日入账校准：被预算拦下会让今日统计
+            // 整天停在旧值，与「收能量」主链路同属不该被预算锁死的一类。
+            "alipay.antmember.forest.h5.pagingQueryEnergyRecord",
             "alipay.antmember.forest.h5.collectEnergy"));
 
     private ForestRequestGate() {
