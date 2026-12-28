@@ -10,13 +10,16 @@ description: Keeps the three private Sesame-F distribution sites up to date — 
 
 ## 0. 三个固定站点（不要新建站点）
 
+> 本副本位于公开仓库，按要求脱敏：**站点 ID 与地址不在仓库里出现**。
+> 实际取值见维护者本机技能原文 `~/.trae/skills/sesame-f-sites/SKILL.md`。
+
 | 用途 | site_id | 地址 |
 | --- | --- | --- |
-| 源码快照 / 随源码的工具包 | `37rn0dh5jmpikppd6fm` | https://37rn0dh5jmpikppd6fm.traesite.cn |
-| 源码包 / 资料包 / 签名 APK 汇总 | `37rjmojsmme5aq9fy57` | https://37rjmojsmme5aq9fy57.traesite.cn |
-| 测试 APK（液玻实验、共存版） | `37rxc8xx2jv0ggmjtf1` | https://37rxc8xx2jv0ggmjtf1.traesite.cn |
+| 源码快照 / 随源码的工具包 | 见本机原文 | 见本机原文 |
+| 源码包 / 资料包 / 签名 APK 汇总 | 见本机原文 | 见本机原文 |
+| 测试 APK（液玻实验、共存版） | 见本机原文 | 见本机原文 |
 
-预览站 `37q43dluuzxc3nmzgef` 只用于预览，不用于分发。
+预览站只用于预览，不用于分发。
 
 用户说「上传网站 / 传到站点」时，指的就是这三个站：源码与源码快照走前两个，测试 APK 走第三个；
 不要新建站点，也不要把测试版塞进正式分发页。
