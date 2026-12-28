@@ -250,10 +250,11 @@ public class NotificationUtil {
             if (!wantsPersistentNotification()) {
                 // 用户已关闭「状态栏禁删」且没走前台服务：不再补发，也不再排下一次巡检
                 keepWatching = false;
-            } else if (!foregroundMode || !isNotificationAlive()) {
-                // 两种情况都要重新确立：通知被「一键清理」摘掉了；或上一次 startForeground 失败
-                // 退回成了普通通知（realme / ColorOS 会把这种普通通知一起清掉）。
-                Log.i("NotificationUtil", "常驻通知缺失或已降级，重新发布");
+            } else if (!isNotificationAlive()) {
+                // 只补发真正消失的通知。startForeground 被系统拒绝后会长期保持普通通知模式，
+                // 若把 !foregroundMode 也算作缺失，每次巡检都会重试同一个必然失败的前台启动，
+                // 形成每 20 秒一次的「缺失或已降级，重新发布」循环；普通 ongoing 通知仍在时无需处理。
+                Log.i("NotificationUtil", "常驻通知缺失，重新发布");
                 republish();
             }
         } catch (Throwable t) {
