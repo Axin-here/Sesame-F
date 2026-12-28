@@ -635,7 +635,11 @@ public final class MemberActionBudget {
         m.put(CAT_SPORTS_CLUB, 200);
         m.put(CAT_SPORTS_ITEM, 20);
         m.put(CAT_SPORTS_ISLAND, 180);
-        m.put(CAT_SPORTS_OTHER, 40);
+        // 40 与实测用量差一个量级：天天动物猜一轮就要「配置 + 期号 + 任务名单 + 下注 + 领奖」
+        // 十几条请求（它按本分类计预算、落盘 animalguess_daily_budget.json），40 只够跑两轮，
+        // 之后全天日志都是「今日请求已达上限[运动其它/40]」+「执行结束-动物竞猜，耗时0秒」。
+        // 160 约合十轮，仍远低于其它模块的数百上限，只压重复空撞、不放开节奏。
+        m.put(CAT_SPORTS_OTHER, 160);
         m.put(CAT_DOGSPORT_HOME, 600);
         m.put(CAT_DOGSPORT_SIGN, 40);
         m.put(CAT_DOGSPORT_TASK, 900);
