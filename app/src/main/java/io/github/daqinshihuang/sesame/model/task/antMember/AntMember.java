@@ -2439,7 +2439,7 @@ public class AntMember extends BaseAntMember {
                     GameEventReporter.reportScenePlaySession(appId, GC_WAR_SCENE, GC_WAR_SOURCE, game.getVersion());
 
                     int maxIter = Math.min(targetMax + 8, 40);
-                    int lastCur = -1, stall = 0;
+                    int lastCur = -1, stall = 0, pollFail = 0;
                     boolean groupDone = false;
                     for (int iter = 0; iter < maxIter; iter++) {
                         if (Thread.currentThread().isInterrupted() || System.currentTimeMillis() >= deadline) {
@@ -2451,13 +2451,26 @@ public class AntMember extends BaseAntMember {
                             stopAll = true;
                             break;
                         }
-                        GameTask.reportSingleAction(game, GC_WAR_SCENE, baseAction);
+                        if (!GameTask.reportSingleAction(game, GC_WAR_SCENE, baseAction)
+                                && GameTask.isReportBudgetExhausted(appId)) {
+                            // 上报额度用尽后原逻辑仍每 3.5 秒空转一次，日志刷屏且推进不了
+                            Log.i(TAG, "游戏中心⏭️[" + gameName + "]上报额度已用尽，停止推进战令");
+                            stopAll = true;
+                            break;
+                        }
                         gameCenterPause(3500);
 
                         JSONArray freshAll = queryGameCenterMainTasks(appId);
                         if (freshAll == null) {
+                            // 轮询额度耗尽时 gameCenterRpc 返回空对象，这里原来直接 continue，会一直等到 maxIter
+                            if (++pollFail >= 2) {
+                                Log.i(TAG, "游戏中心⏭️[" + gameName + "]进度查询不可用（额度或熔断），结束该动作");
+                                break;
+                            }
+                            gameCenterPause(1000);
                             continue;
                         }
+                        pollFail = 0;
                         mainTasks = freshAll;
                         List<JSONObject> freshGroup = new ArrayList<>();
                         for (int j = 0; j < freshAll.length(); j++) {

@@ -1665,6 +1665,11 @@ public final class GameTask {
     private static volatile GameReportBudget reportBudget;
     private static volatile String budgetUid;
 
+    /** 该游戏今日上报额度是否已耗尽：供循环调用方提前退出，避免每 3.5 秒空转重试。 */
+    public static boolean isReportBudgetExhausted(String appId) {
+        return !budget().canConsume(appId, System.currentTimeMillis());
+    }
+
     private static GameReportBudget budget() {
         String uid = UserIdMap.getCurrentUid();
         String key = uid == null ? "" : uid.trim();
@@ -2048,7 +2053,8 @@ public final class GameTask {
                 }
                 long now = System.currentTimeMillis();
                 if (!budget().tryConsume(appId, now)) {
-                    Log.record("任务流程⚠️今日上报已达上限[" + title + "]，提前结束");
+                    // 区分单游戏与全局上限：原来两种情况打印同一句，无法判断是谁把额度吃光
+                    Log.record("任务流程⚠️今日上报已达上限[" + title + "]：" + budget().denyReason(appId, now) + "，提前结束");
                     break;
                 }
                 long wait = budget().delayBefore(appId, now);
