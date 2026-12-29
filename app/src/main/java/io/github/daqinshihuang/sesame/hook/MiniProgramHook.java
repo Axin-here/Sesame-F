@@ -90,6 +90,10 @@ public final class MiniProgramHook {
     private static final List<XC_MethodHook.Unhook> sUnhooks =
             Collections.synchronizedList(new ArrayList<XC_MethodHook.Unhook>());
 
+    /** loadClass 监听单独持有：它是全进程热 hook，只在抓包会话内挂、会话结束单独卸载 */
+    private static final List<XC_MethodHook.Unhook> deferredLoadClassUnhooks =
+            Collections.synchronizedList(new ArrayList<XC_MethodHook.Unhook>());
+
     /** CRV my.request 暂存队列（URL -> FIFO），等 handleResponse 配对一次输出 */
     private static final Map<String, List<String[]>> crvPendingByUrl =
             Collections.synchronizedMap(new LinkedHashMap<String, List<String[]>>(64, 0.75f, true) {
@@ -130,8 +134,9 @@ public final class MiniProgramHook {
             hooksInstalled = true;
             tryHookMiniNetworkClass(MINI_RESP_CLASS);
             tryHookMiniNetworkClass(ASYNC_REQUEST_HANDLER_CLASS);
-            installDeferredNetworkHook();
         }
+        // 会话开关运行期可变：放到 hooksInstalled 之外，开会话补挂、关会话卸载（方法内部幂等）
+        installDeferredNetworkHook();
         for (String clsName : new String[]{CRV_REQUEST_PROXY_CLASS, TINY_REQUEST_EXT_CLASS}) {
             try {
                 hookCaptureClassIfTarget(Class.forName(clsName, false, classLoader));
@@ -143,6 +148,7 @@ public final class MiniProgramHook {
 
     /** 卸载已安装的 hook；「抓包记录」关闭时调用 */
     public static synchronized void uninstall() {
+        uninstallDeferredNetworkHook();
         synchronized (sUnhooks) {
             for (XC_MethodHook.Unhook unhook : sUnhooks) {
                 try {
@@ -523,8 +529,20 @@ public final class MiniProgramHook {
     /**
      * 监听 ClassLoader.loadClass：小程序插件 dex 中的网络类被加载时动态安装 hook。
      * 同时 hook ClassLoader 和 BaseDexClassLoader（后者重写了 loadClass）。
+     *
+     * <p>loadClass 是全进程最热的调用之一，H5 页面初始化时一次要走上千次；
+     * 因此只在「小程序抓包会话」内挂载，会话一关就卸载，PC「抓包记录」不挂。
      */
     private static void installDeferredNetworkHook() {
+        if (!miniCaptureSession()) {
+            uninstallDeferredNetworkHook();
+            return;
+        }
+        synchronized (deferredLoadClassUnhooks) {
+            if (!deferredLoadClassUnhooks.isEmpty()) {
+                return;
+            }
+        }
         XC_MethodHook loadClassHook = new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam p) {
@@ -539,15 +557,28 @@ public final class MiniProgramHook {
             }
         };
         try {
-            addUnhook(XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, loadClassHook));
+            deferredLoadClassUnhooks.add(XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, loadClassHook));
         } catch (Throwable ignored) {
         }
         try {
             Class<?> baseDexClassLoader = XHelpers.findClassIfExists("dalvik.system.BaseDexClassLoader", null);
             if (baseDexClassLoader != null) {
-                addUnhook(XHelpers.findAndHookMethod(baseDexClassLoader, "loadClass", String.class, loadClassHook));
+                deferredLoadClassUnhooks.add(XHelpers.findAndHookMethod(baseDexClassLoader, "loadClass", String.class, loadClassHook));
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** 卸载 loadClass 监听（抓包会话结束/抓包关闭时调用），避免宿主每次类加载都过一遍 hook */
+    static synchronized void uninstallDeferredNetworkHook() {
+        synchronized (deferredLoadClassUnhooks) {
+            for (XC_MethodHook.Unhook unhook : deferredLoadClassUnhooks) {
+                try {
+                    unhook.unhook();
+                } catch (Throwable ignored) {
+                }
+            }
+            deferredLoadClassUnhooks.clear();
         }
     }
 
@@ -619,6 +650,17 @@ public final class MiniProgramHook {
     private static boolean miniDebugEnabled() {
         try {
             return AppConfig.INSTANCE.getEnableDebugLog();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 是否处于小程序抓包会话：只有会话内才挂 loadClass 这类全进程热 hook */
+    private static boolean miniCaptureSession() {
+        try {
+            return io.github.daqinshihuang.sesame.ui.settings.CapturePolicy.session(
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getGameAutoCapture()),
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getGameCaptureActive()));
         } catch (Throwable ignored) {
             return false;
         }

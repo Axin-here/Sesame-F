@@ -142,6 +142,20 @@ public class ApplicationHook {
 
     // 回调对象可能是 JDK Proxy，用 IdentityHashMap 避免 put/get 触发其 hashCode()
     private static final Map<Object, Object[]> rpcHookMap = Collections.synchronizedMap(new IdentityHashMap<>());
+    /**
+     * 抓包记录整理线程：H5 页面（如蚂蚁森林）一屏要发几十个 RPC，
+     * 在桥回调线程里把请求/响应 JSON 序列化成字符串再拼日志会直接拖慢页面，统一挪到这里做。
+     * 队列满时直接丢弃（抓包记录允许丢，不能让宿主卡住）。
+     */
+    private static final java.util.concurrent.ThreadPoolExecutor RPC_DUMP =
+            new java.util.concurrent.ThreadPoolExecutor(1, 1, 30L, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(256),
+                    r -> {
+                        Thread thread = new Thread(r, "Sesame-RpcDump");
+                        thread.setDaemon(true);
+                        return thread;
+                    },
+                    new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
     private static final Map<String, PendingIntent> wakenAtTimeAlarmMap = new ConcurrentHashMap<>();
 
     @Getter
@@ -1694,12 +1708,18 @@ public class ApplicationHook {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                     Object object = param.args[15];
-                    Object[] recordArray = rpcHookMap.remove(object);
-                    if (recordArray != null) {
-                        Log.debug("记录\n时间: " + recordArray[0] + "\n方法: " + recordArray[1] + "\n参数: " + recordArray[2] + "\n数据: " + recordArray[3] + "\n");
-                    } else {
-                        Log.debug("删除记录ID: " + object.hashCode());
+                    final Object[] recordArray = rpcHookMap.remove(object);
+                    if (recordArray == null) {
+                        return;
                     }
+                    // 只搬引用，序列化与拼串交给后台线程：这里跑在 H5 桥回调线程上
+                    RPC_DUMP.execute(() -> {
+                        try {
+                            Log.debug("记录\n时间: " + recordArray[0] + "\n方法: " + recordArray[1]
+                                    + "\n参数: " + recordArray[2] + "\n数据: " + recordArray[3] + "\n");
+                        } catch (Throwable ignored) {
+                        }
+                    });
                 }
 
             });
@@ -3790,6 +3810,7 @@ public class ApplicationHook {
                         } else {
                             MiniProgramCaptureHook.resetWebViewDebugging();
                             MiniProgramHook.uninstall();
+                            uninstallDeferredNetworkHook();
                         }
                     } catch (Throwable t) {
                         Log.printStackTrace(TAG + " child capture reload", t);
@@ -3832,10 +3853,31 @@ public class ApplicationHook {
     }
 
     private static boolean deferredNetworkHookInstalled = false;
+    /** loadClass 监听的两条 Unhook：抓包会话结束后必须卸载，否则宿主每次类加载都要过一遍 hook */
+    private static final java.util.List<XC_MethodHook.Unhook> deferredLoadClassUnhooks = new java.util.ArrayList<>();
 
-    /** 仅在抓包开启时监听延迟加载的目标类，避免关闭状态下拖慢宿主每一次类加载。 */
+    /**
+     * 是否处于「小程序抓包会话」：小程序抓包总开关 + 手动会话同时开启。
+     * <p>PC「抓包记录」只需记录 RPC/MTOP，不该让普通 H5 页面（蚂蚁森林等）也背上
+     * 全进程 loadClass 监听这种热路径开销，所以类加载监听只认这个会话。
+     */
+    static boolean miniCaptureSession() {
+        try {
+            return io.github.daqinshihuang.sesame.ui.settings.CapturePolicy.session(
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getGameAutoCapture()),
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getGameCaptureActive()));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 仅在抓包会话内监听延迟加载的目标类；非会话状态会顺手卸载已挂的监听。 */
     private static synchronized void ensureDeferredNetworkHook() {
-        if (deferredNetworkHookInstalled || !miniDebugEnabled()) {
+        if (!miniCaptureSession()) {
+            uninstallDeferredNetworkHookLocked();
+            return;
+        }
+        if (deferredNetworkHookInstalled) {
             return;
         }
         deferredNetworkHookInstalled = true;
@@ -3849,11 +3891,32 @@ public class ApplicationHook {
                     }
                 }
             };
-            XposedBridge.hookAllMethods(ClassLoader.class, "loadClass", callback);
-            XposedBridge.hookAllMethods(BaseDexClassLoader.class, "loadClass", callback);
+            deferredLoadClassUnhooks.addAll(
+                    XposedBridge.hookAllMethods(ClassLoader.class, "loadClass", callback));
+            deferredLoadClassUnhooks.addAll(
+                    XposedBridge.hookAllMethods(BaseDexClassLoader.class, "loadClass", callback));
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
+    }
+
+    /** 抓包关闭/会话结束时卸载 loadClass 监听（未安装时是空操作） */
+    private static synchronized void uninstallDeferredNetworkHook() {
+        uninstallDeferredNetworkHookLocked();
+    }
+
+    private static void uninstallDeferredNetworkHookLocked() {
+        if (!deferredNetworkHookInstalled && deferredLoadClassUnhooks.isEmpty()) {
+            return;
+        }
+        for (XC_MethodHook.Unhook unhook : deferredLoadClassUnhooks) {
+            try {
+                unhook.unhook();
+            } catch (Throwable ignored) {
+            }
+        }
+        deferredLoadClassUnhooks.clear();
+        deferredNetworkHookInstalled = false;
     }
 
     /** 把逗号分隔的模块 code 列表拆成数组 */
@@ -3892,11 +3955,13 @@ public class ApplicationHook {
             if (miniDebugEnabled()) {
                 MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
                 MiniProgramHook.install(classLoader, processName);
+                // 内部按「抓包会话」判断：只开了 PC 抓包记录时会顺手卸载类加载监听
                 ensureDeferredNetworkHook();
             } else {
                 // Hook 保留但回调实时读开关；停止后立即断记并关闭 WebView 调试。
                 MiniProgramCaptureHook.resetWebViewDebugging();
                 MiniProgramHook.uninstall();
+                uninstallDeferredNetworkHook();
             }
             // 令牌副本跟随抓包开关：关掉调试就立刻删副本，不留到进程重启
             if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {
