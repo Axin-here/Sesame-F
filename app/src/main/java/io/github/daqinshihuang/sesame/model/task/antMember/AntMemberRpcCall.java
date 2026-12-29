@@ -869,10 +869,10 @@ public class AntMemberRpcCall {
         return resp;
     }
 
-    /** 芝麻树操作 → 预算分类：任务相关归 sesame.task，领奖与净化点击归 sesame.claim。 */
+    /** 芝麻树操作 → 预算分类：任务归 sesame.task，领奖归 sesame.claim，净化点击单独计 sesame.tree。 */
     private static String sesameTreeCategory(String operation) {
         if ("ZHIMA_TREE_CLEAN_AND_PUSH".equals(operation)) {
-            return MemberActionBudget.CAT_SESAME_CLAIM;
+            return MemberActionBudget.CAT_SESAME_TREE;
         }
         if ("RENT_GREEN_TASK_FINISH".equals(operation)) {
             return MemberActionBudget.CAT_SESAME_CLAIM;

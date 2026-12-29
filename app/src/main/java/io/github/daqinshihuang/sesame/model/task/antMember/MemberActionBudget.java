@@ -62,6 +62,8 @@ public final class MemberActionBudget {
     public static final String CAT_SESAME_CLAIM = "sesame.claim";
     /** 芝麻粒每日签到。 */
     public static final String CAT_SESAME_SIGN = "sesame.sign";
+    /** 芝麻树净化点击（单轮最多 100 次，与领奖分开计）。 */
+    public static final String CAT_SESAME_TREE = "sesame.tree";
     /** 我的快递任务（推荐+普通）。 */
     public static final String CAT_EXPRESS_TASK = "express.task";
     /** 游戏中心会员场景宝箱领取。 */
@@ -553,6 +555,7 @@ public final class MemberActionBudget {
         m.put(CAT_SESAME_TASK, 20);
         m.put(CAT_SESAME_CLAIM, 20);
         m.put(CAT_SESAME_SIGN, 1);
+        m.put(CAT_SESAME_TREE, 100);
         m.put(CAT_EXPRESS_TASK, 12);
         m.put(CAT_GAME_PRIZE, 40);
         m.put(CAT_ALCHEMY_SIGN, 2);
@@ -831,6 +834,9 @@ public final class MemberActionBudget {
         }
         if (CAT_SESAME_SIGN.equals(cat)) {
             return "芝麻粒签到";
+        }
+        if (CAT_SESAME_TREE.equals(cat)) {
+            return "芝麻树净化";
         }
         if (CAT_EXPRESS_TASK.equals(cat)) {
             return "我的快递任务";
