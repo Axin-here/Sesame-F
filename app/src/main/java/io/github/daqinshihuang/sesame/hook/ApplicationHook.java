@@ -1264,6 +1264,8 @@ public class ApplicationHook {
                     return;
                 }
                 MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
+                // 小程序网络补通道：ariver 触发器 / 异步请求 / TinyApp 扩展，覆盖 WebView 与 OkHttp 抓不到的厂商 SDK 上报
+                MiniProgramHook.install(classLoader, processName);
                 ensureDeferredNetworkHook();
             } catch (Throwable t) {
                 Log.printStackTrace(TAG + "#延迟安装抓包 Hook", t);
@@ -2318,6 +2320,7 @@ public class ApplicationHook {
                     UserIdMap.unload();
                 }
                 uninstallRpcRecordHook();
+                MiniProgramHook.uninstall();
                 // 复位 MTOP dump 安装标记, 下次 initHandler 允许重新安装(mtopsdk 重载后类可能变化)
                 mtopDumpHooksInstalled = false;
                 mtopRetryCount.set(0);
@@ -3782,9 +3785,11 @@ public class ApplicationHook {
                         AppConfig.load();
                         if (miniDebugEnabled()) {
                             MiniProgramCaptureHook.install(childLoader, childProcess, ApplicationHook::miniDebugEnabled);
+                            MiniProgramHook.install(childLoader, childProcess);
                             ensureDeferredNetworkHook();
                         } else {
                             MiniProgramCaptureHook.resetWebViewDebugging();
+                            MiniProgramHook.uninstall();
                         }
                     } catch (Throwable t) {
                         Log.printStackTrace(TAG + " child capture reload", t);
@@ -3806,6 +3811,7 @@ public class ApplicationHook {
                     return;
                 }
                 MiniProgramCaptureHook.install(childLoader, childProcess, ApplicationHook::miniDebugEnabled);
+                MiniProgramHook.install(childLoader, childProcess);
                 ensureDeferredNetworkHook();
             } catch (Throwable t) {
                 Log.printStackTrace(TAG + "#延迟安装子进程抓包 Hook", t);
@@ -3885,10 +3891,12 @@ public class ApplicationHook {
             }
             if (miniDebugEnabled()) {
                 MiniProgramCaptureHook.install(classLoader, processName, ApplicationHook::miniDebugEnabled);
+                MiniProgramHook.install(classLoader, processName);
                 ensureDeferredNetworkHook();
             } else {
                 // Hook 保留但回调实时读开关；停止后立即断记并关闭 WebView 调试。
                 MiniProgramCaptureHook.resetWebViewDebugging();
+                MiniProgramHook.uninstall();
             }
             // 令牌副本跟随抓包开关：关掉调试就立刻删副本，不留到进程重启
             if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {
