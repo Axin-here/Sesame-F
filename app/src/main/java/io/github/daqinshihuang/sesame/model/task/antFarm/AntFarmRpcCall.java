@@ -1068,6 +1068,8 @@ public class AntFarmRpcCall {
                 || name.endsWith(".antfarm.queryGameList") || name.endsWith(".antfarm.queryOptionalPlay")
                 || name.startsWith("com.alipay.charitygamecenter.")
                 || name.startsWith("alipay.content.reading.life.")
+                // 读书小游戏走的是另一套前缀，漏配会落到兜底 OTHER（60 次/天），和好友榜同一类问题
+                || name.startsWith("com.alipay.reading.game.")
                 || name.endsWith(".antcommonweal.exchange.h5.exchangeBenefit")
                 || name.endsWith(".antiep.itemList")) {
             return MemberActionBudget.CAT_FARM_GAME;
