@@ -1020,6 +1020,9 @@ public class AntFarmRpcCall {
         if (name.endsWith(".antfarm.feedFriendAnimal") || name.endsWith(".antfarm.visitFriend")
                 || name.endsWith(".antfarm.visitAnimal") || name.endsWith(".antfarm.visitAnimalSendPrize")
                 || name.endsWith(".antfarm.notifyFriend") || name.endsWith(".antfarm.rewardFriend")
+                // 好友榜是纯好友数据分页（通知赶鸡、雇佣小鸡都靠它按页扫），不该占捐蛋额度：
+                // 归进捐蛋时 140 次/天十几轮就被页数吃光，扫描被拒后静默跳过，表现为「通知赶鸡不提醒」
+                || name.endsWith(".antfarm.rankingList")
                 || (name.startsWith("com.alipay.antiep.") && !name.endsWith(".antiep.itemList"))) {
             return MemberActionBudget.CAT_FARM_FRIEND;
         }
@@ -1048,7 +1051,6 @@ public class AntFarmRpcCall {
         }
         if (name.endsWith(".antfarm.getCharityAccount") || name.endsWith(".antfarm.getProjectInfo")
                 || name.endsWith(".antfarm.donation") || name.endsWith(".antfarm.getSoldByProjectInfo")
-                || name.endsWith(".antfarm.rankingList")
                 || name.endsWith(".antfarm.queryCompetitionEntranceInfo")
                 || name.endsWith(".antfarm.enterDonationCompetitionRank")
                 || name.endsWith(".antfarm.setDonationCompetitionConf")
