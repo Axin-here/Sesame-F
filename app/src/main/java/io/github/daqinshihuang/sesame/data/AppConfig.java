@@ -187,8 +187,55 @@ public class AppConfig {
     /** 需要隐藏的支付宝底栏按钮 code（finance / video / message），全局配置，与账号无关 */
     private java.util.List<String> hideAlipayTabs = new java.util.ArrayList<>();
 
+    // 全局 AI 配置：扩展功能 → AI 对话右上角设置，所有账号的答题/对话统一使用，不再按账号保存
+    private Boolean aiEnabled = true;
+    private String aiUrl = "";
+    private String aiModel = "";
+    private String aiKey = "";
+    private Integer aiMaxTokens = 1024;
+
     public java.util.List<String> getHideAlipayTabs() {
         return hideAlipayTabs;
+    }
+
+    public Boolean getAiEnabled() {
+        return aiEnabled == null || aiEnabled;
+    }
+
+    public void setAiEnabled(Boolean value) {
+        aiEnabled = value;
+    }
+
+    public String getAiUrl() {
+        return aiUrl == null ? "" : aiUrl;
+    }
+
+    public void setAiUrl(String value) {
+        aiUrl = value == null ? "" : value;
+    }
+
+    public String getAiModel() {
+        return aiModel == null ? "" : aiModel;
+    }
+
+    public void setAiModel(String value) {
+        aiModel = value == null ? "" : value;
+    }
+
+    public String getAiKey() {
+        return aiKey == null ? "" : aiKey;
+    }
+
+    public void setAiKey(String value) {
+        aiKey = value == null ? "" : value;
+    }
+
+    public Integer getAiMaxTokens() {
+        return aiMaxTokens == null ? 1024 : aiMaxTokens;
+    }
+
+    public void setAiMaxTokens(Integer value) {
+        aiMaxTokens = value == null ? 1024 : value;
     }
 
     public void setHideAlipayTabs(java.util.List<String> value) {

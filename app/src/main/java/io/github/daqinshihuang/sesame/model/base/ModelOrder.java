@@ -5,11 +5,9 @@ import java.util.List;
 
 import io.github.daqinshihuang.sesame.data.Model;
 import io.github.daqinshihuang.sesame.model.extensions.ExtensionsHandle;
-import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.ancientTree.AncientTree;
 import io.github.daqinshihuang.sesame.model.task.antAnimalGuess.AntAnimalGuess;
-import io.github.daqinshihuang.sesame.model.task.antBookRead.AntBookRead;
 import io.github.daqinshihuang.sesame.model.task.antDodo.AntDodo;
 import io.github.daqinshihuang.sesame.model.task.antFarm.AntFarm;
 import io.github.daqinshihuang.sesame.model.task.antForest.AntForestV2;
@@ -32,11 +30,14 @@ import io.github.daqinshihuang.sesame.model.task.manual.ManualTaskModel;
 import io.github.daqinshihuang.sesame.model.task.other.OtherTask;
 import io.github.daqinshihuang.sesame.model.task.friendManage.FriendManage;
 import io.github.daqinshihuang.sesame.model.task.plantingFlowers.PlantingFlowers;
+import io.github.daqinshihuang.sesame.model.task.sesameTree.SesameTree;
 import io.github.daqinshihuang.sesame.model.task.promoprodRewards.PromoprodRewards;
 import io.github.daqinshihuang.sesame.model.task.protectEcology.ProtectEcology;
 import io.github.daqinshihuang.sesame.model.task.sesameDog.SesameDog;
 import io.github.daqinshihuang.sesame.model.task.sesameSports.SesameSports;
 import io.github.daqinshihuang.sesame.model.task.videoRewards.VideoRewards;
+import io.github.daqinshihuang.sesame.model.task.antBookRead.AntBookRead;
+import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import lombok.Getter;
 
 public class ModelOrder {
@@ -76,6 +77,7 @@ public class ModelOrder {
         clazzList.add(LocalTheme.class);
         clazzList.add(LuckCardStatus.class);
         clazzList.add(PromoprodRewards.class);
+        clazzList.add(SesameTree.class);
         // OmegakoiTown 为 GR 上游遗留的未完工模块，无配置开关且状态键冲突，
         // 保持休眠不注册（见 docs/融合说明与冲突解决.md §2.6）。源码保留可编译，需要时再启用。
         clazzList.add(AnswerAI.class);
