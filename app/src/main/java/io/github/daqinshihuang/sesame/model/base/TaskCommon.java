@@ -157,6 +157,8 @@ public class TaskCommon {
             return;
         }
         ModuleStats.noteRiskControl(statModuleKey(module));
+        // 命中风控即给该模块整体降速：节流键以「模块Tag.」开头，重复命中继续翻倍，5 分钟后自动恢复
+        TaskRateLimiter.reportModuleRisk(module, 1000L);
         long now = System.currentTimeMillis();
         Deque<Long> hits = riskControlHits.computeIfAbsent(module, key -> new ArrayDeque<>());
         synchronized (hits) {

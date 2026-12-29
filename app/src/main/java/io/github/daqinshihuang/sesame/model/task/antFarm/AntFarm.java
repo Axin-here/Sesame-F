@@ -5540,6 +5540,8 @@ public class AntFarm extends ModelTask {
                                 if (FarmRequestGate.isStopped()) {
                                     break;
                                 }
+                                // 失败退避：上一轮失败后该接口自动翻倍放慢，成功即复位；首次零等待
+                                TaskRateLimiter.await("AntFarm.familyTask", 3000L);
                                 String resp = null;
                                 try {
                                     resp = AntFarmRpcCall.doFamilyFarmTask(bizKey);
@@ -5549,6 +5551,7 @@ public class AntFarm extends ModelTask {
                                     JSONObject jo = new JSONObject(resp);
                                     if (MessageUtil.checkMemo(TAG, jo)) {
                                         ok = true;
+                                        TaskRateLimiter.reportSuccess("AntFarm.familyTask");
                                         awardCount = jo.optInt("awardCount", awardCount);
                                         Log.farm("家庭任务🏠完成[" + title + "]" + TaskAlternative.rightsProgressText(rightsTimes, rightsTimesLimit, j));
                                         break;
@@ -5563,6 +5566,7 @@ public class AntFarm extends ModelTask {
                                     Log.record("家庭任务🏠完成超时[" + title + "] attempt=" + (attempt + 1));
                                 }
                                 if (attempt == 0) {
+                                    TaskRateLimiter.reportFailure("AntFarm.familyTask", 3000L);
                                     FarmRequestGate.pause(3000);
                                 }
                             }
