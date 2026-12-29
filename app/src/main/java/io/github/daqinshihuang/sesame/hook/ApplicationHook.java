@@ -1499,6 +1499,11 @@ public class ApplicationHook {
      */
     private synchronized Boolean runInit(Boolean force, boolean exec) {
         checkBootStormOnce();
+        // 上一次进程是怎么死的（API 30+ 才有历史记录）：被内存回收/被冻结回收在日志里可查，
+        // 否则「支付宝莫名消失」只能靠猜。只在宿主进程调用——查自己包不需要额外权限。
+        if (context != null) {
+            io.github.daqinshihuang.sesame.util.ProcessExitRecorder.record(context);
+        }
         destroyHandler(force);
         // destroyHandler 只是通知旧模型线程作废，它们要到下一个检查点才真正退出。
         // 这里等它们退完再建新模型，否则新旧两代任务会同时跑 ——
@@ -1541,9 +1546,21 @@ public class ApplicationHook {
                 if (io.github.daqinshihuang.sesame.data.AppConfig.INSTANCE.getBatteryPerm() && !init && !PermissionUtil.checkBatteryPermissions()) {
                     Log.record("支付宝无始终在后台运行权限");
                     mainHandler.postDelayed(() -> {
-                        if (!PermissionUtil.checkOrRequestBatteryPermissions(context)) {
-                            android.widget.Toast.makeText(context, "请授予支付宝终在后台运行权限", android.widget.Toast.LENGTH_SHORT).show();
-                        }
+                        // 双通道：先试 root 静默加白（不弹系统页），拿不到 root 再走系统授权页。
+                        // su 授权与命令等待会阻塞，不能压在刚切回来的主线程上
+                        new Thread(() -> {
+                            if (io.github.daqinshihuang.sesame.util.DozeWhitelist
+                                    .grantWithRoot(context, HOST_PACKAGE_NAME)) {
+                                Log.record(io.github.daqinshihuang.sesame.ui.settings.DozeWhitelistPolicy
+                                        .rootSuccessText());
+                                return;
+                            }
+                            mainHandler.post(() -> {
+                                if (!PermissionUtil.checkOrRequestBatteryPermissions(context)) {
+                                    android.widget.Toast.makeText(context, "请授予支付宝终在后台运行权限", android.widget.Toast.LENGTH_SHORT).show();
+                                }
+                            });
+                        }, "Sesame-DozeWhitelist").start();
                     }, 2000);
                 }
                 // 只有 load() 成功才挂到全局: 3.9.0 曾把未加载完成的桥先赋给 rpcBridge,
