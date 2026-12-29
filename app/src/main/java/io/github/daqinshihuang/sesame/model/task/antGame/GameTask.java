@@ -1062,6 +1062,13 @@ public final class GameTask {
             return GameReportOutcome.ATTEMPTED;
         }
         if (!browseOnly) {
+            // 通用游戏表已收录且厂商协议可用：直接按表内动作上报并复查，不走标题拼音猜 gid
+            GameReportOutcome tableOutcome = reportByMiniGameTable(appId, channel, cleanTitle, hint,
+                    targetUrl, verify, taskRequire, attemptKey);
+            if (tableOutcome != null) {
+                Status.flagToday(dayFlag);
+                return tableOutcome;
+            }
             String[] outerSpec = extractOuterTaskSpec(targetUrl, appId);
             String preferredAction = outerSpec != null ? outerSpec[0] : null;
             int preferredCount = outerSpec != null ? Integer.parseInt(outerSpec[1])
@@ -1091,6 +1098,56 @@ public final class GameTask {
         }
         // 每天最多试一轮：未确认也打当日标记防止后续轮次重复慢刷；跨天自动失效再试
         Status.flagToday(dayFlag);
+        return GameReportOutcome.ATTEMPTED;
+    }
+
+    /**
+     * 通用游戏表（MiniGameTaskTable）已收录、厂商协议可用时的上报通道：
+     * 表里已有该游戏的厂商参数与动作码，直接复用即可推进任务，不必再用标题拼音盲猜 gid。
+     * 不适用（本类已有映射 / 厂商未适配 / 标题匹配不到动作码）返回 null，交后续流程。
+     */
+    private static GameReportOutcome reportByMiniGameTable(String appId, String channel, String title,
+                                                           String hint, String targetUrl,
+                                                           BooleanSupplier verify, int taskRequire,
+                                                           String attemptKey) {
+        if (matchAppId(appId) != null || !MiniGameVendorReporter.supports(appId)) {
+            return null;
+        }
+        String[] outerSpec = extractOuterTaskSpec(targetUrl, appId);
+        String action = outerSpec != null ? outerSpec[0] : MiniGameVendorReporter.resolveAction(appId, hint);
+        if (action == null || action.isEmpty()) {
+            return null;
+        }
+        int every = Math.max(1, MiniGameTaskTable.everyOf(appId, action));
+        int target = outerSpec != null ? Integer.parseInt(outerSpec[1])
+                : (taskRequire > 0 ? Math.min(taskRequire, 60) : 0);
+        // 表里动作码的 every_N 表示 1 次上报推进 N 次游戏行为，提交次数按进度差折算
+        int times = target > 0 ? Math.max(1, (target + every - 1) / every)
+                : Math.min(repeatTimes(hint, action), 60);
+        Log.record("游戏任务🎮[" + title + "]通用表厂商上报#sdk=" + MiniGameVendorReporter.sdkName(appId)
+                + "#动作[" + action + "]#次数[" + times + "]");
+        boolean accepted = MiniGameVendorReporter.report(appId, title, channel, action, times, attemptKey);
+        if (!accepted) {
+            // 厂商侧未受理（授权码/预算/协议失败）：交后续流程走游戏行为兜底，保持原有完成率
+            Log.record("游戏任务🔎[" + title + "]通用表厂商上报未受理，回退游戏行为兜底");
+            return null;
+        }
+        if (verify == null) {
+            return GameReportOutcome.COMPLETED;
+        }
+        try {
+            for (int p = 0; p < 3; p++) {
+                Thread.sleep(4_000L);
+                if (Boolean.TRUE.equals(verify.getAsBoolean())) {
+                    Log.record("游戏任务🎮[" + title + "]厂商上报后列表已确认完成");
+                    return GameReportOutcome.COMPLETED;
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable ignored) {
+        }
+        Log.record("游戏任务🔎[" + title + "]通用表厂商上报未确认完成");
         return GameReportOutcome.ATTEMPTED;
     }
 
@@ -1244,6 +1301,17 @@ public final class GameTask {
             Log.record("游戏任务🧬厂商识别[" + title + "]#厂商=" + vendor + "#abbr=" + abbr
                     + (revenue == null ? "" : "#变现=" + revenue));
             return task;
+        }
+        // 通用游戏表已收录（含厂商参数）的游戏不算「缺参数」：本类没有对应上报通道时
+        // 只需说明暂不支持，不能把已收录的游戏标成需人工补 sdk/params
+        MiniGameTaskTable.Game collected = MiniGameTaskTable.get(appId);
+        if (collected == null) {
+            collected = MiniGameTaskTable.byTitle(title);
+        }
+        if (collected != null) {
+            Log.record("游戏任务⏭️[" + title + "]通用表已收录#游戏=" + collected.name
+                    + "#sdk=" + collected.sdk + "，不写缺参数清单");
+            return null;
         }
         // 5 家可盲试的都不匹配：记进「缺参数清单」，人工补一次即可永久复用
         recordMissing(appId, title, revenue, abbr);
