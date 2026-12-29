@@ -957,7 +957,7 @@ public class AntForestV2 extends ModelTask {
                     if (AntForestPvp.updateUserConfigEnergyPvp()) {
                         int quizMode = pvpQuizMode.getValue() == null
                                 ? AntForestPvp.PVP_QUIZ_BOTH : pvpQuizMode.getValue();
-                        AntForestPvp.queryPvpHomeInfo(quizMode != AntForestPvp.PVP_QUIZ_GOLD_ONLY);
+                        AntForestPvp.queryPvpHomeInfo();
                         Integer latestChangeHour = pvpChangeDefenderTime.getValue();
                         if (latestChangeHour != null) {
                             AntForestPvp.changeDefenderIfNeeded(latestChangeHour);

@@ -304,7 +304,7 @@ public class AntMember extends BaseAntMember {
                 runWishCamp();
             }
             
-            if (AntMemberTask.getValue()) {
+            if (AntMemberTask.getValue() || enableAdTask.getValue()) {
                 if (!hasFlag("MemberTask::queryPointCertDone")) {
                     if (queryPointCert(1, 8)) {
                         flagDay("MemberTask::queryPointCertDone");
@@ -321,6 +321,8 @@ public class AntMember extends BaseAntMember {
                 runMemberTaskList(memberBlacklist);
             }
             if (enableAdTask.getValue()) {
+                // 只维护「会员任务（旧版）」的候选项；执行统一走上面的新版列表，
+                // 旧版跑批会重复申请/上报同一批任务且不受预算与节拍约束，已停用
                 if (AutoAntMemberAdTaskList.getValue()) {
                     Set<String> blackList = MessageUtil.presetBlackList("AntMember", "AntMemberAdTaskList");
                     Set<String> whiteList = new LinkedHashSet<>();
@@ -334,16 +336,6 @@ public class AntMember extends BaseAntMember {
                     whiteList.add("攒积分");
                     MessageUtil.syncTaskBlackList("会员任务（旧版）", "AntMemberAdTaskList", blackList, whiteList, AntMemberAdTaskList);
                 }
-                // 旧版会员任务：恢复重构前的限时福利与赚积分任务取数/上报流程
-                if (!Status.hasFlagToday("MemberTask::queryPointCertDone")) {
-                    if (queryPointCert(1, 8)) {
-                        Status.flagToday("MemberTask::queryPointCertDone");
-                    }
-                }
-                Set<String> legacyBlacklist = AntMemberAdTaskList.getValue() == null
-                        ? new LinkedHashSet<>() : AntMemberAdTaskList.getValue();
-                LegacyMemberTaskRunner.runSignPageTaskList(false, legacyBlacklist);
-                LegacyMemberTaskRunner.runQueryAllStatusTaskList(false, legacyBlacklist);
             }
             
             // 权益库每天无条件刷新一次：勾选列表与整点秒杀的候选都依赖它

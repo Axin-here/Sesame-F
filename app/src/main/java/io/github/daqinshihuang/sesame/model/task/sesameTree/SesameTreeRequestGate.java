@@ -60,13 +60,17 @@ public final class SesameTreeRequestGate {
                 && GATE.consumeBudget(category);
     }
 
-    /** 同 key 单轮尝试上限：查询与任务最宽，净化点击按预算收紧。 */
+    /** 同 key 单轮尝试上限：查询与任务最宽，净化点击按每日预算放宽到同一上限。 */
     static int maxAttemptsFor(String category) {
         if (MemberActionBudget.CAT_SESAME_TASK.equals(category)) {
             return 30;
         }
         if (MemberActionBudget.CAT_SESAME_CLAIM.equals(category)) {
             return 30;
+        }
+        if (MemberActionBudget.CAT_SESAME_TREE.equals(category)) {
+            // 净化点击是同一个 key 连点：上限必须覆盖每日额度，否则会被按 key 限次提前截断
+            return MAX_ROUND_REQUESTS;
         }
         return DEFAULT_MAX_ATTEMPTS_PER_KEY;
     }

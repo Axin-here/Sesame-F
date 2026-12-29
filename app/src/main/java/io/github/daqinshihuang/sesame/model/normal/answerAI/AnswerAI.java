@@ -707,15 +707,6 @@ public class AnswerAI extends Model {
      * @param answerList 答案集合
      * @return 选中的选项文本；AI 不可用或未返回有效答案时取第一个选项，选项集合为空时返回空串
      */
-    /** AI 答题是否已启用且配置完整：未启用/未配置时调用方应改走其它方案（如百度搜索）。 */
-    public static boolean isAvailable() {
-        try {
-            return Boolean.TRUE.equals(enable) && activeAI() != null;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
     public static String getAnswer(String text, List<String> answerList) {
         String answerStr = "";
         if (answerList == null || answerList.isEmpty()) {
