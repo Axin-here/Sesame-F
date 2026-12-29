@@ -50,7 +50,7 @@ public abstract class BaseAntMember extends ModelTask {
     }
 
     private static final String AUX_TAG = "BaseAntMember";
-    private static final String LABEL = "会员任务";
+    private static final String LABEL = "会员任务（新版）";
     private static final String SOURCE_MAIN = "main";
     private static final String SOURCE_WELFARE = "welfare";
 
@@ -824,14 +824,14 @@ public abstract class BaseAntMember extends ModelTask {
             JSONObject extMap = it.lightsAdExtMap;
             if (extMap == null) {
                 Log.i(TAG, label + "⏭️跳过[" + it.name + "]#广告任务缺少扩展参数");
-                MessageUtil.MarkTaskBlackListConfirm("AntMember", "AntMemberAdTaskList", "会员广告任务", it.name);
+                MessageUtil.MarkTaskBlackListConfirm("AntMember", "AntMemberTaskList", "会员任务（新版）", it.name);
                 return;
             }
             String bizId = extMap.optString("bizId", "");
             String adId = extMap.optString("adId", "");
             if (bizId.isEmpty() || adId.isEmpty()) {
                 Log.i(TAG, label + "⏭️跳过[" + it.name + "]#广告任务缺少必要参数");
-                MessageUtil.MarkTaskBlackListConfirm("AntMember", "AntMemberAdTaskList", "会员广告任务", it.name);
+                MessageUtil.MarkTaskBlackListConfirm("AntMember", "AntMemberTaskList", "会员任务（新版）", it.name);
                 return;
             }
             int awardNum = parseIntSafe(it.awardPoint);
@@ -856,7 +856,7 @@ public abstract class BaseAntMember extends ModelTask {
                     return;
                 }
                 Log.i(TAG, label + "⏭️广告任务申请失败[" + it.name + "]#" + StringUtil.truncate(applyJo.toString(), 160));
-                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberAdTaskList", it.name, applyJo);
+                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", it.name, applyJo);
                 setTaskCooldown(it.name, System.currentTimeMillis() / 1000L);
                 return;
             }
@@ -882,7 +882,7 @@ public abstract class BaseAntMember extends ModelTask {
                     return;
                 }
                 Log.i(TAG, label + "⏭️广告任务完成失败[" + it.name + "]#" + StringUtil.truncate(finishJo.toString(), 160));
-                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberAdTaskList", it.name, finishJo);
+                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", it.name, finishJo);
                 setTaskCooldown(it.name, System.currentTimeMillis() / 1000L);
                 return;
             }
@@ -999,7 +999,7 @@ public abstract class BaseAntMember extends ModelTask {
             cacheUid = uid;
             cacheAtMs = now;
             cachedResult = res;
-            if (res.ok && res.tasks.isEmpty()) {
+            if (res.tasks.isEmpty()) {
                 Status.setIntFlagToday(INT_EMPTY_COOLDOWN, (int) (now / 1000L + EMPTY_COOLDOWN_SEC));
             }
             return res;

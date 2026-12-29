@@ -5,8 +5,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import io.github.daqinshihuang.sesame.model.normal.answerAI.AnswerAI;
 import io.github.daqinshihuang.sesame.util.Log;
@@ -14,7 +17,7 @@ import io.github.daqinshihuang.sesame.util.MessageUtil;
 import io.github.daqinshihuang.sesame.util.RandomUtil;
 import io.github.daqinshihuang.sesame.util.Statistics;
 import io.github.daqinshihuang.sesame.util.Status;
-import io.github.daqinshihuang.sesame.util.TimeUtil;
+
 
 /**
  * 1V1 能量挑战：自动开启、查询对局、领取奖励。
@@ -23,6 +26,9 @@ import io.github.daqinshihuang.sesame.util.TimeUtil;
 public final class AntForestPvp {
 
     private static final String TAG = AntForestV2.class.getSimpleName();
+    private static final String QUIZ_LOG_PREFIX = "1V1竞猜";
+    private static final Pattern ENERGY_PRIZE_PATTERN = Pattern.compile("(\\d+)g能量");
+    private static final String CHANGE_DEFENDER_FLAG = "Forest::pvpChangeDefender";
 
     /** 1V1 能量补给站竞猜范围：0 都启动，1 仅回收竞猜，2 仅黄金竞猜 */
     public static final int PVP_QUIZ_BOTH = 0;
@@ -72,12 +78,15 @@ public final class AntForestPvp {
         return false;
     }
 
-    /** 查询 1V1 主页信息，有奖励顺手领取。 */
-    public static void queryPvpHomeInfo() {
+    /** 查询 1V1 主页信息，有奖励顺手领取；开启回收竞猜时顺带作答。 */
+    public static void queryPvpHomeInfo(boolean recycleQuizEnabled) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryPvpHomeInfo());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
+            }
+            if (recycleQuizEnabled) {
+                answerRecycleQuiz(jo.optJSONObject("quizAdSlotInfo"));
             }
             if (jo.has("currentEnergyPvpBattleRecord")) {
                 JSONObject currentEnergyPvpBattleRecord = jo.getJSONObject("currentEnergyPvpBattleRecord");
@@ -104,6 +113,253 @@ public final class AntForestPvp {
             Log.err(TAG, "queryPvpHomeInfo err:", th);
         }
 
+    }
+
+    /** 回收竞猜：仅在有 AI 答题时提交，并记录立即发放的抽奖结果。 */
+    private static void answerRecycleQuiz(JSONObject quizAdSlotInfo) {
+        if (quizAdSlotInfo == null) {
+            return;
+        }
+        if (!AnswerAI.isAvailable()) {
+            Log.i(TAG, QUIZ_LOG_PREFIX + "未配置AI，跳过回收竞猜");
+            return;
+        }
+        try {
+            String adSlotId = quizAdSlotInfo.optString("adSlotId", "");
+            String adId = quizAdSlotInfo.optString("defaultAdId", "");
+            if (adId.isEmpty()) {
+                JSONArray adIdList = quizAdSlotInfo.optJSONArray("adIdList");
+                if (adIdList != null && adIdList.length() > 0) {
+                    adId = adIdList.optString(0, "");
+                }
+            }
+            if (adSlotId.isEmpty() || adId.isEmpty()) {
+                return;
+            }
+
+            String answeredFlag = "Forest::pvpRecycleQuiz::" + adId;
+            if (Status.hasFlagToday(answeredFlag)) {
+                return;
+            }
+
+            JSONObject jo = new JSONObject(AntForestRpcCall.queryPvpQuizContent(adId, adSlotId));
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                return;
+            }
+            JSONObject content = jo.optJSONObject("content");
+            if (content == null) {
+                return;
+            }
+            if (content.optBoolean("answered")) {
+                Log.record(QUIZ_LOG_PREFIX + "今日已作答[" + adId + "]");
+                Status.flagToday(answeredFlag);
+                return;
+            }
+
+            String questionId = content.optString("questionId", "");
+            JSONArray answers = content.optJSONArray("answers");
+            if (questionId.isEmpty() || answers == null || answers.length() == 0) {
+                Log.record(QUIZ_LOG_PREFIX + "缺少题目或选项，跳过");
+                return;
+            }
+
+            List<String> answerIds = new ArrayList<>();
+            List<String> answerTexts = new ArrayList<>();
+            for (int i = 0; i < answers.length(); i++) {
+                JSONObject answer = answers.optJSONObject(i);
+                if (answer == null) {
+                    continue;
+                }
+                String answerId = answer.optString("answerId", "");
+                if (answerId.isEmpty()) {
+                    continue;
+                }
+                String answerText = answer.optString("text", "");
+                if (answerText.isEmpty()) {
+                    answerText = answerId;
+                }
+                answerIds.add(answerId);
+                answerTexts.add(answerText);
+            }
+            if (answerIds.isEmpty()) {
+                return;
+            }
+
+            int selectedIndex = chooseAnswerIndex(content.optString("questionText", ""), answerTexts);
+            if (selectedIndex < 0) {
+                Log.i(TAG, QUIZ_LOG_PREFIX + "未配置AI或未匹配到选项，跳过提交");
+                return;
+            }
+            String userAnswer = answerIds.get(selectedIndex);
+            String userAnswerText = answerTexts.get(selectedIndex);
+            String submitAdId = content.optString("adId", adId);
+
+            ForestRequestGate.pause(500L);
+            JSONObject submitJo = new JSONObject(AntForestRpcCall.submitPvpQuizAnswer(
+                    submitAdId, questionId, userAnswer));
+            if (!MessageUtil.checkSuccess(TAG, submitJo)) {
+                return;
+            }
+            Status.flagToday(answeredFlag);
+
+            if (submitJo.optBoolean("correct")) {
+                Log.forest(QUIZ_LOG_PREFIX + "📝回答正确[" + userAnswerText + "]");
+            } else {
+                JSONObject correctAnswer = submitJo.optJSONObject("correctAnswer");
+                String correctText = correctAnswer == null ? "" : correctAnswer.optString("text", "");
+                Log.forest(QUIZ_LOG_PREFIX + "📝回答错误[" + userAnswerText + "]"
+                        + (correctText.isEmpty() ? "" : "，正确答案[" + correctText + "]"));
+            }
+
+            String outBizNo = submitJo.optString("outBizNo", "");
+            if (!outBizNo.isEmpty()) {
+                ForestRequestGate.pause(500L);
+                recordQuizReward(outBizNo);
+            }
+        } catch (Throwable th) {
+            Log.err(TAG, "answerRecycleQuiz err:", th);
+        }
+    }
+
+    /** 仅用 AI 选择答案；未配置 AI 或未匹配选项时返回 -1，禁止随机提交。 */
+    private static int chooseAnswerIndex(String questionText, List<String> answerTexts) {
+        if (!AnswerAI.isAvailable()) {
+            return -1;
+        }
+        String aiAnswer = AnswerAI.getAnswer(questionText, answerTexts);
+        return answerTexts.indexOf(aiAnswer);
+    }
+
+    /** 竞猜提交后服务端会直接生成抽奖结果，这里查询并记录能量和道具。 */
+    private static void recordQuizReward(String outBizNo) {
+        try {
+            JSONObject jo = new JSONObject(AntForestRpcCall.queryPvpQuizLotteryResult(outBizNo));
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONObject combineHandler = jo.optJSONObject("combineHandlerVOMap");
+            JSONObject lotteryResult = combineHandler == null
+                    ? null : combineHandler.optJSONObject("queryWelfareLotteryResult");
+            JSONArray drawInfoList = lotteryResult == null
+                    ? null : lotteryResult.optJSONArray("drawInfoList");
+            if (drawInfoList == null) {
+                return;
+            }
+            for (int i = 0; i < drawInfoList.length(); i++) {
+                JSONObject prize = drawInfoList.optJSONObject(i);
+                if (prize == null) {
+                    continue;
+                }
+                String prizeName = prize.optString("prizeName", "");
+                String prizeType = prize.optString("prizeType", "");
+                int prizeNum = prize.optInt("prizeNum", 0);
+                if (prizeName.isEmpty() || prizeNum <= 0 || "NONE".equals(prizeType)) {
+                    continue;
+                }
+                Log.forest(QUIZ_LOG_PREFIX + "🎁领取[" + prizeName + "*" + prizeNum + "]");
+                Matcher matcher = ENERGY_PRIZE_PATTERN.matcher(prizeName);
+                if (matcher.find()) {
+                    Statistics.addData(Statistics.DataType.COLLECTED,
+                            Integer.parseInt(matcher.group(1)) * prizeNum);
+                }
+            }
+        } catch (Throwable th) {
+            Log.err(TAG, "recordQuizReward err:", th);
+        }
+    }
+
+    /** 到最晚不敌时间后，若我方能量仍少于对手且持有换对手卡，则自动换一次对手。 */
+    public static void changeDefenderIfNeeded(int latestChangeHour) {
+        try {
+            if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < latestChangeHour) {
+                return;
+            }
+            if (Status.hasFlagToday(CHANGE_DEFENDER_FLAG)) {
+                return;
+            }
+            JSONObject home = new JSONObject(AntForestRpcCall.queryPvpHomeInfo());
+            if (!MessageUtil.checkResultCode(TAG, home)) {
+                return;
+            }
+            if (!home.optBoolean("hasSwitchDefenderEntry", false)) {
+                return;
+            }
+            JSONObject battleRecord = home.optJSONObject("currentEnergyPvpBattleRecord");
+            if (battleRecord == null) {
+                return;
+            }
+            if (!"PROGRESSING".equals(battleRecord.optString("battleStatus", ""))) {
+                return;
+            }
+            String defenderId = battleRecord.optString("defenderId", "");
+            int attackerEnergy = battleRecord.optInt("attackerEnergy", 0);
+            int defenderEnergy = battleRecord.optInt("defenderEnergy", 0);
+            if (defenderId.isEmpty() || attackerEnergy >= defenderEnergy) {
+                return;
+            }
+
+            String propId = findChangeDefenderPropId();
+            if (propId.isEmpty()) {
+                return;
+            }
+            JSONObject consumeJo = new JSONObject(
+                    AntForestRpcCall.consumePvpChangeDefenderProp(propId));
+            if (!MessageUtil.checkResultCode(TAG, consumeJo)) {
+                return;
+            }
+            Status.flagToday(CHANGE_DEFENDER_FLAG);
+            Log.forest("1V1换对手🔄我方[" + attackerEnergy + "g]少于对手[" + defenderEnergy
+                    + "g]，已使用换对手卡");
+
+            ForestRequestGate.pause(3000L);
+            JSONObject afterHome = new JSONObject(AntForestRpcCall.queryPvpHomeInfo());
+            if (!MessageUtil.checkResultCode(TAG, afterHome)) {
+                return;
+            }
+            JSONObject afterBattle = afterHome.optJSONObject("currentEnergyPvpBattleRecord");
+            if (afterBattle == null) {
+                return;
+            }
+            String newDefenderId = afterBattle.optString("defenderId", "");
+            if (!newDefenderId.isEmpty()) {
+                Log.forest("1V1换对手🔄新对手[" + afterBattle.optString("defenderDisplayName", "")
+                        + "]" + afterBattle.optInt("defenderEnergy", 0) + "g");
+            }
+        } catch (Throwable th) {
+            Log.err(TAG, "changeDefenderIfNeeded err:", th);
+        }
+    }
+
+    private static String findChangeDefenderPropId() throws JSONException {
+        JSONObject jo = new JSONObject(AntForestRpcCall.queryPvpChangeDefenderPropList());
+        if (!MessageUtil.checkResultCode(TAG, jo)) {
+            return "";
+        }
+        JSONArray propList = jo.optJSONArray("forestPropVOList");
+        if (propList == null) {
+            return "";
+        }
+        for (int i = 0; i < propList.length(); i++) {
+            JSONObject prop = propList.optJSONObject(i);
+            if (prop == null) {
+                continue;
+            }
+            if (!"pvpChangeDefenderCard".equals(prop.optString("propGroup", ""))) {
+                continue;
+            }
+            if (prop.optInt("holdsNum", 0) <= 0) {
+                continue;
+            }
+            JSONArray propIdList = prop.optJSONArray("propIdList");
+            if (propIdList == null || propIdList.length() == 0) {
+                continue;
+            }
+            String propId = propIdList.optString(0, "");
+            if (!propId.isEmpty()) {
+                return propId;
+            }
+        }
+        return "";
     }
 
     /** 检查并领取 1V1 待领奖励。 */

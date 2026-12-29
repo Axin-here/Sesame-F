@@ -246,6 +246,7 @@ public class AntForestV2 extends ModelTask {
 
     private BooleanModelField energyPvp;
     private ChoiceModelField pvpQuizMode;
+    private IntegerModelField pvpChangeDefenderTime;
 
     /** 找能量接口异常后的冷却 key 与时长：接口异常时本轮不再反复重试 */
     private static final String TAKE_LOOK_NEXT_TIME_KEY = "Forest::nextTakeLookTime";
@@ -282,6 +283,8 @@ public class AntForestV2 extends ModelTask {
                 new String[]{"都启动", "仅回收竞猜", "仅黄金竞猜"})
                 .setDependsOn("energyPvp")
                 .setDescription("点开选择同时启动回收竞猜和黄金竞猜，或只启动其中一个；两者规则相同：在1V1能量补给站浇水答一题换奖品，题目优先由「AI答」自定义AI作答，未配置接口地址/令牌等时自动改用百度搜索答案"));
+        modelFields.addField(pvpChangeDefenderTime = new IntegerModelField("pvpChangeDefenderTime", "换对手|最晚不敌时间(24H制)", 20, 10, 23)
+                .setDependsOn("energyPvp"));
         modelFields.addField(collectWateringBubble = new BooleanModelField("collectWateringBubble", "收取金球", false));
         modelFields.addField(wateredFriendList = new SelectAndCountModelField("wateredFriendList", "统计 | 应被好友浇水", new LinkedHashMap<>(), AlipayUser::getList, "请填写被浇水次数(用于核对金球)", 1, 3));
         modelFields.addField(collectRobExpandEnergyEnable = new BooleanModelField("collectRobExpandEnergyEnable", "倍卡额外能量", true));
@@ -952,11 +955,16 @@ public class AntForestV2 extends ModelTask {
                 //1V1能量挑战
                 if (energyPvp.getValue()) {
                     if (AntForestPvp.updateUserConfigEnergyPvp()) {
-                        AntForestPvp.queryPvpHomeInfo();
+                        int quizMode = pvpQuizMode.getValue() == null
+                                ? AntForestPvp.PVP_QUIZ_BOTH : pvpQuizMode.getValue();
+                        AntForestPvp.queryPvpHomeInfo(quizMode != AntForestPvp.PVP_QUIZ_GOLD_ONLY);
+                        Integer latestChangeHour = pvpChangeDefenderTime.getValue();
+                        if (latestChangeHour != null) {
+                            AntForestPvp.changeDefenderIfNeeded(latestChangeHour);
+                        }
                         AntForestPvp.receivePvpRewards();
                         AntForestPvp.matchPvpIfIdle();
-                        AntForestPvp.pvpQuiz(pvpQuizMode.getValue() == null
-                                ? AntForestPvp.PVP_QUIZ_BOTH : pvpQuizMode.getValue());
+                        AntForestPvp.pvpQuiz(quizMode);
                     }
 
                 }

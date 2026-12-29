@@ -427,9 +427,7 @@ public final class GameTask {
         try {
             if ("aslk2018".equals(game.getSdk())) {
                 for (int attempt = 0; attempt < 2; attempt++) {
-                    if (game.cachedToken == null || game.cachedToken.isEmpty()) {
-                        game.cachedToken = game.ensureToken();
-                    }
+                    game.cachedToken = game.ensureToken();
                     if (game.cachedToken == null || game.cachedToken.isEmpty()) {
                         return false;
                     }
@@ -628,9 +626,7 @@ public final class GameTask {
             if (tried++ >= 6) {
                 break;
             }
-            if (game.cachedToken == null || game.cachedToken.isEmpty()) {
-                game.cachedToken = game.ensureToken();
-            }
+            game.cachedToken = game.ensureToken();
             if (game.cachedToken == null || game.cachedToken.isEmpty()) {
                 Log.i("游戏任务⚠️[" + title + "]aslk 未取到 token");
                 return false;
@@ -1859,9 +1855,22 @@ public final class GameTask {
         return BY_APP_ID.get(appId);
     }
 
+    /** 游戏中心索引中是否已有该 appId 的名称或 gameId（有才值得按标题/盲试厂商识别） */
+    public static boolean hasIndexedGame(String appId) {
+        if (appId == null || appId.isEmpty()) {
+            return false;
+        }
+        return INDEX.containsKey(appId) || GAME_ID_INDEX.containsKey(appId);
+    }
+
+    /** 游戏中心索引里的游戏名，缺失返回空串 */
+    public static String indexedName(String appId) {
+        String name = appId == null ? null : INDEX.get(appId);
+        return name == null ? "" : name;
+    }
+
     /** 按任务标题匹配已收录游戏（取标题中出现的最长游戏名，避免短名误配）。 */
-    public static GameTask matchByTitle(String title) {
-        if (title == null || title.isEmpty()) {
+    public static GameTask matchByTitle(String title) {        if (title == null || title.isEmpty()) {
             return null;
         }
         GameTask best = null;
@@ -1961,6 +1970,7 @@ public final class GameTask {
         String token = postAslkLogin(authCode);
         if (token != null && !token.isEmpty()) {
             this.cachedToken = token;
+            this.cachedTokenUid = UserIdMap.getCurrentUid();
             this.cachedTokenAt = System.currentTimeMillis();
             // 登录是过程信息（每个游戏各自登录一次），进运行日志，不占「其他记录」
             Log.record("登录成功✅Token已获取[" + title + "]");
@@ -2238,7 +2248,8 @@ public final class GameTask {
     /** 非 aslk2018 厂商经 GameVendorReporter 按 sdk 上报，单次失败即停 */
     private int reportViaVendor(String gameType, int eggCount, String channelOverride, BooleanSupplier reached) {
         int maxReports = Math.max(1, eggCount * this.requestsPerEgg);
-        String act = actions.isEmpty() || actions.get(0).isEmpty() ? action : actions.get(0);
+        String act = action != null && !action.isEmpty() ? action
+                : (actions.isEmpty() ? "" : actions.get(0));
         if (act == null || act.isEmpty()) {
             // 缺动作码属配置缺口而非运行错误，进运行日志即可，避免每轮刷 error 日志
             Log.i("游戏进度⚠️[" + gameType + "][" + title + "]缺少动作码，跳过");

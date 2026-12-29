@@ -1192,6 +1192,28 @@ public class AntForestRpcCall {
         }
     }
 
+    public static String queryPvpQuizLotteryResult(String bizId) {
+        String extInfo = "{\"welfareLotteryBizIdList\":[\"" + StringUtil.escapeJson(bizId)
+                + "\"],\"welfareLotterySceneCode\":\"ANTFOREST_1v1BATTLE_DRAW\"}";
+        String args = "[{\"configVersionMap\":{},\"extInfo\":\"" + StringUtil.escapeJson(extInfo)
+                + "\",\"queryBizType\":\"queryWelfareLotteryResult\",\"source\":\"chInfo_ch_appcenter__chsub_9patch\","
+                + "\"version\":\"20270201\"}]";
+        return call("alipay.antforest.forest.h5.queryMiscInfo", args);
+    }
+
+    public static String queryPvpChangeDefenderPropList() {
+        String args = "[{\"propGroup\":\"pvpChangeDefenderCard\",\"propType\":\"pvpChangeDefenderCard\",\"source\":\"ANT_FOREST_H5\",\"version\":\"20250108\"}]";
+        return call("alipay.antforest.forest.h5.queryPropList", args);
+    }
+
+    public static String consumePvpChangeDefenderProp(String propId) {
+        String sToken = System.currentTimeMillis() + "_" + RandomUtil.getRandomString(8);
+        String args = "[{\"propGroup\":\"pvpChangeDefenderCard\",\"propId\":\"" + StringUtil.escapeJson(propId)
+                + "\",\"propType\":\"pvpChangeDefenderCard\",\"sToken\":\"" + sToken
+                + "\",\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"version\":\"20250108\"}]";
+        return call("alipay.antforest.forest.h5.consumeProp", args);
+    }
+
     public static String queryOptionalPlay() {
         String args1 = "[{\"bizType\":\"ANTFOREST\",\"commonDegradeFilterRequest\":{\"appMode\":\"normal\",\"deviceLevel\":\"high\",\"platform\":\"Android\",\"unityDeviceLevel\":\"high\"},\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"],\"recentAppRecordList\":[],\"requestType\":\"RPC\",\"sceneCode\":\"ANTFOREST_COMMON\",\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]";
         return call("com.alipay.charitygamecenter.queryOptionalPlay", args1);
