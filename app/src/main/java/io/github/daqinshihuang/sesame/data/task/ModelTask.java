@@ -16,6 +16,7 @@ import io.github.daqinshihuang.sesame.model.normal.base.BaseModel;
 import io.github.daqinshihuang.sesame.model.task.friend.FriendOperationBus;
 import io.github.daqinshihuang.sesame.rpc.RpcStats;
 import io.github.daqinshihuang.sesame.util.Log;
+import io.github.daqinshihuang.sesame.util.ModuleStats;
 import io.github.daqinshihuang.sesame.util.NotificationUtil;
 import io.github.daqinshihuang.sesame.util.RunGeneration;
 import io.github.daqinshihuang.sesame.util.StringUtil;
@@ -237,6 +238,8 @@ public abstract class ModelTask extends Model {
                 boolean unresolved = Log.isUnresolved();
                 TodayLedger.finish(ledgerEntry, ledgerState,
                         ledgerCostMs, ledgerReason, actions, unresolved);
+                // 当日累计：轮数、结果与净耗时（台账只留最近一轮，这里留全天）
+                ModuleStats.record(task.getName(), ledgerState, ledgerCostMs);
                 ledgerScope.close();
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
                 int dropped = Log.takeDroppedStaleLogCount();
@@ -266,6 +269,10 @@ public abstract class ModelTask extends Model {
                 if (run != null && run.holdSlot) {
                     run.holdSlot = false;
                     ConcurrencyGate.release();
+                }
+                // 本轮最后一个模块收尾：写一行耗时 TOP 与失败/受限/风控合计，供整轮复盘
+                if (!ModelTask.isAnyTaskRunning()) {
+                    ModuleStats.logRoundSummary();
                 }
                 NotificationUtil.trackTaskEnd(task.getName());
                 // 云备份：本轮任务全部跑完后自动补一次备份（内部会再等 90 秒确认真的空闲）
