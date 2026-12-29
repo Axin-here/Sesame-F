@@ -3041,6 +3041,7 @@ public class AntFarm extends ModelTask {
 
     private void notifyFriend() {
         if (foodStock >= foodStockLimit) {
+            Log.record("通知赶鸡跳过：饲料仓已满（" + foodStock + "/" + foodStockLimit + "g）");
             return;
         }
         try {
@@ -3055,6 +3056,8 @@ public class AntFarm extends ModelTask {
                 s = AntFarmRpcCall.rankingList(pageStartSum);
                 jo = new JSONObject(s);
                 if (!MessageUtil.checkMemo(TAG, jo)) {
+                    // 以前这里静默 break：预算打满、熔断、网络失败都长一样，日志里只剩「本轮完成」
+                    Log.record("通知赶鸡🈚 好友榜第" + (pageStartSum / 20 + 1) + "页查询失败（预算/熔断/网络），本轮停止扫描");
                     break;
                 }
                 hasNext = jo.getBoolean("hasNext");
@@ -3078,6 +3081,7 @@ public class AntFarm extends ModelTask {
                     if (jo.getBoolean("stealingAnimal") && !starve) {
                         jo = new JSONObject(AntFarmRpcCall.enterFarm("", userId));
                         if (!MessageUtil.checkMemo(TAG, jo)) {
+                            Log.record("通知赶鸡🈚 进入好友庄园失败，跳过：" + userName);
                             continue;
                         }
                         jo = jo.getJSONObject("farmVO").getJSONObject("subFarmVO");
